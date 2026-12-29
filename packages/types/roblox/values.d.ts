@@ -51,6 +51,9 @@ type AttributeValue =
 	| Font
 	| EnumItem;
 
+/** What a method takes for an item of an enum: the item, its name or its number. */
+type EnumInput<T extends EnumItem> = T | T["Name"] | T["Value"];
+
 /** What `TweenService` can move from one value to another. */
 type Tweenable = number | boolean | CFrame | Rect | Color3 | UDim | UDim2 | Vector2 | Vector2int16 | Vector3 | EnumItem;
 

@@ -34,6 +34,8 @@ export function memberWriter({ read, known, classes, tell }) {
 		else if (isOpen) tell(place, `only says "${text}"`);
 		// "Engine APIs that accept user ID parameters also accept User values directly" (Player.User), and the other way round.
 		const any_user = type.replace(/\bUser\b(\[\])?/, (_, list) => (list ? "(User | number)[]" : "User | number"));
+		// "Luau coerces numbers and strings of enum values" (luau/type-coercion.md).
+		if (/^Enum\.\w+$/.test(type)) return { type: `EnumInput<${type}>`, may: false };
 		// A program may hand over a list that it only reads.
 		return { type: /\[\]$/.test(any_user) && !/=>/.test(any_user) ? `readonly ${any_user}` : any_user, may: false };
 	}
@@ -86,7 +88,12 @@ export function memberWriter({ read, known, classes, tell }) {
 		}
 		if (list.length === 0) return known.type(at)?.type ?? "void";
 		const text = String(list[0].type);
-		if (!is_given) return known.type(at)?.type ?? read(text).type;
+		if (!is_given) {
+			if (known.type(at)) return known.type(at).type;
+			const { type, isOpen, missing } = read(text);
+			if (isOpen || missing.length) tell(at, `only says "${text}"`);
+			return type;
+		}
 		return given(at, text, list[0].summary);
 	}
 
@@ -101,7 +108,7 @@ export function memberWriter({ read, known, classes, tell }) {
 		property: (m, is_fixed) => member(m, () => `${is_fixed ? "readonly " : ""}${key(own(m.name))}: ${given(m.name, String(m.type), m.summary, !is_fixed)}`),
 		method: m => member(m, () => `${key(own(m.name))}(${parameters(m.name, m.parameters, false)}): ${result(m.name, m.returns)}`),
 		event: m => member(m, () => `readonly ${key(own(m.name))}: RBXScriptSignal<(${parameters(m.name, m.parameters, true)}) => void>`),
-		callback: m => member(m, () => `${key(own(m.name))}: (${parameters(m.name, m.parameters, true)}) => ${result(m.name, m.returns, false)}`),
+		callback: m => member(m, () => `${key(own(m.name))}: ((${parameters(m.name, m.parameters, true)}) => ${result(m.name, m.returns, false)}) | undefined`),
 		/** A function that belongs to the type and not to a value. */
 		fixed: m => member(m, () => `readonly ${key(own(m.name))}: (${parameters(m.name, m.parameters, false)}) => ${result(m.name, m.returns)}`),
 		maker: (m, type) =>

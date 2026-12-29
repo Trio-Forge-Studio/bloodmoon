@@ -146,7 +146,7 @@ interface CFrame {
 	/** Returns a tuple containing a unit `Vector3` axis and a rotation angle in radians. */
 	ToAxisAngle(): LuaTuple<[Vector3, number]>;
 	/** Returns approximate angles that could be used to generate the `CFrame` using the optional `RotationOrder`. */
-	ToEulerAngles(order?: Enum.RotationOrder): LuaTuple<[number, number, number]>;
+	ToEulerAngles(order?: EnumInput<Enum.RotationOrder>): LuaTuple<[number, number, number]>;
 	/** Returns the approximate angles (in radians) that could be used to generate the `CFrame` using `RotationOrder.XYZ`. */
 	ToEulerAnglesXYZ(): LuaTuple<[number, number, number]>;
 	/** Returns the approximate angles (in radians) that could be used to generate the `CFrame` using `RotationOrder.YXZ`. */
@@ -178,7 +178,7 @@ interface CFrame {
 	/** Returns a tuple containing a unit `Vector3` axis and a rotation angle in radians. @deprecated This method is functionally equivalent to `CFrame:ToAxisAngle()`. */
 	toAxisAngle(): LuaTuple<[Vector3, number]>;
 	/** Returns approximate angles that could be used to generate the `CFrame` using the optional `RotationOrder`. @deprecated This method is functionally equivalent to `CFrame:ToEulerAngles()`. */
-	toEulerAngles(order?: Enum.RotationOrder): LuaTuple<[number, number, number]>;
+	toEulerAngles(order?: EnumInput<Enum.RotationOrder>): LuaTuple<[number, number, number]>;
 	/** Returns the approximate angles (in radians) that could be used to generate the `CFrame` using `RotationOrder.XYZ`. @deprecated This method is functionally equivalent to `CFrame:ToEulerAnglesXYZ()`. */
 	toEulerAnglesXYZ(): LuaTuple<[number, number, number]>;
 	/** Returns the approximate angles (in radians) that could be used to generate the `CFrame` using `RotationOrder.YXZ`. @deprecated This method is functionally equivalent to `CFrame:ToEulerAnglesYXZ()`. */
@@ -210,7 +210,7 @@ interface CFrameConstructor {
 	/** Returns a rotated `CFrame` from a unit `Vector3` and a rotation in radians. */
 	readonly fromAxisAngle: (v: Vector3, r: number) => CFrame;
 	/** Returns a rotated `CFrame` from angles `rx`, `ry`, and `rz` in radians. Rotations are applied in the optional `RotationOrder`. */
-	readonly fromEulerAngles: (rx: number, ry: number, rz: number, order?: Enum.RotationOrder) => CFrame;
+	readonly fromEulerAngles: (rx: number, ry: number, rz: number, order?: EnumInput<Enum.RotationOrder>) => CFrame;
 	/** Returns a rotated `CFrame` from angles `rx`, `ry`, and `rz` in radians using `RotationOrder.XYZ`. */
 	readonly fromEulerAnglesXYZ: (rx: number, ry: number, rz: number) => CFrame;
 	/** Returns a rotated `CFrame` from angles `rx`, `ry`, and `rz` in radians using `RotationOrder.YXZ`. */
@@ -435,7 +435,7 @@ interface DockWidgetPluginGuiInfo {
 }
 interface DockWidgetPluginGuiInfoConstructor {
 	/** Returns a new DockWidgetPluginGuiInfo object. */
-	new (initialDockState?: Enum.InitialDockState, initialEnabled?: boolean, initialEnabledShouldOverrideRestore?: boolean, floatingXSize?: number, floatingYSize?: number, minWidth?: number, minHeight?: number): DockWidgetPluginGuiInfo;
+	new (initialDockState?: EnumInput<Enum.InitialDockState>, initialEnabled?: boolean, initialEnabledShouldOverrideRestore?: boolean, floatingXSize?: number, floatingYSize?: number, minWidth?: number, minHeight?: number): DockWidgetPluginGuiInfo;
 }
 declare const DockWidgetPluginGuiInfo: DockWidgetPluginGuiInfoConstructor;
 /** A data type containing six booleans, each representing a face of a `BasePart`. [Creator Hub](https://create.roblox.com/docs/reference/engine/datatypes/Faces) */
@@ -475,30 +475,30 @@ interface FloatCurveKey {
 }
 interface FloatCurveKeyConstructor {
 	/** Returns a new `FloatCurveKey` from the given time and value. */
-	new (time: number, value: number, interpolation?: Enum.KeyInterpolationMode): FloatCurveKey;
+	new (time: number, value: number, interpolation?: EnumInput<Enum.KeyInterpolationMode>): FloatCurveKey;
 }
 declare const FloatCurveKey: FloatCurveKeyConstructor;
 /** Describes the font used to render text. [Creator Hub](https://create.roblox.com/docs/reference/engine/datatypes/Font) */
 interface Font {
 	readonly _nominal_Font: unique symbol;
 	/** Whether the font is bold. */
-	readonly Bold: boolean;
+	Bold: boolean;
 	/** The asset ID for the font family. */
-	readonly Family: string;
+	Family: string;
 	/** Whether the font is italic. */
-	readonly Style: Enum.FontStyle;
+	Style: Enum.FontStyle;
 	/** How thick the text is. */
-	readonly Weight: Enum.FontWeight;
+	Weight: Enum.FontWeight;
 }
 interface FontConstructor {
 	/** Creates a `Font` from an `Font` value. */
 	readonly fromEnum: (font: Enum.Font) => Font;
 	/** Creates a `Font` from a numerical asset ID. */
-	readonly fromId: (id: number, weight?: Enum.FontWeight, style?: Enum.FontStyle) => Font;
+	readonly fromId: (id: number, weight?: EnumInput<Enum.FontWeight>, style?: EnumInput<Enum.FontStyle>) => Font;
 	/** Creates a `Font` from a name like `FredokaOne`. */
-	readonly fromName: (name: string, weight?: Enum.FontWeight, style?: Enum.FontStyle) => Font;
+	readonly fromName: (name: string, weight?: EnumInput<Enum.FontWeight>, style?: EnumInput<Enum.FontStyle>) => Font;
 	/** Creates a new `Font`. */
-	new (family: string, weight?: Enum.FontWeight, style?: Enum.FontStyle): Font;
+	new (family: string, weight?: EnumInput<Enum.FontWeight>, style?: EnumInput<Enum.FontStyle>): Font;
 }
 declare const Font: FontConstructor;
 /** A lightweight, weak reference to an `Instance` that might not be available locally. [Creator Hub](https://create.roblox.com/docs/reference/engine/datatypes/InstanceHandle) */
@@ -621,7 +621,7 @@ interface PathWaypoint {
 }
 interface PathWaypointConstructor {
 	/** Returns a `PathWaypoint` object from the given `Vector3` position, `PathWaypointAction` action, and optional string label. */
-	new (position?: Vector3, action?: Enum.PathWaypointAction, label?: string): PathWaypoint;
+	new (position?: Vector3, action?: EnumInput<Enum.PathWaypointAction>, label?: string): PathWaypoint;
 }
 declare const PathWaypoint: PathWaypointConstructor;
 /** Describes properties that affect the physical behavior of a `BasePart`. [Creator Hub](https://create.roblox.com/docs/reference/engine/datatypes/PhysicalProperties) */
@@ -642,7 +642,7 @@ interface PhysicalProperties {
 }
 interface PhysicalPropertiesConstructor {
 	/** Returns a `PhysicalProperties` with the default properties for the given material. */
-	new (material: Enum.Material): PhysicalProperties;
+	new (material: EnumInput<Enum.Material>): PhysicalProperties;
 	/** Returns a `PhysicalProperties` with the specified density, friction, and elasticity. */
 	new (density: number, friction: number, elasticity: number): PhysicalProperties;
 	/** Creates a `PhysicalProperties` container with the specified density, friction, elasticity, weight of friction, and weight of elasticity. */
@@ -803,7 +803,7 @@ interface RotationCurveKey {
 }
 interface RotationCurveKeyConstructor {
 	/** Returns a new `RotationCurveKey` at a given time with a given `CFrame`. */
-	new (time: number, cframe: CFrame, interpolation?: Enum.KeyInterpolationMode): RotationCurveKey;
+	new (time: number, cframe: CFrame, interpolation?: EnumInput<Enum.KeyInterpolationMode>): RotationCurveKey;
 }
 declare const RotationCurveKey: RotationCurveKeyConstructor;
 /** Stores secret non-printable content. [Creator Hub](https://create.roblox.com/docs/reference/engine/datatypes/Secret) */
@@ -859,7 +859,7 @@ interface TweenInfo {
 }
 interface TweenInfoConstructor {
 	/** Creates a new `TweenInfo` from the provided parameters. */
-	new (time?: number, easingStyle?: Enum.EasingStyle, easingDirection?: Enum.EasingDirection, repeatCount?: number, reverses?: boolean, delayTime?: number): TweenInfo;
+	new (time?: number, easingStyle?: EnumInput<Enum.EasingStyle>, easingDirection?: EnumInput<Enum.EasingDirection>, repeatCount?: number, reverses?: boolean, delayTime?: number): TweenInfo;
 }
 declare const TweenInfo: TweenInfoConstructor;
 /** Represents a one-dimensional value with two components, a relative scale and an absolute offset. [Creator Hub](https://create.roblox.com/docs/reference/engine/datatypes/UDim) */
@@ -947,7 +947,7 @@ interface ValueCurveKey {
 }
 interface ValueCurveKeyConstructor {
 	/** Returns a new `ValueCurveKey` from the given time and value. */
-	new (time: number, value: unknown, interpolation?: Enum.KeyInterpolationMode): ValueCurveKey;
+	new (time: number, value: unknown, interpolation?: EnumInput<Enum.KeyInterpolationMode>): ValueCurveKey;
 }
 declare const ValueCurveKey: ValueCurveKeyConstructor;
 /** Represents a 2D value with direction and magnitude. [Creator Hub](https://create.roblox.com/docs/reference/engine/datatypes/Vector2) */
@@ -1116,13 +1116,13 @@ interface Vector3Constructor {
 	/** A `Vector3` with a magnitude of `0`. */
 	readonly zero: Vector3;
 	/** Returns a new `Vector3` for the given axis. */
-	readonly FromAxis: (axis: Enum.Axis) => Vector3;
+	readonly FromAxis: (axis: EnumInput<Enum.Axis>) => Vector3;
 	/** Returns a new `Vector3` in the given direction. */
-	readonly FromNormalId: (normal: Enum.NormalId) => Vector3;
+	readonly FromNormalId: (normal: EnumInput<Enum.NormalId>) => Vector3;
 	/** Returns a new `Vector3` for the given axis. @deprecated This function is functionally equivalent to `Vector3.FromAxis()`. */
-	readonly fromAxis: (axis: Enum.Axis) => Vector3;
+	readonly fromAxis: (axis: EnumInput<Enum.Axis>) => Vector3;
 	/** Returns a new `Vector3` in the given direction. @deprecated This function is functionally equivalent to `Vector3.FromNormalId()`. */
-	readonly fromNormalId: (normal: Enum.NormalId) => Vector3;
+	readonly fromNormalId: (normal: EnumInput<Enum.NormalId>) => Vector3;
 	/** Returns a new `Vector3` from the given `x`, `y`, and `z` components. */
 	new (x?: number, y?: number, z?: number): Vector3;
 	/** Returns a `Vector3` with each component as the highest among the respective components of the provided `Vector3` objects. @deprecated This function is functionally equivalent to `Vector3:Max()`. */

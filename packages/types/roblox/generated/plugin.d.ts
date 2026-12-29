@@ -11,7 +11,7 @@ interface AnimationClipProvider {
 }
 interface ChangeHistoryService {
 	/** Communicates to Studio that the identified recording is finished and to take the final operation to complete the recording. */
-	FinishRecording(identifier: string, operation: Enum.FinishRecordingOperation, finalOptions?: object): void;
+	FinishRecording(identifier: string, operation: EnumInput<Enum.FinishRecordingOperation>, finalOptions?: object): void;
 	/** Returns whether there is an action available to redo and, if so, the name of that action. */
 	GetCanRedo(): LuaTuple<[canRedo: boolean, name: string | undefined]>;
 	/** Returns whether there is an action available to undo and, if so, the name of that action. */
@@ -41,7 +41,7 @@ interface ChangeHistoryService {
 }
 interface DataModel {
 	/** Returns a table containing basic information about the jobs performed by the task scheduler. */
-	GetJobsInfo(): (JobInfo | JobInfoTitles)[];
+	GetJobsInfo(): (SchedulerJobInfo | SchedulerJobTitles)[];
 	/** Returns an array of `Instances` associated with the given content URL. @deprecated This item is deprecated. Do not use it for new work. */
 	GetObjects(url: string): Instance[];
 	/** Sets the `DataModel.PlaceId` of the current game instance. */
@@ -227,7 +227,7 @@ interface Players {
 	/** Makes the local player chat the given message. */
 	Chat(message: string): void;
 	/** Sets whether BubbleChat and ClassicChat are being used, and tells TeamChat and `Chat` what to do. */
-	SetChatStyle(style?: Enum.ChatStyle): void;
+	SetChatStyle(style?: EnumInput<Enum.ChatStyle>): void;
 	/** Makes the local player chat the given message, which will only be viewable by users on the same team. */
 	TeamChat(message: string): void;
 }
@@ -287,7 +287,7 @@ interface Plugin {
 	/** Opens an upload window for the user's current selection. */
 	SaveSelectedToRoblox(): void;
 	/** Activates the specified Roblox Studio tool. */
-	SelectRibbonTool(tool: Enum.RibbonTool, position: UDim2): void;
+	SelectRibbonTool(tool: EnumInput<Enum.RibbonTool>, position: UDim2): void;
 	/** Separates the given `UnionOperations` and returns the resulting parts. */
 	Separate(objects: readonly Instance[]): BasePart[];
 	/** Stores a given value for later use under the given key. The value will persist even after Studio is closed. */
@@ -319,9 +319,9 @@ interface PluginConnection {
 }
 interface PluginConnectionService {
 	/** Checks if the current data model context can ever have connections of a given type. */
-	CanHaveConnectionType(type: Enum.PluginConnectionTargetType): boolean;
+	CanHaveConnectionType(type: EnumInput<Enum.PluginConnectionTargetType>): boolean;
 	/** Returns a list of currently connected `PluginConnection` objects with the given connection type. */
-	GetPluginConnectionsOfType(type: Enum.PluginConnectionTargetType): PluginConnection[];
+	GetPluginConnectionsOfType(type: EnumInput<Enum.PluginConnectionTargetType>): PluginConnection[];
 	/** Fires just after a new `PluginConnection` successfully connects. */
 	readonly Connected: RBXScriptSignal<(conn: PluginConnection) => void>;
 }
@@ -455,11 +455,11 @@ interface ScriptDebuggerService {
 	/** Removes the breakpoint on the given script and line. */
 	RemoveBreakpoint(scriptInstance: LuaSourceContainer, line: number): boolean;
 	/** Controls when the debugger pauses on exceptions. */
-	SetExceptionBreakMode(breakMode: Enum.DebugBreakModeType): void;
+	SetExceptionBreakMode(breakMode: EnumInput<Enum.DebugBreakModeType>): void;
 	/** Fires when a previously paused thread resumes execution. */
 	readonly Resumed: RBXScriptSignal<(threadIds: number[]) => void>;
 	/** The primary callback for reacting to debugger pauses. Returns a resume action. */
-	OnStopped: (stopped: ScriptDebugStopped) => unknown;
+	OnStopped: ((stopped: ScriptDebugStopped) => ScriptResumeAction | undefined) | undefined;
 }
 interface ScriptDocument {
 	/** Adds reasons for the Script Editor UI to be read-only. Yields the current thread until the editor acknowledges the change. @yields */
@@ -832,13 +832,13 @@ interface StudioDeviceSimulatorService {
 	/** Activates the specified device or stops simulation if `"default"` is passed. @yields */
 	SetDeviceAsync(deviceId: string): void;
 	/** Sets the simulated screen orientation. @yields */
-	SetOrientationAsync(orientation: Enum.ScreenOrientation): void;
+	SetOrientationAsync(orientation: EnumInput<Enum.ScreenOrientation>): void;
 	/** Overrides the simulated pixel density in DPI for the current session. @yields */
 	SetPixelDensityAsync(density: number): void;
 	/** Overrides the simulated viewport resolution for the current session. @yields */
 	SetResolutionAsync(width: number, height: number): void;
 	/** Sets how the simulated resolution maps to the Studio viewport. @yields */
-	SetScalingModeAsync(mode: Enum.DeviceSimulatorScalingMode): void;
+	SetScalingModeAsync(mode: EnumInput<Enum.DeviceSimulatorScalingMode>): void;
 	/** Stops the active device simulation. @yields */
 	StopSimulationAsync(): void;
 	/** Updates the configuration of an existing custom device. @yields */
@@ -864,7 +864,7 @@ interface StudioScreenshotCapture {
 	/** Returns an array of error messages recorded during the capture. */
 	GetErrors(): string[];
 	/** Produces a new capture containing a resized copy of this capture's image. @yields */
-	ScaleAsync(strategy: Enum.ResamplerMode, newSize: Vector2): StudioScreenshotCapture;
+	ScaleAsync(strategy: EnumInput<Enum.ResamplerMode>, newSize: Vector2): StudioScreenshotCapture;
 }
 interface StudioService {
 	/** Provides a dictionary that allows the display of a class' Explorer window icon. */
@@ -892,7 +892,7 @@ interface StudioTestService {
 }
 interface StudioTheme {
 	/** Returns the color corresponding to the arguments provided. */
-	GetColor(styleguideitem: Enum.StudioStyleGuideColor, modifier?: Enum.StudioStyleGuideModifier): Color3;
+	GetColor(styleguideitem: EnumInput<Enum.StudioStyleGuideColor>, modifier?: EnumInput<Enum.StudioStyleGuideModifier>): Color3;
 }
 interface SurfaceAppearance {
 	/** Determines the color and opacity of the surface. */
@@ -946,7 +946,7 @@ interface Workspace {
 }
 interface WorldRoot {
 	/** Moves the specified part to the specified location via inverse kinematics rather than moving it there directly, to ensure any joints, constraints, or collisions that part is participating in remain physically satisfied. */
-	IKMoveTo(part: BasePart, target: CFrame, translateStiffness?: number, rotateStiffness?: number, collisionsMode?: Enum.IKCollisionsMode): void;
+	IKMoveTo(part: BasePart, target: CFrame, translateStiffness?: number, rotateStiffness?: number, collisionsMode?: EnumInput<Enum.IKCollisionsMode>): void;
 	/** Advances the simulation for parts in the world forward based on a specified time increment and an optional set of `BaseParts`. */
 	StepPhysics(dt: number, parts?: readonly Instance[]): void;
 }

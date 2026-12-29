@@ -70,7 +70,7 @@ interface AdGui extends SurfaceGuiBase {
 	/** Indicates whether the `AdGui` is currently displaying a served ad. */
 	readonly Status: Enum.AdUnitStatus;
 	/** Used to react to the AdGui events. @deprecated This callback has been deprecated and will never be called. */
-	OnAdEvent: (eventInfo: AdEventInfo) => boolean;
+	OnAdEvent: ((eventInfo: AdEventInfo) => boolean) | undefined;
 }
 /** A portal that teleports players to a sponsored experience as part of immersive ads. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/AdPortal) */
 interface AdPortal extends Instance {
@@ -84,7 +84,7 @@ interface AdService extends Instance {
 	/** Creates an `AdReward` to give users who watch a video ad. */
 	CreateAdRewardFromDevProductId(devProductId: number): AdReward;
 	/** Checks if an ad with the specified format is available to be shown to the `LocalPlayer`. @yields */
-	GetAdAvailabilityNowAsync(adFormat: Enum.AdFormat): GetAdAvailabilityNowResult;
+	GetAdAvailabilityNowAsync(adFormat: EnumInput<Enum.AdFormat>): GetAdAvailabilityNowResult;
 	/** Checks a `Player`'s eligibility to be shown an ad integration campaign. @yields */
 	GetCampaignEligibilityAsync(campaignId: string, player?: Player): GetCampaignEligibilityResult;
 	/** Tracks how many times a user had the chance to watch a video ad and the rate at which they actually watched the ad. @yields */
@@ -186,17 +186,17 @@ interface AnalyticsService extends Instance {
 	/** Report a custom event to PlayFab. @deprecated This function has been deprecated in favor of more descriptive methods, including `AnalyticsService:LogCustomEvent()`, `AnalyticsService:LogEconomyEvent()`, and `AnalyticsService:LogProgressionEvent()`. */
 	FireEvent(category: string, value: string | object): void;
 	/** Fire an event used to track player actions pertaining to the in-game @deprecated This deprecated function is a variant of `AnalyticsService:LogEconomyEvent()` which should be used instead. */
-	FireInGameEconomyEvent(player: Player, itemName: string, economyAction: Enum.AnalyticsEconomyAction, itemCategory: string, amount: number, currency: string, location: ReadonlyMap<string, string> | Record<string, string>, customData?: string | number | object): void;
+	FireInGameEconomyEvent(player: Player, itemName: string, economyAction: EnumInput<Enum.AnalyticsEconomyAction>, itemCategory: string, amount: number, currency: string, location: ReadonlyMap<string, string> | Record<string, string>, customData?: string | number | object): void;
 	/** Fire a log event used to track errors and warnings experienced by players. @deprecated This method is deprecated. Do not use it for new work. */
-	FireLogEvent(player: Player | undefined, logLevel: Enum.AnalyticsLogLevel, message: string, debugInfo?: AnalyticsDebugInfo, customData?: string | number | object): void;
+	FireLogEvent(player: Player | undefined, logLevel: EnumInput<Enum.AnalyticsLogLevel>, message: string, debugInfo?: AnalyticsDebugInfo, customData?: string | number | object): void;
 	/** Fire an event used to track player progression through the game. @deprecated This deprecated function is a variant of `AnalyticsService:LogProgressionEvent()` which should be used instead. */
-	FirePlayerProgressionEvent(player: Player, category: string, progressionStatus: Enum.AnalyticsProgressionStatus, location: ReadonlyMap<string, string> | Record<string, string>, statistics?: ReadonlyMap<string, number> | Record<string, number>, customData?: string | number | object): void;
+	FirePlayerProgressionEvent(player: Player, category: string, progressionStatus: EnumInput<Enum.AnalyticsProgressionStatus>, location: ReadonlyMap<string, string> | Record<string, string>, statistics?: ReadonlyMap<string, number> | Record<string, number>, customData?: string | number | object): void;
 	/** Returns coarse player segment buckets for the current experience. @yields */
 	GetPlayerSegmentsAsync(player: Player): PlayerSegments;
 	/** Logs an event used to track custom metrics of a user in experience. */
 	LogCustomEvent(player: Player, eventName: string, value?: number, customFields?: AnalyticsCustomFields): void;
 	/** Logs an event used to track player actions related in experience. */
-	LogEconomyEvent(player: Player, flowType: Enum.AnalyticsEconomyFlowType, currencyType: string, amount: number, endingBalance: number, transactionType: string, itemSku?: string, customFields?: AnalyticsCustomFields): void;
+	LogEconomyEvent(player: Player, flowType: EnumInput<Enum.AnalyticsEconomyFlowType>, currencyType: string, amount: number, endingBalance: number, transactionType: string, itemSku?: string, customFields?: AnalyticsCustomFields): void;
 	/** Logs an event used to track user actions stepping through a pre-planned funnel. */
 	LogFunnelStepEvent(player: Player, funnelName: string, funnelSessionId?: string, step?: number, stepName?: string, customFields?: AnalyticsCustomFields): void;
 	/** Logs a journey event used to track non-linear player paths through an experience. */
@@ -206,7 +206,7 @@ interface AnalyticsService extends Instance {
 	/** Logs an event for when a user has completed a level attempt. */
 	LogProgressionCompleteEvent(player: Player, progressionPathName: string, level: number, levelName: string, customFields?: AnalyticsCustomFields): void;
 	/** Logs an event for when a user has started, completed, or failed a level attempt. */
-	LogProgressionEvent(player: Player, progressionPathName: string, status: Enum.AnalyticsProgressionType, level: number, levelName: string, customFields?: AnalyticsCustomFields): void;
+	LogProgressionEvent(player: Player, progressionPathName: string, status: EnumInput<Enum.AnalyticsProgressionType>, level: number, levelName: string, customFields?: AnalyticsCustomFields): void;
 	/** Logs an event for when a user has failed a level attempt. */
 	LogProgressionFailEvent(player: Player, progressionPathName: string, level: number, levelName: string, customFields?: AnalyticsCustomFields): void;
 	/** Logs an event for when a user has started a level attempt. */
@@ -468,9 +468,9 @@ interface AssetService extends Instance {
 	/** Modifies an existing `Decal` to contain a composite PBR textures created by layering the provided textures in the order they are provided in the `layers` array. Textures layer based on the alpha value of the color map. @yields */
 	ComposeDecalAsync(decal: Decal, layers: readonly DecalLayer[]): void;
 	/** Uploads a new asset to Roblox from the given object. @yields */
-	CreateAssetAsync(object: RBXObject, assetType: Enum.AssetType, requestParameters?: CreateAssetOptions): LuaTuple<[result: Enum.CreateAssetResult, idOrError: number | string]>;
+	CreateAssetAsync(object: RBXObject, assetType: EnumInput<Enum.AssetType>, requestParameters?: CreateAssetOptions): LuaTuple<[result: Enum.CreateAssetResult, idOrError: number | string]>;
 	/** Uploads a new version for an existing asset from the given object. @yields */
-	CreateAssetVersionAsync(object: RBXObject, assetType: Enum.AssetType, assetId: number, requestParameters?: CreateAssetOptions): LuaTuple<[result: Enum.CreateAssetResult, versionOrError: number | string]>;
+	CreateAssetVersionAsync(object: RBXObject, assetType: EnumInput<Enum.AssetType>, assetId: number, requestParameters?: CreateAssetOptions): LuaTuple<[result: Enum.CreateAssetResult, versionOrError: number | string]>;
 	/** Creates ephemeral, `DataModel`-scoped content from the provided content input. @yields */
 	CreateDataModelContentAsync(content: Content, options?: object): LuaTuple<[result: Enum.CreateContentResult, content: Content]>;
 	/** Creates a new `Decal` object using the provided `EditableImage` content maps. @yields */
@@ -490,7 +490,7 @@ interface AssetService extends Instance {
 	/** Clones a place through the given `templatePlaceID` and puts it into the inventory of the given player. @yields @deprecated This method has been removed and is no longer functional. */
 	CreatePlaceInPlayerInventoryAsync(player: Player, placeName: string, templatePlaceID: number, description: string): number;
 	/** Publishes an object as a new Roblox asset, or as a new version of an existing asset, and returns `Content` pinned to the created version. @yields */
-	CreatePlatformContentAsync(object: RBXObject, assetType: Enum.AssetType, options?: CreatePlatformContentOptions): Content;
+	CreatePlatformContentAsync(object: RBXObject, assetType: EnumInput<Enum.AssetType>, options?: CreatePlatformContentOptions): Content;
 	/** Creates a new `SurfaceAppearance` object using the provided content maps. @yields */
 	CreateSurfaceAppearanceAsync(content: SurfaceAppearanceMaps): SurfaceAppearance;
 	/** Returns an array of asset IDs that are contained in a specified package. @yields @deprecated Use `GetAssetIdsForPackageAsync()` instead. */
@@ -506,11 +506,11 @@ interface AssetService extends Instance {
 	/** Returns the UserId of the account who created the creationID asset. @yields @deprecated This item is deprecated and no longer functions correctly. Do not use it for new work. */
 	GetCreatorAssetID(creationID: number): number;
 	/** Returns a `StandardPages` object which contains the name and `PlaceId` of places within the current experience. @yields */
-	GetGamePlacesAsync(): StandardPages<PlaceInfo>;
+	GetGamePlacesAsync(): StandardPages<GamePlaceInfo>;
 	/** Loads a `Model` instance given its asset ID. This is the modern replacement for `InsertService:LoadAsset()` and supports loading third-party assets. @yields */
 	LoadAssetAsync(assetId: number): Model;
 	/** Allows in-experience asset creation for users by prompting a publish dialog. @yields */
-	PromptCreatePlatformContentAsync(player: Player, object: RBXObject, assetType: Enum.AssetType): LuaTuple<[result: EnumItem, assetId: number | string | undefined]>;
+	PromptCreatePlatformContentAsync(player: Player, object: RBXObject, assetType: EnumInput<Enum.AssetType>): LuaTuple<[result: EnumItem, assetId: number | string | undefined]>;
 	/** Prompts the specified player to select and upload a video, which is then converted into an `AnimationClip`. @yields */
 	PromptImportAnimationClipFromVideoAsync(player: Player, progressCallback: (status: Enum.AnimationClipFromVideoStatus) => void): LuaTuple<[status: Enum.AnimationClipFromVideoStatus, clip: AnimationClip | undefined]>;
 	/** Saves the state of the current place. @yields */
@@ -1422,7 +1422,7 @@ interface AvatarCreationService extends Instance {
 	/** Prepares in-experience avatar for preview. @yields */
 	PrepareAvatarForPreviewAsync(humanoidModel: Model): void;
 	/** Prompts a `Player` to purchase and create an avatar asset from an `Instance`. @yields */
-	PromptCreateAvatarAssetAsync(tokenId: string, player: Player, assetInstance: Instance, assetType: Enum.AvatarAssetType): LuaTuple<[result: Enum.PromptCreateAssetResult, assetIdOrError: string]>;
+	PromptCreateAvatarAssetAsync(tokenId: string, player: Player, assetInstance: Instance, assetType: EnumInput<Enum.AvatarAssetType>): LuaTuple<[result: Enum.PromptCreateAssetResult, assetIdOrError: string]>;
 	/** Prompts a `Player` to purchase and create an avatar from a `HumanoidDescription`. @yields */
 	PromptCreateAvatarAsync(tokenId: string, player: Player, humanoidDescription: HumanoidDescription): LuaTuple<[result: Enum.PromptCreateAvatarResult, bundleIdOrError: string, outfitId: string | undefined]>;
 	/** Prompts a `Player` to create and publish a makeup look from multiple makeup assets. @yields */
@@ -1432,9 +1432,9 @@ interface AvatarCreationService extends Instance {
 	/** Request an AvatarGeneration session for a `Player`. @yields */
 	RequestAvatarGenerationSessionAsync(player: Player, callback: (sessionInfo: AvatarGenerationSession) => void): LuaTuple<[connection: RBXScriptConnection, waitTime: number]>;
 	/** Studio only. Runs UGC validation for an `AccessoryType`. @yields */
-	ValidateUGCAccessoryAsync(player?: Player, accessory?: Instance, accessoryType?: Enum.AccessoryType): LuaTuple<[success: boolean, reasons: string[] | undefined]>;
+	ValidateUGCAccessoryAsync(player?: Player, accessory?: Instance, accessoryType?: EnumInput<Enum.AccessoryType>): LuaTuple<[success: boolean, reasons: string[] | undefined]>;
 	/** Studio only. Runs UGC validation for an `BodyPart`. @yields */
-	ValidateUGCBodyPartAsync(player?: Player, instance?: Instance, bodyPart?: Enum.BodyPart): LuaTuple<[success: boolean, reasons: string[] | undefined]>;
+	ValidateUGCBodyPartAsync(player?: Player, instance?: Instance, bodyPart?: EnumInput<Enum.BodyPart>): LuaTuple<[success: boolean, reasons: string[] | undefined]>;
 	/** Studio only. Runs UGC validation for a whole body. @yields */
 	ValidateUGCFullBodyAsync(player?: Player, humanoidDescription?: HumanoidDescription): LuaTuple<[success: boolean, reasons: string[] | undefined]>;
 	/** Fires when an in-experience-created avatar asset's moderation status has been updated from pending. */
@@ -1456,43 +1456,43 @@ interface AvatarEditorService extends Instance {
 	/** Returns a copy of the given `HumanoidDescription` that conforms to the platform Avatar rules. @yields */
 	ConformToAvatarRulesAsync(humanoidDescription: HumanoidDescription): HumanoidDescription;
 	/** Returns the `AccessoryType` that corresponds to the given `AvatarAssetType`. */
-	GetAccessoryType(avatarAssetType: Enum.AvatarAssetType): Enum.AccessoryType;
+	GetAccessoryType(avatarAssetType: EnumInput<Enum.AvatarAssetType>): Enum.AccessoryType;
 	/** Returns the platform Avatar rules for things such as scaling, default shirts and pants, number of wearable assets. @yields @deprecated */
 	GetAvatarRules(): PlatformAvatarRules;
 	/** Returns the platform Avatar rules for things such as scaling, default shirts and pants, number of wearable assets. @yields */
 	GetAvatarRulesAsync(): PlatformAvatarRules;
 	/** Gets the item details for a list of items at once. @yields @deprecated */
-	GetBatchItemDetails(itemIds: readonly number[], itemType: Enum.AvatarItemType): ItemDetails[];
+	GetBatchItemDetails(itemIds: readonly number[], itemType: EnumInput<Enum.AvatarItemType>): ItemDetails[];
 	/** Gets the item details for a list of items at once. @yields */
-	GetBatchItemDetailsAsync(itemIds: readonly number[], itemType: Enum.AvatarItemType): ItemDetails[];
+	GetBatchItemDetailsAsync(itemIds: readonly number[], itemType: EnumInput<Enum.AvatarItemType>): ItemDetails[];
 	/** Returns a `CatalogPages` object containing bundles that include the given asset. @yields */
 	GetBundlesByAssetIdAsync(assetId: number, limit?: number): CatalogPages;
 	/** Returns if the `Players.LocalPlayer` has favorited the given bundle or asset. @yields @deprecated */
-	GetFavorite(itemId: number, itemType: Enum.AvatarItemType): boolean;
+	GetFavorite(itemId: number, itemType: EnumInput<Enum.AvatarItemType>): boolean;
 	/** Returns if the `Players.LocalPlayer` has favorited the given bundle or asset. @yields */
-	GetFavoriteAsync(itemId: number, itemType: Enum.AvatarItemType): boolean;
+	GetFavoriteAsync(itemId: number, itemType: EnumInput<Enum.AvatarItemType>): boolean;
 	/** Returns an array of head shape names that the `Players.LocalPlayer` owns. @yields */
 	GetHeadShapesAsync(): string[];
 	/** Returns an `InventoryPages` object with information about owned items in the users inventory with the given AvatarAssetTypes. @yields @deprecated */
-	GetInventory(assetTypes: readonly Enum.AvatarAssetType[]): InventoryPages<InventoryItem>;
+	GetInventory(assetTypes: readonly Enum.AvatarAssetType[]): InventoryPages<AvatarInventoryItem>;
 	/** Returns an `InventoryPages` object with information about owned items in the users inventory with the given AvatarAssetTypes. @yields */
-	GetInventoryAsync(assetTypes: readonly Enum.AvatarAssetType[]): InventoryPages<InventoryItem>;
+	GetInventoryAsync(assetTypes: readonly Enum.AvatarAssetType[]): InventoryPages<AvatarInventoryItem>;
 	/** Returns the item details for the given item. @yields @deprecated */
-	GetItemDetails(itemId: number, itemType: Enum.AvatarItemType): ItemDetails & ItemOwnership;
+	GetItemDetails(itemId: number, itemType: EnumInput<Enum.AvatarItemType>): ItemDetails & ItemOwnership;
 	/** Returns the item details for the given item. @yields */
-	GetItemDetailsAsync(itemId: number, itemType: Enum.AvatarItemType): ItemDetails & ItemOwnership;
+	GetItemDetailsAsync(itemId: number, itemType: EnumInput<Enum.AvatarItemType>): ItemDetails & ItemOwnership;
 	/** Returns the outfit details for the given outfit. @yields @deprecated */
 	GetOutfitDetails(outfitId: number): OutfitDetails;
 	/** Returns the outfit details for the given outfit. @yields */
 	GetOutfitDetailsAsync(outfitId: number): OutfitDetails;
 	/** Returns outfit data for the `Players.LocalPlayer`. @yields @deprecated */
-	GetOutfits(outfitSource?: Enum.OutfitSource, outfitType?: Enum.OutfitType): OutfitPages;
+	GetOutfits(outfitSource?: EnumInput<Enum.OutfitSource>, outfitType?: EnumInput<Enum.OutfitType>): OutfitPages;
 	/** Returns outfit data for the `Players.LocalPlayer`. @yields */
-	GetOutfitsAsync(outfitSource?: Enum.OutfitSource, outfitType?: Enum.OutfitType): OutfitPages;
+	GetOutfitsAsync(outfitSource?: EnumInput<Enum.OutfitSource>, outfitType?: EnumInput<Enum.OutfitType>): OutfitPages;
 	/** Returns a list of recommended assets based on a given `AssetType` and asset ID. @yields @deprecated */
-	GetRecommendedAssets(assetType: Enum.AvatarAssetType, contextAssetId?: number): RecommendedAsset[];
+	GetRecommendedAssets(assetType: EnumInput<Enum.AvatarAssetType>, contextAssetId?: number): RecommendedAsset[];
 	/** Returns a list of recommended assets based on a given `AssetType` and asset ID. @yields */
-	GetRecommendedAssetsAsync(assetType: Enum.AvatarAssetType, contextAssetId?: number): RecommendedAsset[];
+	GetRecommendedAssetsAsync(assetType: EnumInput<Enum.AvatarAssetType>, contextAssetId?: number): RecommendedAsset[];
 	/** Returns a list of recommended bundles for a given bundle id. @yields @deprecated */
 	GetRecommendedBundles(bundleId: number): RecommendedBundle[];
 	/** Returns a list of recommended bundles for a given bundle id. @yields */
@@ -1500,17 +1500,17 @@ interface AvatarEditorService extends Instance {
 	/** Prompts the `Players.LocalPlayer` to allow the developer to read what items the user has in their inventory and other avatar editor related information. */
 	PromptAllowInventoryReadAccess(): void;
 	/** Prompts the `Players.LocalPlayer` to save the given `HumanoidDescription` as an outfit. */
-	PromptCreateOutfit(outfit: HumanoidDescription, rigType: Enum.HumanoidRigType, outfitOptions?: Record<string, never>, outfitType?: Enum.OutfitType): void;
+	PromptCreateOutfit(outfit: HumanoidDescription, rigType: EnumInput<Enum.HumanoidRigType>, outfitOptions?: Record<string, never>, outfitType?: Enum.OutfitType): void;
 	/** Prompts the `Players.LocalPlayer` to delete the given outfit. */
 	PromptDeleteOutfit(outfitId: number): void;
 	/** Prompts the `Players.LocalPlayer` to rename the given outfit. */
 	PromptRenameOutfit(outfitId: number): void;
 	/** Prompts the `Players.LocalPlayer` to update their avatar based on the given `HumanoidDescription` and `HumanoidRigType` of R6 or R15. */
-	PromptSaveAvatar(humanoidDescription: HumanoidDescription, rigType: Enum.HumanoidRigType): void;
+	PromptSaveAvatar(humanoidDescription: HumanoidDescription, rigType: EnumInput<Enum.HumanoidRigType>): void;
 	/** Prompts the `Players.LocalPlayer` to favorite or unfavorite the given asset or bundle. */
-	PromptSetFavorite(itemId: number, itemType: Enum.AvatarItemType, shouldFavorite: boolean): void;
+	PromptSetFavorite(itemId: number, itemType: EnumInput<Enum.AvatarItemType>, shouldFavorite: boolean): void;
 	/** Prompts the `Players.LocalPlayer` to update the given outfit. */
-	PromptUpdateOutfit(outfitId: number, updatedOutfit: HumanoidDescription, rigType: Enum.HumanoidRigType): void;
+	PromptUpdateOutfit(outfitId: number, updatedOutfit: HumanoidDescription, rigType: EnumInput<Enum.HumanoidRigType>): void;
 	/** Returns a `CatalogPages` object containing the result of the given search. @yields @deprecated */
 	SearchCatalog(searchParameters: CatalogSearchParams): CatalogPages;
 	/** Returns a `CatalogPages` object containing the result of the given search. @yields */
@@ -1778,23 +1778,23 @@ interface BasePart extends PVInstance {
 	/** Returns the linear velocity of the part's assembly at the given position relative to this part. */
 	GetVelocityAtPosition(position: Vector3): Vector3;
 	/** Creates a new `IntersectOperation` from the overlapping geometry of the part and the other parts in the given array. @yields */
-	IntersectAsync(parts: readonly Instance[], collisionfidelity?: Enum.CollisionFidelity, renderFidelity?: Enum.RenderFidelity): IntersectOperation;
+	IntersectAsync(parts: readonly Instance[], collisionfidelity?: EnumInput<Enum.CollisionFidelity>, renderFidelity?: EnumInput<Enum.RenderFidelity>): IntersectOperation;
 	/** Returns true if the object is connected to a part that will hold it in place (eg an `Anchored` part), otherwise returns false. */
 	IsGrounded(): boolean;
 	/** Creates a joint on any side of the object that has a surface ID that can make a joint. @deprecated SurfaceType based joining is deprecated, do not use MakeJoints for new projects. `WeldConstraints` and `HingeConstraints` should be used instead. */
 	MakeJoints(): void;
 	/** Changes the size of an object just like using the Studio resize tool. */
-	Resize(normalId: Enum.NormalId, deltaAmount: number): boolean;
+	Resize(normalId: EnumInput<Enum.NormalId>, deltaAmount: number): boolean;
 	/** Sets the given player as network owner for this and all connected parts. */
 	SetNetworkOwner(playerInstance?: Player): void;
 	/** Lets the game engine dynamically decide who will handle the part's physics (one of the clients or the server). */
 	SetNetworkOwnershipAuto(): void;
 	/** Creates a new `UnionOperation` from the part, minus the geometry occupied by the parts in the given array. @yields */
-	SubtractAsync(parts: readonly Instance[], collisionfidelity?: Enum.CollisionFidelity, renderFidelity?: Enum.RenderFidelity): UnionOperation;
+	SubtractAsync(parts: readonly Instance[], collisionfidelity?: EnumInput<Enum.CollisionFidelity>, renderFidelity?: EnumInput<Enum.RenderFidelity>): UnionOperation;
 	/** Returns the angular acceleration that would result from applying a given torque to this part's assembly, optionally accounting for gyroscopic effects. */
 	TorqueToAngularAcceleration(torque: Vector3, angVelocity?: Vector3): Vector3;
 	/** Creates a new `UnionOperation` from the part, plus the geometry occupied by the parts in the given array. @yields */
-	UnionAsync(parts: readonly Instance[], collisionfidelity?: Enum.CollisionFidelity, renderFidelity?: Enum.RenderFidelity): UnionOperation;
+	UnionAsync(parts: readonly Instance[], collisionfidelity?: EnumInput<Enum.CollisionFidelity>, renderFidelity?: EnumInput<Enum.RenderFidelity>): UnionOperation;
 	/** @deprecated This deprecated function is a variant of `BasePart:BreakJoints()` which should be used instead. */
 	breakJoints(): void;
 	/** @deprecated This Camel Case property has been deprecated in favor of its Pascal Case variant, `BasePart:GetMass()`. */
@@ -1802,7 +1802,7 @@ interface BasePart extends PVInstance {
 	/** @deprecated This deprecated function is a variant of `BasePart:MakeJoints()` which should be used instead. */
 	makeJoints(): void;
 	/** @deprecated This deprecated function is a variant of `BasePart:Resize()` which should be used instead. */
-	resize(normalId: Enum.NormalId, deltaAmount: number): boolean;
+	resize(normalId: EnumInput<Enum.NormalId>, deltaAmount: number): boolean;
 	/** Fires on the local client when another part comes in contact with this part. @deprecated This event is deprecated in favor of `BasePart.Touched`. */
 	readonly LocalSimulationTouched: RBXScriptSignal<(part: BasePart) => void>;
 	/** Fires when the part's appearance changes due to a `Shirt`. @deprecated This event is deprecated. Do not use it for new work. */
@@ -2300,7 +2300,7 @@ interface Camera extends PVInstance {
 	/** Creates a unit `Ray` from a position on the screen (in pixels), at a set depth from the `Camera` orientated in the camera's direction. Accounts for the GUI inset. */
 	ScreenPointToRay(x: number, y: number, depth?: number): Ray;
 	/** Sets the `CameraPanMode` to be used by the `Camera` on mobile devices. @deprecated This method has been deprecated and should not be used in new work. */
-	SetCameraPanMode(mode?: Enum.CameraPanMode): void;
+	SetCameraPanMode(mode?: EnumInput<Enum.CameraPanMode>): void;
 	/** Sets the current rotation applied around the camera's Z-axis. @deprecated This method has been deprecated. Instead use the `CFrame` property to 'roll' the `Camera`. */
 	SetRoll(rollAngle: number): void;
 	/** Tilts the `Camera` around its `Focus` in 10 degree increments around the camera's X axis. @deprecated This method was used for legacy camera controls and has been deprecated. Do not use in new work. */
@@ -2346,7 +2346,7 @@ interface CaptureService extends Instance {
 	/** Polls the status of an in-progress capture upload started by `StartUploadCaptureAsync()`. @yields */
 	CheckUploadCaptureStatusAsync(token: string): LuaTuple<[result: Enum.UploadCaptureResult, assetId: number]>;
 	/** Prompts the user for permission to access their local capture gallery. @yields */
-	PromptCaptureGalleryPermissionAsync(captureGalleryPermission: Enum.CaptureGalleryPermission): boolean;
+	PromptCaptureGalleryPermissionAsync(captureGalleryPermission: EnumInput<Enum.CaptureGalleryPermission>): boolean;
 	/** Prompts the user to save specified captures to their gallery. */
 	PromptSaveCapturesToGallery(captures: readonly (string | Capture)[], resultCallback: (results: Map<string | Capture, boolean>) => void): void;
 	/** Prompts the user to share a specified capture. */
@@ -2452,7 +2452,7 @@ interface Chat extends Instance {
 	/** Will return false if the two users cannot communicate because their account settings do not allow it. @yields */
 	CanUsersChatAsync(userIdFrom: number, userIdTo: number): boolean;
 	/** Fires the `Chat.Chatted` event with the parameters specified in this method. */
-	Chat(partOrCharacter: Instance, message: string, color?: Enum.ChatColor): void;
+	Chat(partOrCharacter: Instance, message: string, color?: EnumInput<Enum.ChatColor>): void;
 	/** Filters a string sent from a player to another player using filtering that is appropriate to the players' account settings. @yields */
 	FilterStringAsync(stringToFilter: string, playerFrom: Player, playerTo: Player): string;
 	/** Filters a string sent from a player meant for broadcast to no particular target. More restrictive than `Chat:FilterStringAsync()`. @yields */
@@ -2460,7 +2460,7 @@ interface Chat extends Instance {
 	/** Filters a string appropriate to the given player's age settings, so they see what is appropriate to them. @yields @deprecated This item has been superseded by `Chat:FilterStringAsync()` and `Chat:FilterStringForBroadcast()` which should be used in all new work */
 	FilterStringForPlayerAsync(stringToFilter: string, playerToFilterFor: Player): string;
 	/** Invoke a chat callback function registered by `RegisterChatCallback`. Used by the Luau Chat System. */
-	InvokeChatCallback(callbackType: Enum.ChatCallbackType, ...callbackArguments: unknown[]): LuaTuple<unknown[]>;
+	InvokeChatCallback(callbackType: EnumInput<Enum.ChatCallbackType>, ...callbackArguments: unknown[]): LuaTuple<unknown[]>;
 	/** Register a function to be called upon the invocation of some chat system event (`InvokeChatCallback`). */
 	RegisterChatCallback(callbackType: Enum.ChatCallbackType.OnCreatingChatWindow, callbackFunction: () => object): void;
 	RegisterChatCallback(callbackType: Enum.ChatCallbackType.OnClientFormattingMessage, callbackFunction: (message: ChatCallbackMessage) => object | void): void;
@@ -2845,7 +2845,7 @@ interface ContextActionService extends Instance {
 	/** Binds _functionToBind_ to input events such as key presses, mouse movement, or controller input. @deprecated This item has been superseded by `ContextActionService:BindAction()` which should be used in all new work. */
 	BindActionToInputTypes(actionName: string, functionToBind: (actionName: string, inputState: Enum.UserInputState, inputObject: InputObject) => Enum.ContextActionResult | void, createTouchButton: boolean, ...inputTypes: (Enum.KeyCode | Enum.UserInputType | Enum.PlayerActions)[]): void;
 	/** Bind a `KeyCode` with a specific `UserInputType` to trigger `Tool.Activation` and `ClickDetector` events. */
-	BindActivate(userInputTypeForActivation: Enum.UserInputType, ...keyCodesForActivation: Enum.KeyCode[]): void;
+	BindActivate(userInputTypeForActivation: EnumInput<Enum.UserInputType>, ...keyCodesForActivation: Enum.KeyCode[]): void;
 	/** Get a table of information about all bound actions (key is the name passed to `BindAction`, value is a table from `GetBoundActionInfo` when called with the key). */
 	GetAllBoundActionInfo(): Map<string, BoundActionInfo>;
 	/** Get a table of information about a bound action given its name originally passed to `BindAction`. */
@@ -2865,7 +2865,7 @@ interface ContextActionService extends Instance {
 	/** Unbind an action from input given its name. */
 	UnbindAction(actionName: string): void;
 	/** Unbind a `KeyCode` with a specific `UserInputType` from triggering `Tool.Activation` when bound with `ContextActionService:BindActivate()`. */
-	UnbindActivate(userInputTypeForActivation: Enum.UserInputType, keyCodeForActivation?: Enum.KeyCode): void;
+	UnbindActivate(userInputTypeForActivation: EnumInput<Enum.UserInputType>, keyCodeForActivation?: EnumInput<Enum.KeyCode>): void;
 	/** Removes all functions bound. No actionNames will remain. All touch buttons will be removed. */
 	UnbindAllActions(): void;
 	/** Fires when the current player equips a `Tool`. */
@@ -2877,15 +2877,15 @@ interface ContextActionService extends Instance {
 interface Controller extends Instance {
 	readonly _nominal_Controller: unique symbol;
 	/** Activates an overriding bind on the specified button. */
-	BindButton(button: Enum.Button, caption: string): void;
+	BindButton(button: EnumInput<Enum.Button>, caption: string): void;
 	/** Returns whether or not Button is being pressed. */
-	GetButton(button: Enum.Button): boolean;
+	GetButton(button: EnumInput<Enum.Button>): boolean;
 	/** Removes the bind on button. */
-	UnbindButton(button: Enum.Button): void;
+	UnbindButton(button: EnumInput<Enum.Button>): void;
 	/** @deprecated This function is a deprecated variant of `Controller:BindButton()` which should be used instead. */
-	bindButton(button: Enum.Button, caption: string): void;
+	bindButton(button: EnumInput<Enum.Button>, caption: string): void;
 	/** @deprecated This function is a deprecated variant of `Controller:GetButton()` which should be used instead. */
-	getButton(button: Enum.Button): boolean;
+	getButton(button: EnumInput<Enum.Button>): boolean;
 	/** Fired when the pressed state of a bound button is changed. This event can be used in conjunction with `Controller:GetButton()` to see whether a bound button is being pressed down or not. */
 	readonly ButtonChanged: RBXScriptSignal<(button: Enum.Button) => void>;
 }
@@ -3123,11 +3123,11 @@ interface DataModel extends ServiceProvider {
 	/** This method is no longer useful and will always return false. @deprecated This item is deprecated. Use `RunService:IsServer()` to see if your code is running on the server. */
 	GetRemoteBuildMode(): boolean;
 	/** Returns whether gear of the given `GearType` is permitted to be added to `Players'` `StarterGears`. @deprecated This property is deprecated and is no longer functional. It should not be used. */
-	IsGearTypeAllowed(gearType: Enum.GearType): boolean;
+	IsGearTypeAllowed(gearType: EnumInput<Enum.GearType>): boolean;
 	/** Returns true if the client has finished loading the game for the first time. */
 	IsLoaded(): boolean;
 	/** Saves the current place. @yields @deprecated This item is deprecated. Do not use it for new work. */
-	SavePlace(saveFilter?: Enum.SaveFilter): boolean;
+	SavePlace(saveFilter?: EnumInput<Enum.SaveFilter>): boolean;
 	/** Fires when SetGearSettings is called with a different value for `allowedGenres`. @deprecated This item is deprecated . Do not use it for new work. */
 	readonly AllowedGearTypeChanged: RBXScriptSignal<() => void>;
 	/** Fires when the user prompts and increase or decrease in graphics quality using the hotkeys. */
@@ -3141,7 +3141,7 @@ interface DataModel extends ServiceProvider {
 	/** Fires on the server when the server has been scheduled to restart. Provides the scheduled restart time, source, and custom attributes. */
 	readonly ServerRestartScheduled: RBXScriptSignal<(restartTime: DateTime, source: Enum.CloseReason, attributes: Map<string, unknown>) => void>;
 	/** Invoked before the game is shut down. When this callback returns, or the timeout period is hit, the game finishes shutting down. @deprecated This function is deprecated. It is recommended to use `DataModel:BindToClose()` instead. */
-	OnClose: () => LuaTuple<unknown[]>;
+	OnClose: (() => void) | undefined;
 }
 /** The DataModelMesh is an abstract class from which mesh classes descend. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/DataModelMesh) */
 interface DataModelMesh extends Instance {
@@ -3157,13 +3157,13 @@ interface DataModelMesh extends Instance {
 interface DataStore extends GlobalDataStore {
 	readonly _nominal_DataStore: unique symbol;
 	/** Retrieves the specified key version. @yields */
-	GetVersionAsync(key: string, version: string): LuaTuple<[value: unknown, keyInfo: DataStoreKeyInfo | undefined]>;
+	GetVersionAsync<T = unknown>(key: string, version: string): LuaTuple<[value: T | undefined, keyInfo: DataStoreKeyInfo | undefined]>;
 	/** Retrieves the key version that was current at a given time. @yields */
-	GetVersionAtTimeAsync(key: string, timestamp: number): LuaTuple<[value: unknown, keyInfo: DataStoreKeyInfo | undefined]>;
+	GetVersionAtTimeAsync<T = unknown>(key: string, timestamp: number): LuaTuple<[value: T | undefined, keyInfo: DataStoreKeyInfo | undefined]>;
 	/** Returns a `DataStoreKeyPages` object for enumerating through keys of a data store. @yields */
 	ListKeysAsync(prefix?: string, pageSize?: number, cursor?: string, excludeDeleted?: boolean): DataStoreKeyPages;
 	/** Enumerates all versions of a key. @yields */
-	ListVersionsAsync(key: string, sortDirection?: Enum.SortDirection, minDate?: number, maxDate?: number, pageSize?: number): DataStoreVersionPages;
+	ListVersionsAsync(key: string, sortDirection?: EnumInput<Enum.SortDirection>, minDate?: number, maxDate?: number, pageSize?: number): DataStoreVersionPages;
 	/** Permanently deletes the specified version of a key. @yields @deprecated This method is deprecated. Do not use it for new work. */
 	RemoveVersionAsync(key: string, version: string): void;
 }
@@ -3255,11 +3255,11 @@ interface DataStoreService extends Instance {
 	/** Get an `OrderedDataStore` given a name and optional scope. */
 	GetOrderedDataStore(name: string, scope?: string): OrderedDataStore;
 	/** Returns the number of requests that can be made by the given request type. */
-	GetRequestBudgetForRequestType(requestType: Enum.DataStoreRequestType): number;
+	GetRequestBudgetForRequestType(requestType: EnumInput<Enum.DataStoreRequestType>): number;
 	/** Returns a `DataStoreListingPages` object for enumerating through all of the experience's data stores. @yields */
 	ListDataStoresAsync(prefix?: string, pageSize?: number, cursor?: string): DataStoreListingPages;
 	/** Sets the rate limit for a given request type per minute. */
-	SetRateLimitForRequestType(requestType: Enum.DataStoreRequestType, baseLimit: number, perPlayerLimit: number): void;
+	SetRateLimitForRequestType(requestType: EnumInput<Enum.DataStoreRequestType>, baseLimit: number, perPlayerLimit: number): void;
 }
 /** Specifies additional parameters for a `GlobalDataStore:SetAsync()` call. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/DataStoreSetOptions) */
 interface DataStoreSetOptions extends Instance {
@@ -3595,7 +3595,7 @@ interface DragDetector extends ClickDetector {
 interface Dragger extends Instance {
 	readonly _nominal_Dragger: unique symbol;
 	/** Rotates the currently dragged part(s) by 90 degrees on the given axis. */
-	AxisRotate(axis?: Enum.Axis): void;
+	AxisRotate(axis?: EnumInput<Enum.Axis>): void;
 	/** Initializes a dragging action, specifying which parts to use when dragging. */
 	MouseDown(mousePart: Instance, pointOnMousePart: Vector3, parts: readonly Instance[]): void;
 	/** Tries to move the currently dragged part to the point where MouseRay hits another part. */
@@ -3663,17 +3663,17 @@ interface EditableImage extends RBXObject {
 	/** Destroys the image contents and immediately reclaims the memory they use. */
 	Destroy(): void;
 	/** Draws a circle at the specified point. */
-	DrawCircle(center: Vector2, radius: number, color: Color3, transparency?: number, combineType?: Enum.ImageCombineType, antiAliasing?: Enum.AntiAliasing, alphaBlendType?: Enum.ImageAlphaType): void;
+	DrawCircle(center: Vector2, radius: number, color: Color3, transparency?: number, combineType?: EnumInput<Enum.ImageCombineType>, antiAliasing?: EnumInput<Enum.AntiAliasing>, alphaBlendType?: EnumInput<Enum.ImageAlphaType>): void;
 	/** Draws another `EditableImage` into this `EditableImage` at the given position. */
-	DrawImage(position: Vector2, image: EditableImage, combineType?: Enum.ImageCombineType, alphaBlendType?: Enum.ImageAlphaType): void;
+	DrawImage(position: Vector2, image: EditableImage, combineType?: EnumInput<Enum.ImageCombineType>, alphaBlendType?: EnumInput<Enum.ImageAlphaType>): void;
 	/** Projects another `EditableImage` onto a surface using an `EditableMesh` or prepared `WrapTextureTransfer` and stores the result on this `EditableImage`. */
 	DrawImageProjected(projectionSource: EditableMesh | WrapTextureTransfer, projection: ProjectionParams, brushConfig: BrushConfig): void;
 	/** Draws an image into this `EditableImage` with transformations including scaling and rotation, placing it at the specified position. */
 	DrawImageTransformed(position: Vector2, scale: Vector2, rotation: number, image: EditableImage, options?: DrawImageTransformedOptions): void;
 	/** Draws a line between two provided points. */
-	DrawLine(p1: Vector2, p2: Vector2, color: Color3, transparency?: number, combineType?: Enum.ImageCombineType, antiAliasing?: Enum.AntiAliasing, alphaBlendType?: Enum.ImageAlphaType): void;
+	DrawLine(p1: Vector2, p2: Vector2, color: Color3, transparency?: number, combineType?: EnumInput<Enum.ImageCombineType>, antiAliasing?: EnumInput<Enum.AntiAliasing>, alphaBlendType?: EnumInput<Enum.ImageAlphaType>): void;
 	/** Draws a rectangle of the given size at the given top-left position. */
-	DrawRectangle(position: Vector2, size: Vector2, color: Color3, transparency?: number, combineType?: Enum.ImageCombineType, alphaBlendType?: Enum.ImageAlphaType): void;
+	DrawRectangle(position: Vector2, size: Vector2, color: Color3, transparency?: number, combineType?: EnumInput<Enum.ImageCombineType>, alphaBlendType?: EnumInput<Enum.ImageAlphaType>): void;
 	/** Reads a rectangular region of pixels into a buffer. */
 	ReadPixelsBuffer(position: Vector2, size: Vector2): buffer;
 	/** Projects pixels from a texture into this `EditableImage` using an `EditableMesh` or prepared `WrapTextureTransfer`. */
@@ -3704,13 +3704,13 @@ interface EditableMesh extends RBXObject {
 	BatchAdd(attr: Enum.MeshAttribute, data: readonly Vector3[] | readonly Vector2[] | readonly (readonly number[])[]): number[];
 	BatchAdd(attr: Enum.MeshAttribute, colors: readonly Color3[], alphas: readonly number[]): number[];
 	/** Returns the per-corner attribute IDs for each face in a batch. */
-	BatchGetFaceAttributes(attr: Enum.MeshAttribute, faceIds: readonly number[]): number[][];
+	BatchGetFaceAttributes(attr: EnumInput<Enum.MeshAttribute>, faceIds: readonly number[]): number[][];
 	/** Returns attribute values for each ID in a batch. */
 	BatchGetValues(ids: readonly number[]): LuaTuple<[values: Vector3[] | Vector2[] | Color3[], alphas: number[] | undefined]>;
 	/** Returns the attribute IDs associated with each vertex in a batch. */
-	BatchGetVertexAttributes(attr: Enum.MeshAttribute, vertexIds: readonly number[]): number[][];
+	BatchGetVertexAttributes(attr: EnumInput<Enum.MeshAttribute>, vertexIds: readonly number[]): number[][];
 	/** Returns the attribute ID at each specified corner for a batch of vertex–face pairs. */
-	BatchGetVertexFaceAttributes(attr: Enum.MeshAttribute, vertexIds: readonly number[], faceIds: readonly number[]): number[];
+	BatchGetVertexFaceAttributes(attr: EnumInput<Enum.MeshAttribute>, vertexIds: readonly number[], faceIds: readonly number[]): number[];
 	/** Removes a batch of faces. */
 	BatchRemove(faceIds: readonly number[]): void;
 	/** Sets the per-corner attribute IDs for each face in a batch. */
@@ -3776,7 +3776,7 @@ interface EditableMesh extends RBXObject {
 	/** Returns all FACS corrective poses that are in use. */
 	GetFacsCorrectivePoses(): Enum.FacsActionUnit[][];
 	/** Returns bone IDs and bone `CFrames` for all bones in a specific FACS action unit. */
-	GetFacsPose(action: Enum.FacsActionUnit): LuaTuple<[boneIds: number[], cframes: CFrame[]]>;
+	GetFacsPose(action: EnumInput<Enum.FacsActionUnit>): LuaTuple<[boneIds: number[], cframes: CFrame[]]>;
 	/** Returns all FACS action units that have poses defined. */
 	GetFacsPoses(): Enum.FacsActionUnit[];
 	/** Returns the normal vector for the given normal ID. */
@@ -3854,11 +3854,11 @@ interface EditableMesh extends RBXObject {
 	/** Sets the face's vertices to new vertex IDs. */
 	SetFaceVertices(faceId: number, ids: readonly number[]): void;
 	/** Set `CFrame` for an individual bone in a specific FACS action unit. */
-	SetFacsBonePose(action: Enum.FacsActionUnit, boneId: number, cframe: CFrame): void;
+	SetFacsBonePose(action: EnumInput<Enum.FacsActionUnit>, boneId: number, cframe: CFrame): void;
 	/** Set pose for all bones in a specific FACS corrective pose. */
 	SetFacsCorrectivePose(actions: readonly Enum.FacsActionUnit[], boneIds: readonly number[], cframes: readonly CFrame[]): void;
 	/** Set pose for all bones in a specific FACS action unit. */
-	SetFacsPose(action: Enum.FacsActionUnit, boneIds: readonly number[], cframes: readonly CFrame[]): void;
+	SetFacsPose(action: EnumInput<Enum.FacsActionUnit>, boneIds: readonly number[], cframes: readonly CFrame[]): void;
 	/** Set the normal for a normal ID. */
 	SetNormal(normalId: number, normal: Vector3): void;
 	/** Sets a vertex position in the mesh's local object space. */
@@ -3886,15 +3886,15 @@ interface EncodingService extends Instance {
 	/** Encodes binary data from a buffer into Base64 format, returning the result as a new buffer. */
 	Base64Encode(input: buffer): buffer;
 	/** Compresses binary buffer data using the specified algorithm and compression level. */
-	CompressBuffer(input: buffer, algorithm: Enum.CompressionAlgorithm, compressionLevel?: number): buffer;
+	CompressBuffer(input: buffer, algorithm: EnumInput<Enum.CompressionAlgorithm>, compressionLevel?: number): buffer;
 	/** Computes a cryptographic hash of a buffer's binary data using the specified algorithm. */
-	ComputeBufferHash(input: buffer, algorithm: Enum.HashAlgorithm): buffer;
+	ComputeBufferHash(input: buffer, algorithm: EnumInput<Enum.HashAlgorithm>): buffer;
 	/** Computes a cryptographic hash of a string using the specified algorithm. */
-	ComputeStringHash(input: string, algorithm: Enum.HashAlgorithm): string;
+	ComputeStringHash(input: string, algorithm: EnumInput<Enum.HashAlgorithm>): string;
 	/** Decompresses binary buffer data that was compressed with the specified algorithm. */
-	DecompressBuffer(input: buffer, algorithm: Enum.CompressionAlgorithm): buffer;
+	DecompressBuffer(input: buffer, algorithm: EnumInput<Enum.CompressionAlgorithm>): buffer;
 	/** Returns the expected decompressed size of a compressed buffer, or nil if the size is unknown or invalid. */
-	GetDecompressedBufferSize(input: buffer, algorithm: Enum.CompressionAlgorithm): number | undefined;
+	GetDecompressedBufferSize(input: buffer, algorithm: EnumInput<Enum.CompressionAlgorithm>): number | undefined;
 }
 /** Controls the volume of incoming audio across three frequency ranges. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/EqualizerSoundEffect) */
 interface EqualizerSoundEffect extends SoundEffect {
@@ -4352,17 +4352,17 @@ interface GlobalDataStore extends Instance {
 	/** Returns the values of multiple keys from the data store in a single request. @yields */
 	BatchGetAsync(keys: readonly string[], options?: BatchDataStoreGetOptions): Map<string, BatchGetEntry>;
 	/** Returns the value of a key in a specified data store and a `DataStoreKeyInfo` instance. @yields */
-	GetAsync(key: string, options?: DataStoreGetOptions): LuaTuple<[value: unknown, keyInfo: DataStoreKeyInfo | undefined]>;
+	GetAsync<T = unknown>(key: string, options?: DataStoreGetOptions): LuaTuple<[value: T | undefined, keyInfo: DataStoreKeyInfo | undefined]>;
 	/** Increments the value of a key by the provided amount (both must be integers). @yields */
 	IncrementAsync(key: string, delta?: number, userIds?: readonly number[], options?: DataStoreIncrementOptions): number;
 	/** Sets a callback function to be executed any time the value associated with a key is changed. @deprecated This function has been deprecated and should not be used in new work. You can use the `Cross Server Messaging Service` to publish and subscribe to topics to receive near real-time updates, completely replacing the need for this function. */
 	OnUpdate(key: string, callback: (value: unknown) => void): RBXScriptConnection;
 	/** Removes the specified key while also retaining an accessible version. @yields */
-	RemoveAsync(key: string): LuaTuple<[value: unknown, keyInfo: DataStoreKeyInfo | undefined]>;
+	RemoveAsync<T = unknown>(key: string): LuaTuple<[value: T | undefined, keyInfo: DataStoreKeyInfo | undefined]>;
 	/** Sets the value of the data store for the given key. @yields */
 	SetAsync(key: string, value: unknown, userIds?: readonly number[], options?: DataStoreSetOptions): string;
 	/** Updates a key's value with a new value from the specified callback function. @yields */
-	UpdateAsync(key: string, transformFunction: (value: unknown, keyInfo: DataStoreKeyInfo | undefined) => LuaTuple<[newValue: unknown, userIds?: readonly number[], metadata?: object]> | undefined): LuaTuple<[value: unknown, keyInfo: DataStoreKeyInfo | undefined]>;
+	UpdateAsync<Old = unknown, New = Old>(key: string, transformFunction: (value: Old | undefined, keyInfo: DataStoreKeyInfo | undefined) => LuaTuple<[newValue: New | undefined, userIds?: readonly number[], metadata?: object]> | New | undefined): LuaTuple<[value: New | undefined, keyInfo: DataStoreKeyInfo | undefined]>;
 }
 /** Collection of menu settings for Roblox Studio. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/GlobalSettings) */
 interface GlobalSettings extends GenericSettings {
@@ -4569,11 +4569,11 @@ interface GuiObject extends GuiBase2d {
 	/** Determines the order in which a `GuiObject` renders relative to others. */
 	ZIndex: number;
 	/** Smoothly moves a GUI to a new `UDim2`. @deprecated This function is deprecated in favor of using `TweenService`, which allows for better customization using an object-oriented and event-based approach. */
-	TweenPosition(endPosition: UDim2, easingDirection?: Enum.EasingDirection, easingStyle?: Enum.EasingStyle, time?: number, override?: boolean, callback?: (status: Enum.TweenStatus) => void): boolean;
+	TweenPosition(endPosition: UDim2, easingDirection?: EnumInput<Enum.EasingDirection>, easingStyle?: EnumInput<Enum.EasingStyle>, time?: number, override?: boolean, callback?: (status: Enum.TweenStatus) => void): boolean;
 	/** Smoothly resizes a `GuiObject` to a new `UDim2`. @deprecated This function is deprecated in favor of using `TweenService`, which allows for better customization using an object-oriented and event-based approach. */
-	TweenSize(endSize: UDim2, easingDirection?: Enum.EasingDirection, easingStyle?: Enum.EasingStyle, time?: number, override?: boolean, callback?: (status: Enum.TweenStatus) => void): boolean;
+	TweenSize(endSize: UDim2, easingDirection?: EnumInput<Enum.EasingDirection>, easingStyle?: EnumInput<Enum.EasingStyle>, time?: number, override?: boolean, callback?: (status: Enum.TweenStatus) => void): boolean;
 	/** Smoothly moves a GUI to a new size and position. @deprecated This function is deprecated in favor of using `TweenService`, which allows for better customization using an object-oriented and event-based approach. */
-	TweenSizeAndPosition(endSize: UDim2, endPosition: UDim2, easingDirection?: Enum.EasingDirection, easingStyle?: Enum.EasingStyle, time?: number, override?: boolean, callback?: (status: Enum.TweenStatus) => void): boolean;
+	TweenSizeAndPosition(endSize: UDim2, endPosition: UDim2, easingDirection?: EnumInput<Enum.EasingDirection>, easingStyle?: EnumInput<Enum.EasingStyle>, time?: number, override?: boolean, callback?: (status: Enum.TweenStatus) => void): boolean;
 	/** Fired when a player begins dragging the object. @deprecated This property is deprecated. Use `UIDragDetector` instead, as it supports more input types and can be better customized. */
 	readonly DragBegin: RBXScriptSignal<(initialPosition: UDim2) => void>;
 	/** Fired when a player stops dragging the object. @deprecated This property is deprecated. Use `UIDragDetector` instead, as it supports more input types and can be better customized. */
@@ -4655,7 +4655,7 @@ interface GuiService extends Instance {
 	/** Returns two `Vector2` values representing the inset of user GUIs in pixels, from the top‑left corner of the screen and the bottom‑right corner of the screen respectively. */
 	GetGuiInset(): LuaTuple<[topLeft: Vector2, bottomRight: Vector2]>;
 	/** Takes an `ScreenInsets` value and returns a `Rect` describing the inset region, relative to the `CoreUISafeInsets` area. */
-	GetInsetArea(screenInsets: Enum.ScreenInsets): Rect;
+	GetInsetArea(screenInsets: EnumInput<Enum.ScreenInsets>): Rect;
 	/** Returns whether the avatar inspection menu is enabled. */
 	GetInspectMenuEnabled(): boolean;
 	/** Allows the avatar inspection menu to appear showing the assets listed in a `HumanoidDescription` object. */
@@ -4759,13 +4759,13 @@ interface HapticEffect extends Instance {
 interface HapticService extends Instance {
 	readonly _nominal_HapticService: unique symbol;
 	/** Returns the current vibration value set to the specified `UserInputType` and `VibrationMotor`. */
-	GetMotor(inputType: Enum.UserInputType, vibrationMotor: Enum.VibrationMotor): number | undefined;
+	GetMotor(inputType: EnumInput<Enum.UserInputType>, vibrationMotor: EnumInput<Enum.VibrationMotor>): number | undefined;
 	/** Returns `true` if the specified motor is available to be used with the specified `UserInputType`. */
-	IsMotorSupported(inputType: Enum.UserInputType, vibrationMotor: Enum.VibrationMotor): boolean;
+	IsMotorSupported(inputType: EnumInput<Enum.UserInputType>, vibrationMotor: EnumInput<Enum.VibrationMotor>): boolean;
 	/** Returns `true` if the specified `UserInputType` supports haptic feedback. */
-	IsVibrationSupported(inputType: Enum.UserInputType): boolean;
+	IsVibrationSupported(inputType: EnumInput<Enum.UserInputType>): boolean;
 	/** Sets the vibration intensity of the specified `UserInputType` and `VibrationMotor`. */
-	SetMotor(inputType: Enum.UserInputType, vibrationMotor: Enum.VibrationMotor, ...vibrationValues: number[]): void;
+	SetMotor(inputType: EnumInput<Enum.UserInputType>, vibrationMotor: EnumInput<Enum.VibrationMotor>, ...vibrationValues: number[]): void;
 }
 /** A deprecated accessory container superseded by `Accessory`. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/Hat) @deprecated This class has been superseded by the `Accessory` class. Do not use it for new work. */
 interface Hat extends Accoutrement {
@@ -4865,7 +4865,7 @@ interface HttpService extends Instance {
 	/** Indicates whether HTTP requests can be sent to external websites. */
 	readonly HttpEnabled: boolean;
 	/** Creates a client that opens a persistent connection to stream data. */
-	CreateWebStreamClient(streamClientType: Enum.WebStreamClientType, requestOptions: RequestAsyncRequest): WebStreamClient;
+	CreateWebStreamClient(streamClientType: EnumInput<Enum.WebStreamClientType>, requestOptions: RequestAsyncRequest): WebStreamClient;
 	/** Generates a UUID/GUID random string, optionally with curly braces. */
 	GenerateGUID(wrapInCurlyBraces?: boolean): string;
 	/** Sends an HTTP `GET` request. @yields */
@@ -4877,7 +4877,7 @@ interface HttpService extends Instance {
 	/** Generate a JSON string from a Luau table. */
 	JSONEncode(input: unknown): string;
 	/** Sends an HTTP `POST` request. @yields */
-	PostAsync(url: string | Secret, data: string, content_type?: Enum.HttpContentType, compress?: boolean, headers?: HttpHeaders): string;
+	PostAsync(url: string | Secret, data: string, content_type?: EnumInput<Enum.HttpContentType>, compress?: boolean, headers?: HttpHeaders): string;
 	/** Sends an HTTP request using any HTTP method given a dictionary of information. @yields */
 	RequestAsync(requestOptions: RequestAsyncRequest): RequestAsyncResponse;
 	/** Replaces URL-unsafe characters with '%' and two hexadecimal characters. */
@@ -4967,21 +4967,21 @@ interface Humanoid extends Instance {
 	/** Adds a custom status to the Humanoid. @deprecated This item is deprecated, as it was a part of the unfinished RbxStatus library which would have allowed you to add conditions to a Humanoid. Do not use it for new work. */
 	AddCustomStatus(status: string): boolean;
 	/** Adds a BoolValue to the Humanoid's _Status_ object. @deprecated This item is deprecated, as it was a part of the unfinished RbxStatus library which would have allowed you to add conditions to a Humanoid. Do not use it for new work. */
-	AddStatus(status?: Enum.Status): boolean;
+	AddStatus(status?: EnumInput<Enum.Status>): boolean;
 	/** Applies an `AvatarRules` tree to the character in place of the experience's Avatar Settings. @yields */
 	ApplyAvatarRulesAsync(avatarRules?: AvatarRules | ReadonlyMap<string, unknown> | Record<string, unknown>): void;
 	/** Makes the character's look match that of the passed in `HumanoidDescription`. @yields @deprecated This method has been superseded by `ApplyDescriptionAsync()`. */
-	ApplyDescription(humanoidDescription: HumanoidDescription, assetTypeVerification?: Enum.AssetTypeVerification): void;
+	ApplyDescription(humanoidDescription: HumanoidDescription, assetTypeVerification?: EnumInput<Enum.AssetTypeVerification>): void;
 	/** Makes the character's look match that of the passed in `HumanoidDescription`. If `HumanoidDescription.UseAvatarSettings` is true, the Avatar Settings for the experience will also be applied to the character. @yields */
-	ApplyDescriptionAsync(humanoidDescription: HumanoidDescription, assetTypeVerification?: Enum.AssetTypeVerification): void;
+	ApplyDescriptionAsync(humanoidDescription: HumanoidDescription, assetTypeVerification?: EnumInput<Enum.AssetTypeVerification>): void;
 	/** Makes the character's look match that of the passed in `HumanoidDescription`, even after external changes. @yields @deprecated This method has been superseded by `ApplyDescriptionResetAsync()`. */
-	ApplyDescriptionReset(humanoidDescription: HumanoidDescription, assetTypeVerification?: Enum.AssetTypeVerification): void;
+	ApplyDescriptionReset(humanoidDescription: HumanoidDescription, assetTypeVerification?: EnumInput<Enum.AssetTypeVerification>): void;
 	/** Makes the character's look match that of the passed in `HumanoidDescription`, even after external changes. @yields */
-	ApplyDescriptionResetAsync(humanoidDescription: HumanoidDescription, assetTypeVerification?: Enum.AssetTypeVerification): void;
+	ApplyDescriptionResetAsync(humanoidDescription: HumanoidDescription, assetTypeVerification?: EnumInput<Enum.AssetTypeVerification>): void;
 	/** Assembles a tree of `Motor6D` joints by attaching together `Attachment` objects in a humanoid's character. */
 	BuildRigFromAttachments(): void;
 	/** Sets the `Humanoid` to enter the given `HumanoidStateType`. */
-	ChangeState(state?: Enum.HumanoidStateType): void;
+	ChangeState(state?: EnumInput<Enum.HumanoidStateType>): void;
 	/** Makes the `Humanoid` equip the given `Tool`. */
 	EquipTool(tool: Instance): void;
 	/** Returns an array of `Accessory` objects that the humanoid's parent is currently wearing. */
@@ -5003,13 +5003,13 @@ interface Humanoid extends Instance {
 	/** Returns the humanoid's current `HumanoidStateType`. */
 	GetState(): Enum.HumanoidStateType;
 	/** Returns whether a `HumanoidStateType` is enabled for the `Humanoid`. */
-	GetStateEnabled(state: Enum.HumanoidStateType): boolean;
+	GetStateEnabled(state: EnumInput<Enum.HumanoidStateType>): boolean;
 	/** Returns a table of the Humanoid's statuses, and custom statuses. @deprecated This item is deprecated, as it was a part of the unfinished RbxStatus library which would have allowed you to add conditions to a Humanoid. Do not use it for new work. */
 	GetStatuses(): string[];
 	/** Returns boolean based on if custom statuses exist. @deprecated This item is deprecated, as it was a part of the unfinished RbxStatus library which would have allowed you to add conditions to a Humanoid. Do not use it for new work. */
 	HasCustomStatus(status: string): boolean;
 	/** Returns a boolean based on if a status exists. @deprecated This item is deprecated, as it was a part of the unfinished RbxStatus library which would have allowed you to add conditions to a Humanoid. Do not use it for new work. */
-	HasStatus(status?: Enum.Status): boolean;
+	HasStatus(status?: EnumInput<Enum.Status>): boolean;
 	/** Loads an `Animation` onto a `Humanoid`, returning an `AnimationTrack` that can be used for playback. @deprecated This function is deprecated in favor of using `Animator:LoadAnimation()` directly (the `Animator` may be created while editing or at runtime). */
 	LoadAnimation(animation: Animation): AnimationTrack;
 	/** Causes the `Humanoid` to walk in the given direction. */
@@ -5025,11 +5025,11 @@ interface Humanoid extends Instance {
 	/** Removes the defined custom status from the Status model in the Humanoid.. @deprecated This item is deprecated, as it was a part of the unfinished RbxStatus library which would have allowed you to add conditions to a Humanoid. Do not use it for new work. */
 	RemoveCustomStatus(status: string): boolean;
 	/** Removes the defined status from the Status model in the Humanoid. @deprecated This item is deprecated, as it was a part of the unfinished RbxStatus library which would have allowed you to add conditions to a Humanoid. Do not use it for new work. */
-	RemoveStatus(status?: Enum.Status): boolean;
+	RemoveStatus(status?: EnumInput<Enum.Status>): boolean;
 	/** Dynamically replaces a Humanoid body part with a different part. */
-	ReplaceBodyPartR15(bodyPart: Enum.BodyPartR15, part: BasePart): boolean;
+	ReplaceBodyPartR15(bodyPart: EnumInput<Enum.BodyPartR15>, part: BasePart): boolean;
 	/** Sets whether a given `HumanoidStateType` is enabled for the `Humanoid`. */
-	SetStateEnabled(state: Enum.HumanoidStateType, enabled: boolean): void;
+	SetStateEnabled(state: EnumInput<Enum.HumanoidStateType>, enabled: boolean): void;
 	/** Lowers the `Humanoid.Health` of the `Humanoid` by the given _amount_ if it is not protected by a `ForceField`. */
 	TakeDamage(amount: number): void;
 	/** Unequips any `Tool` currently equipped by the `Humanoid`. */
@@ -5684,7 +5684,7 @@ interface InputObject extends Instance {
 	/** Describes the kind of input being performed (mouse, keyboard, gamepad, touch, etc.). */
 	UserInputType: Enum.UserInputType;
 	/** Returns whether the passed in modifier key is down. */
-	IsModifierKeyDown(modifierKey: Enum.ModifierKey): boolean;
+	IsModifierKeyDown(modifierKey: EnumInput<Enum.ModifierKey>): boolean;
 }
 /** Used to insert assets from the Roblox website. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/InsertService) */
 interface InsertService extends Instance {
@@ -5696,7 +5696,7 @@ interface InsertService extends Instance {
 	/** Deprecated. Accepts an asset version ID for InsertService approval; calling it has no effect. @deprecated This item is deprecated. Do not use it for new work. */
 	ApproveAssetVersionId(assetVersionId: number): void;
 	/** Creates a new `MeshPart` with specified fidelity values. @yields */
-	CreateMeshPartAsync(meshId: string, collisionFidelity: Enum.CollisionFidelity, renderFidelity: Enum.RenderFidelity): MeshPart;
+	CreateMeshPartAsync(meshId: string, collisionFidelity: EnumInput<Enum.CollisionFidelity>, renderFidelity: EnumInput<Enum.RenderFidelity>): MeshPart;
 	/** @yields @deprecated This item is deprecated. Do not use it for new work. */
 	GetBaseCategories(): unknown[];
 	/** Returns an array of dictionaries, containing information about various Roblox approved sets. @yields @deprecated Sets have been removed from Roblox. */
@@ -5878,7 +5878,7 @@ interface IntValue extends ValueBase {
 interface IntegrityService extends Instance {
 	readonly _nominal_IntegrityService: unique symbol;
 	/** Decides whether a player can stay in the server once their device trust level is available. */
-	EvaluatePlayerDeviceTrust: (player: Player, measures: PlayerDeviceTrustMeasures) => unknown | undefined;
+	EvaluatePlayerDeviceTrust: ((player: Player, measures: PlayerDeviceTrustMeasures) => PlayerDeviceTrustResult | undefined) | undefined;
 }
 /** Result of parts that have been intersected into a single solid model. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/IntersectOperation) */
 interface IntersectOperation extends PartOperation {
@@ -6192,7 +6192,7 @@ interface LogService extends Instance {
 	/** Logs a message at the `MessageType.MessageInfo` level with optional structured context. */
 	Info(message: string, context?: LogContext): void;
 	/** Logs a message at the specified level with optional structured context. */
-	Log(messageType: Enum.MessageType, message: string, context?: LogContext): void;
+	Log(messageType: EnumInput<Enum.MessageType>, message: string, context?: LogContext): void;
 	/** Logs a message at the `MessageType.MessageOutput` level with optional structured context. */
 	Output(message: string, context?: LogContext): void;
 	/** Logs a message at the `MessageType.MessageWarning` level with optional structured context. */
@@ -6214,7 +6214,7 @@ interface Logger extends RBXObject {
 	/** Logs a message at the `MessageType.MessageInfo` level with optional structured context. */
 	Info(message: string, context?: LogContext): void;
 	/** Logs a message at the specified level with optional structured context. */
-	Log(messageType: Enum.MessageType, message: string, context?: LogContext): void;
+	Log(messageType: EnumInput<Enum.MessageType>, message: string, context?: LogContext): void;
 	/** Logs a message at the `MessageType.MessageOutput` level with optional structured context. */
 	Output(message: string, context?: LogContext): void;
 	/** Logs a message at the `MessageType.MessageWarning` level with optional structured context. */
@@ -6294,13 +6294,19 @@ interface MarkerCurve extends Instance {
 interface MarketplaceService extends Instance {
 	readonly _nominal_MarketplaceService: unique symbol;
 	/** Registers a callback to process receipts of a specific type. */
-	BindReceiptHandler(transactionType: Enum.ReceiptType, handler: (receiptInfo: BoundReceiptInfo) => Enum.ReceiptDecision, filter?: readonly number[]): RBXScriptConnection;
+	BindReceiptHandler(transactionType: EnumInput<Enum.ReceiptType>, handler: (receiptInfo: BoundReceiptInfo) => Enum.ReceiptDecision, filter?: readonly number[]): RBXScriptConnection;
 	/** Returns a `Pages` object which contains information for all of the current experience's developer products. @yields */
-	GetDeveloperProductsAsync(): Pages;
+	GetDeveloperProductsAsync(): Pages<DeveloperProductInfo>;
 	/** Returns the product information of an asset using its asset ID. @yields @deprecated This method has been superseded by `GetProductInfoAsync()`. */
-	GetProductInfo(assetId: number, infoType?: Enum.InfoType): ProductInfo;
+	GetProductInfo(assetId: number, infoType?: Enum.InfoType.Asset): AssetProductInfo;
+	GetProductInfo(productId: number, infoType: Enum.InfoType.Product): DeveloperProductInfo;
+	GetProductInfo(passId: number, infoType: Enum.InfoType.GamePass): GamePassProductInfo;
+	GetProductInfo(id: number, infoType: EnumInput<Enum.InfoType>): ProductInfo;
 	/** Returns the product information of an asset using its asset ID. @yields */
-	GetProductInfoAsync(assetId: number, infoType?: Enum.InfoType): ProductInfo;
+	GetProductInfoAsync(assetId: number, infoType?: Enum.InfoType.Asset): AssetProductInfo;
+	GetProductInfoAsync(productId: number, infoType: Enum.InfoType.Product): DeveloperProductInfo;
+	GetProductInfoAsync(passId: number, infoType: Enum.InfoType.GamePass): GamePassProductInfo;
+	GetProductInfoAsync(id: number, infoType: EnumInput<Enum.InfoType>): ProductInfo;
 	/** Returns the subscription details for the given user for the Roblox Subscription ecosystem. @yields */
 	GetRobloxSubscriptionDetailsAsync(user: Player): RobloxSubscriptionDetails;
 	/** Returns the product information of a subscription for the given `subscriptionId`. @yields */
@@ -6334,9 +6340,9 @@ interface MarketplaceService extends Instance {
 	/** Prompts a user to purchase Roblox Premium. @deprecated This method has been superseded by `PromptRobloxSubscriptionPurchase()`. */
 	PromptPremiumPurchase(player: Player): void;
 	/** Prompts a user to purchase a developer product with the given `productId`. */
-	PromptProductPurchase(player: Player, productId: number, equipIfPurchased?: boolean, currencyType?: Enum.CurrencyType): void;
+	PromptProductPurchase(player: Player, productId: number, equipIfPurchased?: boolean, currencyType?: EnumInput<Enum.CurrencyType>): void;
 	/** Prompts a user to purchase an item with the given `assetId`. Does not work for USD Creator Store purchases. */
-	PromptPurchase(player: Player, assetId: number, equipIfPurchased?: boolean, currencyType?: Enum.CurrencyType): void;
+	PromptPurchase(player: Player, assetId: number, equipIfPurchased?: boolean, currencyType?: EnumInput<Enum.CurrencyType>): void;
 	/** Prompts a user to purchase a Roblox Plus subscription. */
 	PromptRobloxSubscriptionPurchase(user: Player): void;
 	/** Initiates a Robux transfer from the sender to another user. @yields */
@@ -6346,7 +6352,7 @@ interface MarketplaceService extends Instance {
 	/** Prompts a user to purchase a VIP server for the current experience. */
 	PromptVIPServerPurchase(player: Player): void;
 	/** Takes a list of product IDs and returns a personalized ordered list of those products. @yields */
-	RankProductsAsync(productIdentifiers: readonly ProductIdentifier[]): RankedItem[];
+	RankProductsAsync(productIdentifiers: readonly MarketplaceProductIdentifier[]): RankedItem[];
 	/** - Takes an array of `InfoType` and returns up to 50 items representing the products a user is most likely to engage with and purchase. @yields */
 	RecommendTopProductsAsync(infoTypes: readonly Enum.InfoType[]): RankedItem[];
 	/** Returns true if the player with the given `UserId` owns the pass with the given `gamePassId`. @yields */
@@ -6368,7 +6374,7 @@ interface MarketplaceService extends Instance {
 	/** Fires when a purchase prompt for a subscription is closed. */
 	readonly PromptSubscriptionPurchaseFinished: RBXScriptSignal<(user: Player, subscriptionId: string, didTryPurchasing: boolean) => void>;
 	/** A callback to process receipts of developer product purchases. */
-	ProcessReceipt: (receiptInfo: ReceiptInfo) => Enum.ProductPurchaseDecision;
+	ProcessReceipt: ((receiptInfo: ReceiptInfo) => Enum.ProductPurchaseDecision) | undefined;
 }
 /** The service responsible for managing custom matchmaking data. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/MatchmakingService) */
 interface MatchmakingService extends Instance {
@@ -6384,11 +6390,11 @@ interface MatchmakingService extends Instance {
 interface MaterialService extends Instance {
 	readonly _nominal_MaterialService: unique symbol;
 	/** Get the override `MaterialVariant` name of specified Material type. */
-	GetBaseMaterialOverride(material: Enum.Material): string;
+	GetBaseMaterialOverride(material: EnumInput<Enum.Material>): string;
 	/** Get the effective MaterialVariant reference given a name and Material. */
-	GetMaterialVariant(material: Enum.Material, name: string): MaterialVariant | undefined;
+	GetMaterialVariant(material: EnumInput<Enum.Material>, name: string): MaterialVariant | undefined;
 	/** Set a `MaterialVariant` name that overrides a built-in material. */
-	SetBaseMaterialOverride(material: Enum.Material, name: string): void;
+	SetBaseMaterialOverride(material: EnumInput<Enum.Material>, name: string): void;
 }
 /** Represent a variant of a Material. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/MaterialVariant) */
 interface MaterialVariant extends Instance {
@@ -6416,7 +6422,7 @@ interface MemStorageConnection extends Instance {
 interface MemoryStoreHashMap extends Instance {
 	readonly _nominal_MemoryStoreHashMap: unique symbol;
 	/** Retrieves the value of a key in the hash map. @yields */
-	GetAsync(key: string): unknown;
+	GetAsync<T = unknown>(key: string): T | undefined;
 	/** Returns a `MemoryStoreHashMapPages` object for enumerating through items in the hash map. @yields */
 	ListItemsAsync(count: number): MemoryStoreHashMapPages;
 	/** Removes an item from the hash map. @yields */
@@ -6424,7 +6430,7 @@ interface MemoryStoreHashMap extends Instance {
 	/** Sets the value of a key in the hash map. @yields */
 	SetAsync(key: string, value: unknown, expiration: number): boolean;
 	/** Retrieves the value of a key from a hash map and lets you update it to a new value. @yields */
-	UpdateAsync(key: string, transformFunction: (oldValue: unknown) => unknown, expiration: number): unknown;
+	UpdateAsync<Old = unknown, New = Old>(key: string, transformFunction: (oldValue: Old | undefined) => New | undefined, expiration: number): New | undefined;
 }
 /** A special type of `Pages` object whose pages contain key-value pairs from a `MemoryStoreHashMap`. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/MemoryStoreHashMapPages) */
 interface MemoryStoreHashMapPages extends Pages<{ key: string; value: unknown }> {
@@ -6438,7 +6444,7 @@ interface MemoryStoreQueue extends Instance {
 	/** Gets the size of the queue. @yields */
 	GetSizeAsync(excludeInvisible?: boolean): number;
 	/** Reads one or more items from the queue. @yields */
-	ReadAsync(count: number, allOrNothing?: boolean, waitTimeout?: number): LuaTuple<[items: unknown[], id: string]>;
+	ReadAsync<T = unknown>(count: number, allOrNothing?: boolean, waitTimeout?: number): LuaTuple<[items: T[], id: string]>;
 	/** Removes an item or items previously read from the queue. @yields */
 	RemoveAsync(id: string): void;
 }
@@ -6456,9 +6462,9 @@ interface MemoryStoreService extends Instance {
 interface MemoryStoreSortedMap extends Instance {
 	readonly _nominal_MemoryStoreSortedMap: unique symbol;
 	/** Retrieves the value and sort key of a key in the sorted map. @yields */
-	GetAsync(key: string): LuaTuple<[value: unknown, sortKey: number | string | undefined]>;
+	GetAsync<T = unknown>(key: string): LuaTuple<[value: T | undefined, sortKey: number | string | undefined]>;
 	/** Retrieves items within a sorted range of keys and sort keys. @yields */
-	GetRangeAsync(direction: Enum.SortDirection, count: number, exclusiveLowerBound?: SortedMapBound, exclusiveUpperBound?: SortedMapBound): SortedMapItem[];
+	GetRangeAsync(direction: EnumInput<Enum.SortDirection>, count: number, exclusiveLowerBound?: SortedMapBound, exclusiveUpperBound?: SortedMapBound): SortedMapItem[];
 	/** Gets the size of the sorted map. @yields */
 	GetSizeAsync(): number;
 	/** Removes the provided key from the sorted map. @yields */
@@ -6466,7 +6472,7 @@ interface MemoryStoreSortedMap extends Instance {
 	/** Sets the value of a key. @yields */
 	SetAsync(key: string, value: unknown, expiration: number, sortKey?: number | string): boolean;
 	/** Retrieves the value and sort key of a key from a sorted map and updates it with a new value and sort key. @yields */
-	UpdateAsync(key: string, transformFunction: (oldValue: unknown, oldSortKey: number | string | undefined) => LuaTuple<[value: unknown, sortKey: number | string | undefined]> | undefined, expiration: number): LuaTuple<[value: unknown, sortKey: number | string | undefined]>;
+	UpdateAsync<Old = unknown, New = Old>(key: string, transformFunction: (oldValue: Old | undefined, oldSortKey: number | string | undefined) => LuaTuple<[value: New | undefined, sortKey?: number | string]> | New | undefined, expiration: number): LuaTuple<[value: New | undefined, sortKey: number | string | undefined]>;
 }
 /** An internal Roblox service that is responsible for fetching, parsing and caching meshes. This service cannot be used by developers. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/MeshContentProvider) */
 interface MeshContentProvider extends CacheableContentProvider {
@@ -6754,7 +6760,7 @@ interface RBXObject {
 	/** Get an event that fires when a given property of the object changes. */
 	GetPropertyChangedSignal(property: string): RBXScriptSignal;
 	/** Returns true if an object's class matches or inherits from a given class. */
-	IsA<T extends keyof Objects | keyof Instances>(className: T): this is (Objects & Instances)[T];
+	IsA<T extends keyof Objects>(className: T): this is Objects[T];
 	/** @deprecated This deprecated function is a variant of `Object:IsA()` which should be used instead. */
 	isA(className: string): boolean;
 	/** Fires immediately after a property of the object changes, with some limitations. */
@@ -7282,7 +7288,7 @@ interface Player extends Instance {
 	/** Returns the distance between the character's head and the given `Vector3`, or `0` if the player has no character. */
 	DistanceFromCharacter(point: Vector3): number;
 	/** Returns a dictionary containing the player's current camera state. */
-	GetCameraState(): CameraState;
+	GetCameraState(): PlayerCameraState;
 	/** Returns an array of friends in the same server. @yields */
 	GetFriendsInServerAsync(): Player[];
 	/** Returns a dictionary of friends in the universe (all of the places in the same experience). @yields */
@@ -7296,7 +7302,7 @@ interface Player extends Instance {
 	/** Returns a dictionary containing information describing how the player joins the experience. */
 	GetJoinData(): PlayerJoinInfo;
 	/** Returns the mouse being used by the client. */
-	GetMouse(): Mouse;
+	GetMouse(): PlayerMouse;
 	/** Returns the round-trip, isolated network latency in seconds. */
 	GetNetworkPing(): number;
 	/** Returns the player's rank in the group as an integer. @yields @deprecated This method has been superseded by `GetRankInGroupAsync()`. */
@@ -7320,7 +7326,7 @@ interface Player extends Instance {
 	/** Checks whether a player is a member of a group with the given ID. @yields */
 	IsInGroupAsync(groupId: number): boolean;
 	/** Returns whether the player meets the specified verification level. */
-	IsVerified(level?: Enum.VerifiedLevel): boolean;
+	IsVerified(level?: EnumInput<Enum.VerifiedLevel>): boolean;
 	/** Forcibly disconnect a player from the experience, optionally providing a message. */
 	Kick(message?: string): void;
 	/** Returns a boolean value that was previously saved to the player with `Player:SaveBoolean()` with the same key. @deprecated This item is deprecated, as it may have been used for a now obsolete data persistence method. Please save and load player data using `DataStoreService` for new work. */
@@ -7334,9 +7340,9 @@ interface Player extends Instance {
 	/** Spawns the player's character with an `AvatarRules` tree applied in place of the experience's Avatar Settings. @yields */
 	LoadCharacterWithAvatarRulesAsync(avatarRules: AvatarRules | ReadonlyMap<string, unknown> | Record<string, unknown>): void;
 	/** Spawns a player character with everything equipped in the passed in `HumanoidDescription`. @yields @deprecated This method has been superseded by `LoadCharacterWithHumanoidDescriptionAsync()`. */
-	LoadCharacterWithHumanoidDescription(humanoidDescription: HumanoidDescription, assetTypeVerification?: Enum.AssetTypeVerification): void;
+	LoadCharacterWithHumanoidDescription(humanoidDescription: HumanoidDescription, assetTypeVerification?: EnumInput<Enum.AssetTypeVerification>): void;
 	/** Spawns a player character with everything equipped in the passed in `HumanoidDescription`. @yields */
-	LoadCharacterWithHumanoidDescriptionAsync(humanoidDescription: HumanoidDescription, assetTypeVerification?: Enum.AssetTypeVerification): void;
+	LoadCharacterWithHumanoidDescriptionAsync(humanoidDescription: HumanoidDescription, assetTypeVerification?: EnumInput<Enum.AssetTypeVerification>): void;
 	/** Returns an instance that was previously saved to the player with `Player:SaveInstance()` with the same key. @deprecated This item is deprecated, as it may have been used for a now obsolete data persistence method. Please save and load player data using `DataStoreService` for new work. */
 	LoadInstance(key: string): Instance | undefined;
 	/** Returns a number value that was previously saved to the player. @deprecated This item is deprecated, as it may have been used for a now obsolete data persistence method. Please save and load player data using `DataStoreService` for new work. */
@@ -7432,13 +7438,13 @@ interface PlayerScripts extends Instance {
 	/** Unregisters all `TouchMovementMode` enums from the game's settings menu. */
 	ClearTouchMovementModes(): void;
 	/** Registers that a computer camera movement mode is available to be selected from the game menu. */
-	RegisterComputerCameraMovementMode(cameraMovementMode: Enum.ComputerCameraMovementMode): void;
+	RegisterComputerCameraMovementMode(cameraMovementMode: EnumInput<Enum.ComputerCameraMovementMode>): void;
 	/** Registers that a computer movement mode is available to be selected from the game menu. */
-	RegisterComputerMovementMode(movementMode: Enum.ComputerMovementMode): void;
+	RegisterComputerMovementMode(movementMode: EnumInput<Enum.ComputerMovementMode>): void;
 	/** Registers that a touch camera movement mode is available to be selected from the game menu. */
-	RegisterTouchCameraMovementMode(cameraMovementMode: Enum.TouchCameraMovementMode): void;
+	RegisterTouchCameraMovementMode(cameraMovementMode: EnumInput<Enum.TouchCameraMovementMode>): void;
 	/** Registers that a touch movement mode is available to be selected from the game menu. */
-	RegisterTouchMovementMode(movementMode: Enum.TouchMovementMode): void;
+	RegisterTouchMovementMode(movementMode: EnumInput<Enum.TouchMovementMode>): void;
 }
 /** Provides a way to get additional information about a player's view. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/PlayerViewService) */
 interface PlayerViewService extends Instance {
@@ -7476,9 +7482,9 @@ interface Players extends Instance {
 	/** Bans users from your experience, with options to specify duration, reason, whether the ban applies to the entire universe or just the current place, and more. This method is enabled and disabled by the `Players.BanningEnabled` property, which you can toggle in Studio. @yields */
 	BanAsync(config: BanConfigType): void;
 	/** Returns a character `Model` equipped with everything specified in the passed in `HumanoidDescription`. @yields @deprecated This method has been superseded by `CreateHumanoidModelFromDescriptionAsync()`. */
-	CreateHumanoidModelFromDescription(description: HumanoidDescription, rigType: Enum.HumanoidRigType, assetTypeVerification?: Enum.AssetTypeVerification): Model;
+	CreateHumanoidModelFromDescription(description: HumanoidDescription, rigType: EnumInput<Enum.HumanoidRigType>, assetTypeVerification?: EnumInput<Enum.AssetTypeVerification>): Model;
 	/** Returns a character `Model` equipped with everything specified in the passed in `HumanoidDescription`. If `HumanoidDescription.UseAvatarSettings` is set to true, Avatar Settings in the experience will be applied to the returned model. @yields */
-	CreateHumanoidModelFromDescriptionAsync(description: HumanoidDescription, rigType: Enum.HumanoidRigType, assetTypeVerification?: Enum.AssetTypeVerification): Model;
+	CreateHumanoidModelFromDescriptionAsync(description: HumanoidDescription, rigType: EnumInput<Enum.HumanoidRigType>, assetTypeVerification?: EnumInput<Enum.AssetTypeVerification>): Model;
 	/** Returns a character Model set-up with everything equipped to match the avatar of the user specified by the passed in userId. @yields @deprecated This method has been superseded by `CreateHumanoidModelFromUserIdAsync()`. */
 	CreateHumanoidModelFromUserId(userId: User | number): Model;
 	/** Returns a character Model set-up with everything equipped to match the avatar of the user specified by the passed in userId. @yields */
@@ -7504,7 +7510,7 @@ interface Players extends Instance {
 	/** Returns the `Player` with the given `UserId` if they are in-experience. */
 	GetPlayerByUserId(userId: User | number): Player | undefined;
 	/** Returns the `Player` whose `Player.Character` matches the given instance, or `nil` if one cannot be found. */
-	GetPlayerFromCharacter(character: Model): Player | undefined;
+	GetPlayerFromCharacter(character: Instance | undefined): Player | undefined;
 	/** Returns a table of all presently connected `Player` objects. */
 	GetPlayers(): Player[];
 	/** Returns the profile configuration of a user as a dictionary. @yields */
@@ -7512,7 +7518,7 @@ interface Players extends Instance {
 	/** Sends a query to the Roblox website for the `userId` of an account with a given username. @yields */
 	GetUserIdFromNameAsync(userName: string): number;
 	/** Returns the content URL of a player thumbnail given the size and type, as well as a boolean describing if the image is ready to use. @yields */
-	GetUserThumbnailAsync(userId: User | number, thumbnailType: Enum.ThumbnailType, thumbnailSize: Enum.ThumbnailSize): LuaTuple<[content: string, isReady: boolean]>;
+	GetUserThumbnailAsync(userId: User | number, thumbnailType: EnumInput<Enum.ThumbnailType>, thumbnailSize: EnumInput<Enum.ThumbnailSize>): LuaTuple<[content: string, isReady: boolean]>;
 	/** Unbans players banned from `Players:BanAsync()` or the User Restrictions Open Cloud API. This method is enabled and disabled by the `Players.BanningEnabled` property, which you can toggle in Studio. @yields */
 	UnbanAsync(config: UnbanConfigType): void;
 	/** @deprecated This function is a deprecated variant of `Players:GetPlayers()` which should be used instead. */
@@ -7856,11 +7862,11 @@ interface RecommendationService extends Instance {
 	/** Retrieves a single registered recommendation item by its `ItemId`. @yields */
 	GetRecommendationItemAsync(itemId: string): RecommendationItem;
 	/** Logs a user action, such as a reaction or play, taken on a recommended item. */
-	LogActionEvent(actionType: Enum.RecommendationActionType, itemId: string, tracingId: string, actionEventDetails?: RecommendationActionEventDetails): void;
+	LogActionEvent(actionType: EnumInput<Enum.RecommendationActionType>, itemId: string, tracingId: string, actionEventDetails?: RecommendationActionEventDetails): void;
 	/** Logs an impression event, such as a user viewing a recommended item. */
-	LogImpressionEvent(impressionType: Enum.RecommendationImpressionType, itemId: string, tracingId: string, impressionEventDetails?: RecommendationImpressionEventDetails): void;
+	LogImpressionEvent(impressionType: EnumInput<Enum.RecommendationImpressionType>, itemId: string, tracingId: string, impressionEventDetails?: RecommendationImpressionEventDetails): void;
 	/** Logs a user preference signal, such as follow or mute, toward a user, universe, or custom content tag. */
-	LogPreferenceEvent(preferenceType: Enum.RecommendationPreferenceType, targetType: Enum.RecommendationPreferenceTargetType, targetId: string, tracingId: string, itemId: string): void;
+	LogPreferenceEvent(preferenceType: EnumInput<Enum.RecommendationPreferenceType>, targetType: EnumInput<Enum.RecommendationPreferenceTargetType>, targetId: string, tracingId: string, itemId: string): void;
 	/** Registers a new item on the server so it can be included in recommendations, returning the generated `ItemId` and `ReferenceId`. @yields */
 	RegisterItemAsync(player: Player, registerRecommendationItemsRequest: RegisterRecommendationItemRequest): RegisteredRecommendationItem;
 	/** Removes a registered item from the recommendation system by its `ItemId`. @yields */
@@ -8158,15 +8164,15 @@ interface RunService extends Instance {
 	/** The current run state of the game's simulation. */
 	readonly RunState: Enum.RunState;
 	/** Binds a custom function to be called at a fixed frequency before Animators update when fixed simulation is enabled, or immediately before `BindToSimulation` callbacks otherwise. */
-	BindToAnimation(function_: (a: number) => void, frequency?: Enum.StepFrequency, priority?: number): RBXScriptConnection;
+	BindToAnimation(function_: (a: number) => void, frequency?: EnumInput<Enum.StepFrequency>, priority?: number): RBXScriptConnection;
 	/** Binds an `Actor`-scoped function to run in parallel at a fixed frequency after serial `BindToAnimation()` callbacks. */
-	BindToAnimationParallel(function_: (a: number) => void, frequency?: Enum.StepFrequency, priority?: number): RBXScriptConnection;
+	BindToAnimationParallel(function_: (a: number) => void, frequency?: EnumInput<Enum.StepFrequency>, priority?: number): RBXScriptConnection;
 	/** Given a string name of a function and a priority, this method binds the function to `RunService.PreRender`. */
 	BindToRenderStep(name: string, priority: number, function_: (deltaTime: number) => void): void;
 	/** Binds a custom function to be called at a fixed frequency which is independent of the frame rate. */
-	BindToSimulation(function_: (a: number) => void, frequency?: Enum.StepFrequency, priority?: number): RBXScriptConnection;
+	BindToSimulation(function_: (a: number) => void, frequency?: EnumInput<Enum.StepFrequency>, priority?: number): RBXScriptConnection;
 	/** Binds an `Actor`-scoped function to run in parallel at a fixed frequency after serial `BindToSimulation()` callbacks. */
-	BindToSimulationParallel(function_: (a: number) => void, frequency?: Enum.StepFrequency, priority?: number): RBXScriptConnection;
+	BindToSimulationParallel(function_: (a: number) => void, frequency?: EnumInput<Enum.StepFrequency>, priority?: number): RBXScriptConnection;
 	/** Checks the `PredictionStatus` of a specific context instance, useful for debugging scripts affecting multiple instances where some might be predicted and others might not. */
 	GetPredictionStatus(context: Instance): Enum.PredictionStatus;
 	/** Returns whether the current environment is running on the client. */
@@ -8184,7 +8190,7 @@ interface RunService extends Instance {
 	/** Returns whether the current environment is running in Studio. */
 	IsStudio(): boolean;
 	/** Sets the prediction mode for an `Instance` to an `PredictionMode` value. */
-	SetPredictionMode(context: Instance, mode: Enum.PredictionMode): void;
+	SetPredictionMode(context: Instance, mode: EnumInput<Enum.PredictionMode>): void;
 	/** Unbinds a function that was bound to the render loop using `RunService:BindToRenderStep()`. */
 	UnbindFromRenderStep(name: string): void;
 	/** Fires once per frame at the end of the frame, with the real time elapsed since the previous frame. */
@@ -8446,11 +8452,11 @@ interface SerializationService extends Instance {
 	/** Deserializes a `buffer` containing `.rbxm` content, returning a list of `instances`. @yields */
 	DeserializeInstancesAsync(buffer: buffer): Instance[];
 	/** Turns a serialized `buffer` back into the value it holds. */
-	DeserializeValue(buffer: buffer, format?: Enum.SerializationFormat): unknown;
+	DeserializeValue(buffer: buffer, format?: EnumInput<Enum.SerializationFormat>): unknown;
 	/** Serializes a list of `instances` to the `.rbxm` format, returning a `buffer` or `.rbxm` content. @yields */
 	SerializeInstancesAsync(inputInstances: readonly Instance[]): buffer;
 	/** Turns a value, such as a Roblox datatype or a table of them, into a `buffer`. */
-	SerializeValue(value: unknown, format?: Enum.SerializationFormat): buffer;
+	SerializeValue(value: unknown, format?: EnumInput<Enum.SerializationFormat>): buffer;
 }
 /** The server-side `NetworkReplicator` that manages replication of data model changes between the server to a single connected client. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/ServerReplicator) */
 interface ServerReplicator extends NetworkReplicator {
@@ -8686,7 +8692,7 @@ interface SocialService extends Instance {
 	/** Prompts the local `Player` with a prompt to change their RSVP status to the given event. @yields */
 	PromptRsvpToEventAsync(eventId: string): Enum.RsvpStatus;
 	/** Shows the calling player's self view. */
-	ShowSelfView(selfViewPosition?: Enum.SelfViewPosition): void;
+	ShowSelfView(selfViewPosition?: EnumInput<Enum.SelfViewPosition>): void;
 	/** Fires when a player's call invite state changes. @deprecated */
 	readonly CallInviteStateChanged: RBXScriptSignal<(player: Player, inviteState: Enum.InviteState) => void>;
 	/** Fires when a player closes an invite prompt. */
@@ -8696,7 +8702,7 @@ interface SocialService extends Instance {
 	/** Fires when the player closes the share sheet opened by `PromptLinkSharingAsync()`. */
 	readonly ShareSheetClosed: RBXScriptSignal<(player: Player) => void>;
 	/** Callback for when a call is placed from the phone book. @deprecated */
-	OnCallInviteInvoked: (tag: string, callParticipantIds: unknown[]) => Instance | undefined;
+	OnCallInviteInvoked: ((tag: string, callParticipantIds: unknown[]) => CallInviteTarget) | undefined;
 }
 /** An internal service which serves no functionality to developers. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/SolidModelContentProvider) */
 interface SolidModelContentProvider extends CacheableContentProvider {
@@ -8830,7 +8836,7 @@ interface SoundService extends Instance {
 	/** Plays a copy of a `Sound` locally, such that it will only be heard by the client calling this method. */
 	PlayLocalSound(sound: Instance): void;
 	/** Sets the listener used by `Sounds`. */
-	SetListener(listenerType: Enum.ListenerType, ...listener: (CFrame | BasePart | undefined)[]): void;
+	SetListener(listenerType: EnumInput<Enum.ListenerType>, ...listener: (CFrame | BasePart | undefined)[]): void;
 }
 /** A particle emitter with the visual aesthetic of sparkles. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/Sparkles) */
 interface Sparkles extends Instance {
@@ -8944,11 +8950,11 @@ interface StarterGui extends BasePlayerGui {
 	/** Returns a variable that has been specified by a Roblox core script. @yields */
 	GetCore<K extends keyof GettableCores>(parameterName: K): GettableCores[K];
 	/** Returns whether the given `CoreGuiType`is enabled, or if it has been disabled using `StarterGui:SetCoreGuiEnabled()`. */
-	GetCoreGuiEnabled(coreGuiType: Enum.CoreGuiType): boolean;
+	GetCoreGuiEnabled(coreGuiType: EnumInput<Enum.CoreGuiType>): boolean;
 	/** Allows you to perform certain interactions with Roblox's core scripts. */
 	SetCore<K extends keyof SettableCores>(parameterName: K, value: SettableCores[K]): void;
 	/** Sets whether the `CoreGui` element associated with the given `CoreGuiType` is enabled or disabled. */
-	SetCoreGuiEnabled(coreGuiType: Enum.CoreGuiType, enabled: boolean): void;
+	SetCoreGuiEnabled(coreGuiType: EnumInput<Enum.CoreGuiType>, enabled: boolean): void;
 }
 /** A container whose contents are copied into each player's `Backpack` when their player character spawns. It is generally used to hold `Tools`. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/StarterPack) */
 interface StarterPack extends Instance {
@@ -9008,7 +9014,7 @@ interface StarterPlayer extends Instance {
 	/** Returns whether characters that spawn into the experience have layered clothing equipped. */
 	GetLoadCharacterLayeredClothing(): Enum.LoadCharacterLayeredClothing;
 	/** Sets whether characters that spawn into the experience have layered clothing equipped. */
-	SetLoadCharacterLayeredClothing(mode: Enum.LoadCharacterLayeredClothing): void;
+	SetLoadCharacterLayeredClothing(mode: EnumInput<Enum.LoadCharacterLayeredClothing>): void;
 }
 /** A container for objects to be copied to a Player's PlayerScripts when they join a game. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/StarterPlayerScripts) */
 interface StarterPlayerScripts extends Instance {
@@ -9072,7 +9078,7 @@ interface Stats extends Instance {
 	/** Returns the number of megabytes that are being consumed by all available categories, or an empty array if `MemoryTrackingEnabled` is `false`. */
 	GetMemoryUsageMbAllCategories(): number[];
 	/** Returns the number of megabytes that are being consumed in the specified `DeveloperMemoryTag` category, or `0` if `MemoryTrackingEnabled` is `false`. */
-	GetMemoryUsageMbForTag(tag: Enum.DeveloperMemoryTag): number;
+	GetMemoryUsageMbForTag(tag: EnumInput<Enum.DeveloperMemoryTag>): number;
 	/** Returns the total amount of memory being consumed by the current game session, in megabytes. */
 	GetTotalMemoryUsageMb(): number;
 	/** Internal-only. Restores the performance-control system's memory budget to the values in effect before `Stats:SetHarmonyMemoryTarget()` was called. */
@@ -9469,19 +9475,19 @@ interface Terrain extends BasePart {
 	/** Returns the number of non-empty cells in the terrain. */
 	CountCells(): number;
 	/** Fills a ball of smooth terrain in a given space. */
-	FillBall(center: Vector3, radius: number, material: Enum.Material): void;
+	FillBall(center: Vector3, radius: number, material: EnumInput<Enum.Material>): void;
 	/** Fills a block of smooth terrain with a given location, rotation, size, and material. */
-	FillBlock(cframe: CFrame, size: Vector3, material: Enum.Material): void;
+	FillBlock(cframe: CFrame, size: Vector3, material: EnumInput<Enum.Material>): void;
 	/** Fills a cylinder of smooth terrain in a given space. */
-	FillCylinder(cframe: CFrame, height: number, radius: number, material: Enum.Material): void;
+	FillCylinder(cframe: CFrame, height: number, radius: number, material: EnumInput<Enum.Material>): void;
 	/** Fills a `Region3` space with smooth terrain. */
-	FillRegion(region: Region3, resolution: number, material: Enum.Material): void;
+	FillRegion(region: Region3, resolution: number, material: EnumInput<Enum.Material>): void;
 	/** Fills a wedge-shaped volume of terrain with the given `Material`. */
-	FillWedge(cframe: CFrame, size: Vector3, material: Enum.Material): void;
+	FillWedge(cframe: CFrame, size: Vector3, material: EnumInput<Enum.Material>): void;
 	/** Returns the closest cell material from the legacy terrain engine that matches the smooth terrain voxel specified. @deprecated This item is a deprecated function of a legacy `Terrain` engine that has been removed. Do not use it for new work. */
 	GetCell(x: number, y: number, z: number): LuaTuple<[material: Enum.CellMaterial, block: Enum.CellBlock, orientation: Enum.CellOrientation]>;
 	/** Returns current terrain material color for specified terrain material. */
-	GetMaterialColor(material: Enum.Material): Color3;
+	GetMaterialColor(material: EnumInput<Enum.Material>): Color3;
 	/** Returns the base material, `MaterialVariant`, and color configured for a material slot. */
 	GetMaterialSlot(slotIndex: number): LuaTuple<[material: Enum.Material | undefined, materialVariant: string | undefined, color: Color3 | undefined]>;
 	/** Returns `true` if the cell is a water cell. @deprecated This item is a deprecated function of a legacy `Terrain` engine that has been removed. Do not use it for new work. */
@@ -9493,19 +9499,19 @@ interface Terrain extends BasePart {
 	/** Returns a certain region of smooth terrain in table format. */
 	ReadVoxels(region: Region3, resolution: number): LuaTuple<[materials: VoxelGrid<Enum.Material>, occupancies: VoxelGrid<number>]>;
 	/** Replaces the terrain of a material within a region with another material. */
-	ReplaceMaterial(region: Region3, resolution: number, sourceMaterial: Enum.Material, targetMaterial: Enum.Material): void;
+	ReplaceMaterial(region: Region3, resolution: number, sourceMaterial: EnumInput<Enum.Material>, targetMaterial: EnumInput<Enum.Material>): void;
 	/** Clears a material slot. */
 	ResetMaterialSlot(slotIndex: number): void;
 	/** Sets the occupancy and material of a specific terrain voxel. @deprecated This item is a deprecated function of a legacy `Terrain` engine that has been removed. Do not use it for new work. */
-	SetCell(x: number, y: number, z: number, material: Enum.CellMaterial, block: Enum.CellBlock, orientation: Enum.CellOrientation): void;
+	SetCell(x: number, y: number, z: number, material: EnumInput<Enum.CellMaterial>, block: EnumInput<Enum.CellBlock>, orientation: EnumInput<Enum.CellOrientation>): void;
 	/** Sets the occupancy and material of all terrain voxels in a specific region. @deprecated This item is a deprecated function of a legacy `Terrain` engine that has been removed. Do not use it for new work. */
-	SetCells(region: Region3int16, material: Enum.CellMaterial, block: Enum.CellBlock, orientation: Enum.CellOrientation): void;
+	SetCells(region: Region3int16, material: EnumInput<Enum.CellMaterial>, block: EnumInput<Enum.CellBlock>, orientation: EnumInput<Enum.CellOrientation>): void;
 	/** Sets current terrain material color for specified terrain material. */
-	SetMaterialColor(material: Enum.Material, value: Color3): void;
+	SetMaterialColor(material: EnumInput<Enum.Material>, value: Color3): void;
 	/** Configures a material slot with a base material, an optional `MaterialVariant`, and a color. */
-	SetMaterialSlot(slotIndex: number, baseMaterial: Enum.Material, materialVariant: string, color: Color3): void;
+	SetMaterialSlot(slotIndex: number, baseMaterial: EnumInput<Enum.Material>, materialVariant: string, color: Color3): void;
 	/** Sets the specified terrain voxel's material to water and sets its occupancy to `1`. @deprecated This item is a deprecated function of a legacy `Terrain` engine that has been removed. Do not use it for new work. */
-	SetWaterCell(x: number, y: number, z: number, force: Enum.WaterForce, direction: Enum.WaterDirection): void;
+	SetWaterCell(x: number, y: number, z: number, force: EnumInput<Enum.WaterForce>, direction: EnumInput<Enum.WaterDirection>): void;
 	/** Returns the grid cell location that contains the position point. */
 	WorldToCell(position: Vector3): Vector3;
 	/** Returns the grid cell location that contains the position point, preferring empty grid cells when position is on a grid edge. */
@@ -9635,13 +9641,13 @@ interface TestService extends Instance {
 	/** Returns every registered test. */
 	ListTests(): TestCase[];
 	/** Creates a named group of tests that share tags and a timeout. */
-	RegisterSuite(suiteName: string, options?: TestOptions): TestSuite;
+	RegisterSuite(suiteName: string, options?: TestRegistrationOptions): TestSuite;
 	/** Registers a test so `RunTestsAsync()` can run it. */
-	RegisterTest(testName: string, callback: (test: TestCase, context: TestExecutionContext) => void, options?: TestOptions): TestCase;
+	RegisterTest(testName: string, callback: (test: TestCase, context: TestExecutionContext) => void, options?: TestRegistrationOptions): TestCase;
 	/** Removes every registered test and suite. */
 	ResetTestRegistry(): void;
 	/** Runs the registered tests one at a time and yields until they finish. @yields */
-	RunTestsAsync(filter?: TestFilter): TestRunResult;
+	RunTestsAsync(filter?: TestRunFilter): TestRunResult;
 	/** Fires after tests or suites are registered or the registry is reset. */
 	readonly TestRegistryChanged: RBXScriptSignal<() => void>;
 }
@@ -9655,7 +9661,7 @@ interface TestSuite extends RBXObject {
 	/** Returns the suite's tags. */
 	GetTestTags(): string[];
 	/** Registers a test in this suite. */
-	RegisterTest(testName: string, callback: (test: TestCase, context: TestExecutionContext) => void, options?: TestOptions): TestCase;
+	RegisterTest(testName: string, callback: (test: TestCase, context: TestExecutionContext) => void, options?: TestRegistrationOptions): TestCase;
 }
 /** A 2D user interface element that displays player-editable text. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/TextBox) */
 interface TextBox extends GuiObject {
@@ -9815,9 +9821,9 @@ interface TextChannel extends Instance {
 	/** Fires when `TextChannel:DisplaySystemMessage()` is invoked on the client, or when the client receives a valid `TextChannel:SendAsync()` response from the server. */
 	readonly MessageReceived: RBXScriptSignal<(incomingMessage: TextChatMessage) => void>;
 	/** Called when `TextChannel` is receiving an incoming message. */
-	OnIncomingMessage: (message: TextChatMessage) => LuaTuple<unknown[]>;
+	OnIncomingMessage: ((message: TextChatMessage) => TextChatMessageProperties | undefined) | undefined;
 	/** Called for each client when `TextChannel` is receiving an incoming message to determine whether or not it should be delivered to that client. */
-	ShouldDeliverCallback: (message: TextChatMessage, textSource: TextSource) => LuaTuple<unknown[]>;
+	ShouldDeliverCallback: ((message: TextChatMessage, textSource: TextSource) => unknown) | undefined;
 }
 /** A GuiObject that displays chat messages from an associated TextChannel. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/TextChannelWindow) */
 interface TextChannelWindow extends GuiObject {
@@ -9915,11 +9921,11 @@ interface TextChatService extends Instance {
 	/** Fires when `TextChannel:SendAsync()` is called by the sending client. */
 	readonly SendingMessage: RBXScriptSignal<(textChatMessage: TextChatMessage) => void>;
 	/** Called when a bubble chat is about to be displayed. */
-	OnBubbleAdded: (message: TextChatMessage, adornee: Instance | undefined) => LuaTuple<unknown[]>;
+	OnBubbleAdded: ((message: TextChatMessage, adornee: Instance | undefined) => BubbleChatMessageProperties | undefined) | undefined;
 	/** Called when a new message is about to be displayed in the chat window. This can only be implemented on the client. */
-	OnChatWindowAdded: (message: TextChatMessage) => LuaTuple<unknown[]>;
+	OnChatWindowAdded: ((message: TextChatMessage) => ChatWindowMessageProperties | undefined) | undefined;
 	/** Called when `TextChatService` is receiving an incoming message. */
-	OnIncomingMessage: (message: TextChatMessage) => LuaTuple<unknown[]>;
+	OnIncomingMessage: ((message: TextChatMessage) => TextChatMessageProperties | undefined) | undefined;
 }
 /** Represents the result of a call to `TextService:FilterStringAsync()`, used to distribute a filtered string accordingly. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/TextFilterResult) */
 interface TextFilterResult extends Instance {
@@ -10017,15 +10023,15 @@ interface TextLabel extends GuiLabel {
 interface TextService extends Instance {
 	readonly _nominal_TextService: unique symbol;
 	/** Filters and translates a string. @yields @deprecated This method is no longer supported and should not be used. All calls return an empty object. */
-	FilterAndTranslateStringAsync(stringToFilter: string, fromUserId: number, targetLocales: readonly string[], textContext?: Enum.TextFilterContext): TextFilterTranslatedResult;
+	FilterAndTranslateStringAsync(stringToFilter: string, fromUserId: number, targetLocales: readonly string[], textContext?: EnumInput<Enum.TextFilterContext>): TextFilterTranslatedResult;
 	/** Filters a string being received from a user and returns a @yields */
-	FilterStringAsync(stringToFilter: string, fromUserId: number, textContext?: Enum.TextFilterContext): TextFilterResult;
+	FilterStringAsync(stringToFilter: string, fromUserId: number, textContext?: EnumInput<Enum.TextFilterContext>): TextFilterResult;
 	/** Returns a table containing the name and faces of a font family. @yields */
 	GetFamilyInfoAsync(assetId: string): FontFamilyInfo;
 	/** Computes the `Vector2` dimensions (in pixels) that will be taken up with text when using a `GetTextBoundsParams` object. @yields */
 	GetTextBoundsAsync(params: GetTextBoundsParams): Vector2;
 	/** Computes the `Vector2` dimensions (in pixels) that will be taken up with text when using the specified formatting parameters and size constraints. */
-	GetTextSize(string: string, fontSize: number, font: Enum.Font, frameSize: Vector2): Vector2;
+	GetTextSize(string: string, fontSize: number, font: EnumInput<Enum.Font>, frameSize: Vector2): Vector2;
 	/** Returns the offset used to up-scale text based on the current `GuiService.PreferredTextSize` setting. @yields */
 	GetTextSizeOffsetAsync(fontSize: number, font: Font): number;
 }
@@ -10241,7 +10247,7 @@ interface TweenService extends Instance {
 	/** Creates a new `Tween` given the object whose properties are to be tweened, a `TweenInfo`, and a dictionary of goal property values. */
 	Create<T extends Instance>(instance: T, tweenInfo: TweenInfo, propertyTable: Partial<ExtractMembers<T, Tweenable>>): Tween;
 	/** Calculates a new alpha given an `EasingStyle` and `EasingDirection`. */
-	GetValue(alpha: number, easingStyle: Enum.EasingStyle, easingDirection: Enum.EasingDirection): number;
+	GetValue(alpha: number, easingStyle: EnumInput<Enum.EasingStyle>, easingDirection: EnumInput<Enum.EasingDirection>): number;
 	/** Smoothly interpolates a value towards a target, simulating a critically damped spring. */
 	SmoothDamp(current: number, target: number, velocity: number, smoothTime: number, maxSpeed?: number, dt?: number): LuaTuple<[value: number, velocity: number]>;
 	SmoothDamp(current: Vector2, target: Vector2, velocity: Vector2, smoothTime: number, maxSpeed?: number, dt?: number): LuaTuple<[value: Vector2, velocity: Vector2]>;
@@ -10700,7 +10706,7 @@ interface UserInputService extends Instance {
 	/** Creates a `VirtualInput` object for simulating mouse, keyboard, pointer, and touch input. */
 	CreateVirtualInput(target?: Instance): VirtualInput;
 	/** Returns whether the given `UserInputType` gamepad supports a button corresponding with the given `KeyCode`. */
-	GamepadSupports(gamepadNum: Enum.UserInputType, gamepadKeyCode: Enum.KeyCode): boolean;
+	GamepadSupports(gamepadNum: EnumInput<Enum.UserInputType>, gamepadKeyCode: EnumInput<Enum.KeyCode>): boolean;
 	/** Returns an array of `UserInputType` gamepads currently connected. */
 	GetConnectedGamepads(): Enum.UserInputType[];
 	/** Returns an `InputObject` that describes the device's current acceleration. */
@@ -10712,11 +10718,11 @@ interface UserInputService extends Instance {
 	/** Returns the `TextBox` the client is currently focused on. */
 	GetFocusedTextBox(): TextBox | undefined;
 	/** Returns whether a gamepad with the given `UserInputType` is connected. */
-	GetGamepadConnected(gamepadNum: Enum.UserInputType): boolean;
+	GetGamepadConnected(gamepadNum: EnumInput<Enum.UserInputType>): boolean;
 	/** Returns an array of `InputObjects` for all available inputs on the given gamepad, representing each input's last input state. */
-	GetGamepadState(gamepadNum: Enum.UserInputType): InputObject[];
+	GetGamepadState(gamepadNum: EnumInput<Enum.UserInputType>): InputObject[];
 	/** Returns an image for the requested `KeyCode`. */
-	GetImageForKeyCode(keyCode: Enum.KeyCode): string;
+	GetImageForKeyCode(keyCode: EnumInput<Enum.KeyCode>): string;
 	/** Returns an array of `InputObjects` associated with the `keys` currently being pressed down. */
 	GetKeysPressed(): InputObject[];
 	/** Returns the `UserInputType` associated with the user's most recent input. */
@@ -10730,23 +10736,23 @@ interface UserInputService extends Instance {
 	/** Returns an array of gamepads connected and enabled for `GuiObject` navigation in descending order of priority. */
 	GetNavigationGamepads(): Enum.UserInputType[];
 	/** Returns a string representing a key the user should press in order to input a given `KeyCode`, optionally in an abbreviated format. */
-	GetStringForKeyCode(keyCode: Enum.KeyCode, format?: Enum.KeyCodeStringFormat): string;
+	GetStringForKeyCode(keyCode: EnumInput<Enum.KeyCode>, format?: EnumInput<Enum.KeyCodeStringFormat>): string;
 	/** Returns an array of `KeyCodes` that the gamepad associated with the given `UserInputType` supports. */
-	GetSupportedGamepadKeyCodes(gamepadNum: Enum.UserInputType): Enum.KeyCode[];
+	GetSupportedGamepadKeyCodes(gamepadNum: EnumInput<Enum.UserInputType>): Enum.KeyCode[];
 	/** Returns a `CFrame` describing the position and orientation of a specified virtual reality device. @deprecated Use `VRService:GetUserCFrame()` instead. */
-	GetUserCFrame(type: Enum.UserCFrame): CFrame;
+	GetUserCFrame(type: EnumInput<Enum.UserCFrame>): CFrame;
 	/** Determines whether a particular button is pressed on a gamepad. */
-	IsGamepadButtonDown(gamepadNum: Enum.UserInputType, gamepadKeyCode: Enum.KeyCode): boolean;
+	IsGamepadButtonDown(gamepadNum: EnumInput<Enum.UserInputType>, gamepadKeyCode: EnumInput<Enum.KeyCode>): boolean;
 	/** Returns whether the given `key` is currently held down. */
-	IsKeyDown(keyCode: Enum.KeyCode): boolean;
+	IsKeyDown(keyCode: EnumInput<Enum.KeyCode>): boolean;
 	/** Returns whether the given mouse button is currently held down. */
-	IsMouseButtonPressed(mouseButton: Enum.UserInputType): boolean;
+	IsMouseButtonPressed(mouseButton: EnumInput<Enum.UserInputType>): boolean;
 	/** Returns `true` if the specified gamepad is allowed to control navigation and selection `GuiObjects`. */
-	IsNavigationGamepad(gamepadEnum: Enum.UserInputType): boolean;
+	IsNavigationGamepad(gamepadEnum: EnumInput<Enum.UserInputType>): boolean;
 	/** Recenters the `CFrame` of the VR headset to the current orientation of the headset worn by the user. */
 	RecenterUserHeadCFrame(): void;
 	/** Sets whether or not the specified gamepad can move the `GuiObject` navigator. */
-	SetNavigationGamepad(gamepadEnum: Enum.UserInputType, enabled: boolean): void;
+	SetNavigationGamepad(gamepadEnum: EnumInput<Enum.UserInputType>, enabled: boolean): void;
 	/** Fires when a user moves a device that has an accelerometer. */
 	readonly DeviceAccelerationChanged: RBXScriptSignal<(acceleration: InputObject) => void>;
 	/** Fires when the force of gravity changes on a device that has an enabled accelerometer. */
@@ -10838,17 +10844,17 @@ interface VRService extends Instance {
 	/** Describes whether the user is using a virtual reality device. */
 	readonly VREnabled: boolean;
 	/** Returns the VRTouchpadMode indicating the mode of a specified VRTouchpad. */
-	GetTouchpadMode(pad: Enum.VRTouchpad): Enum.VRTouchpadMode;
+	GetTouchpadMode(pad: EnumInput<Enum.VRTouchpad>): Enum.VRTouchpadMode;
 	/** Returns a CFrame describing the position &amp; orientation of a specified virtual reality device as an offset from a point in real world space. */
-	GetUserCFrame(type: Enum.UserCFrame): CFrame;
+	GetUserCFrame(type: EnumInput<Enum.UserCFrame>): CFrame;
 	/** Returns true if the specified `UserCFrame` is available to be listened to. */
-	GetUserCFrameEnabled(type: Enum.UserCFrame): boolean;
+	GetUserCFrameEnabled(type: EnumInput<Enum.UserCFrame>): boolean;
 	/** Re-centers the `CFrame` to the current location of the VR headset being worn by the user. */
 	RecenterUserHeadCFrame(): void;
 	/** Requests navigation to the specified `CFrame` using the specified `UserCFrame` as the origin for the visualizer parabola. */
-	RequestNavigation(cframe: CFrame, inputUserCFrame: Enum.UserCFrame): void;
+	RequestNavigation(cframe: CFrame, inputUserCFrame: EnumInput<Enum.UserCFrame>): void;
 	/** Sets the mode of the specified `VRTouchpad` to the specified `VRTouchpadMode`. */
-	SetTouchpadMode(pad: Enum.VRTouchpad, mode: Enum.VRTouchpadMode): void;
+	SetTouchpadMode(pad: EnumInput<Enum.VRTouchpad>, mode: EnumInput<Enum.VRTouchpadMode>): void;
 	/** Fired when navigation is requested from `VRService`. */
 	readonly NavigationRequested: RBXScriptSignal<(cframe: CFrame, inputUserCFrame: Enum.UserCFrame) => void>;
 	/** Fires if the `VRTouchpadMode` of a `VRTouchpad` is changed. */
@@ -10881,7 +10887,7 @@ interface ValueCurve extends Instance {
 	/** Adds the key passed as an argument to this curve. If a key at the same time is found, it will be replaced. */
 	InsertKey(key: ValueCurveKey): [added: boolean, index: number];
 	/** Creates a key for the given value and inserts it at the given time. If a key at the same time is found, it will be replaced. */
-	InsertKeyValue(time: number, value: unknown, interpolation: Enum.KeyInterpolationMode): [added: boolean, index: number];
+	InsertKeyValue(time: number, value: unknown, interpolation: EnumInput<Enum.KeyInterpolationMode>): [added: boolean, index: number];
 	/** Removes a given number of keys starting from a given index. */
 	RemoveKeyAtIndex(startingIndex: number, count?: number): number;
 	/** Resets this curve's keys using the `ValueCurveKey` array passed as an argument. */
@@ -11131,9 +11137,9 @@ interface VirtualInput extends RBXObject {
 	/** The screen area that position arguments are measured from. */
 	ScreenInsets: Enum.ScreenInsets;
 	/** Injects a keyboard key press or release event. */
-	SendKey(isPressed: boolean, keyCode: Enum.KeyCode, isRepeatedKey?: boolean): void;
+	SendKey(isPressed: boolean, keyCode: EnumInput<Enum.KeyCode>, isRepeatedKey?: boolean): void;
 	/** Injects a mouse button press or release event at the specified screen position. */
-	SendMouseButton(position: Vector2, button: Enum.UserInputType, isDown: boolean, repeatCount?: number): void;
+	SendMouseButton(position: Vector2, button: EnumInput<Enum.UserInputType>, isDown: boolean, repeatCount?: number): void;
 	/** Injects a relative mouse movement event. Only works while the player's cursor is locked. */
 	SendMouseDelta(positionDelta: Vector2): void;
 	/** Moves the virtual mouse cursor to the specified absolute screen position. */
@@ -11143,7 +11149,7 @@ interface VirtualInput extends RBXObject {
 	/** Injects a text input event as if the specified string was typed on a keyboard. */
 	SendTextInput(text: string): void;
 	/** Queues one touch event for one finger, as a touch screen would. */
-	SendTouch(touchId: number, state: Enum.UserInputState, position: Vector2): void;
+	SendTouch(touchId: number, state: EnumInput<Enum.UserInputState>, position: Vector2): void;
 }
 /** An internal service that offers no functionality to developers. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/VirtualInputManager) */
 interface VirtualInputManager extends Instance {
@@ -11309,7 +11315,7 @@ interface Workspace extends WorldRoot {
 	/** Returns the server's Unix time in seconds. */
 	GetServerTimeNow(): number;
 	/** Creates joints between the specified `Parts` and any touching parts depending on the parts' surfaces and the specified joint creation mode. */
-	JoinToOutsiders(objects: readonly Instance[], jointType: Enum.JointCreationMode): void;
+	JoinToOutsiders(objects: readonly Instance[], jointType: EnumInput<Enum.JointCreationMode>): void;
 	/** Returns `true` if the game has the PGS Physics solver enabled. */
 	PGSIsEnabled(): boolean;
 	/** Breaks all joints between the specified `BaseParts` and other `BaseParts`. */
@@ -11331,7 +11337,7 @@ interface WorldRoot extends Model {
 	/** Casts a block shape in a given direction and returns a `RaycastResult` if the shape hits a `BasePart` or `Terrain` cell. */
 	Blockcast(cframe: CFrame, size: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | undefined;
 	/** Moves an array of `BaseParts` to an array of `CFrames`. */
-	BulkMoveTo(partList: readonly Instance[], cframeList: readonly CFrame[], eventMode?: Enum.BulkMoveMode): void;
+	BulkMoveTo(partList: readonly Instance[], cframeList: readonly CFrame[], eventMode?: EnumInput<Enum.BulkMoveMode>): void;
 	/** Sets the collision status between two groups in this world. */
 	CollisionGroupSetCollidable(name1: string, name2: string, collidable: boolean): void;
 	/** Returns whether the two groups will collide in this world. */
@@ -12084,8 +12090,8 @@ interface Instances extends Services, CreatableInstances {
 	ValueBase: ValueBase;
 	WorldRoot: WorldRoot;
 }
-/** The classes whose values are no instances, by name. */
-interface Objects {
+/** Every class by name, also those whose values are no instances. */
+interface Objects extends Instances {
 	Capture: Capture;
 	ConfigSnapshot: ConfigSnapshot;
 	EditableImage: EditableImage;

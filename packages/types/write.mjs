@@ -106,7 +106,7 @@ classText +=
 		"interface Instances extends Services, CreatableInstances",
 		instances.filter(c => !services.includes(c) && !creatable.includes(c)),
 	);
-classText += "/** The classes whose values are no instances, by name. */\n" + map("interface Objects", reference.classes.filter(c => !isInstance(c)));
+classText += "/** Every class by name, also those whose values are no instances. */\n" + map("interface Objects extends Instances", reference.classes.filter(c => !isInstance(c)));
 
 // --- Data types
 

@@ -225,7 +225,7 @@ interface TextureValidationRules {
 }
 
 /** The smallest and biggest a body part may be. */
-interface SizeBounds {
+interface AvatarSizeBounds {
 	MinSize: Vector3;
 	MaxSize: Vector3;
 }
@@ -238,7 +238,7 @@ interface AttachmentBounds {
 
 /** Limits for one kind of body part. */
 interface BodyPartValidationRules {
-	Bounds: { Classic: SizeBounds; ProportionsSlender: SizeBounds; ProportionsNormal: SizeBounds };
+	Bounds: { Classic: AvatarSizeBounds; ProportionsSlender: AvatarSizeBounds; ProportionsNormal: AvatarSizeBounds };
 	/** By part name, then by attachment name. */
 	SubParts: Map<string, Map<string, AttachmentBounds>>;
 }
@@ -568,7 +568,7 @@ interface BoundActionInfo {
 }
 
 /** The first entry of the list of jobs: the name of each value. */
-interface JobInfoTitles {
+interface SchedulerJobTitles {
 	name: string;
 	averageDutyCycle: string;
 	averageStepsPerSecond: string;
@@ -578,7 +578,7 @@ interface JobInfoTitles {
 }
 
 /** A job of the task scheduler. */
-interface JobInfo {
+interface SchedulerJobInfo {
 	name: string;
 	averageDutyCycle: number;
 	averageStepsPerSecond: number;
@@ -1132,6 +1132,19 @@ interface ProductInfo {
 	SaleLocation?: ProductSaleLocation;
 }
 
+/** An asset of the catalog or the Creator Store. */
+interface AssetProductInfo extends ProductInfo {
+	AssetId: number;
+}
+
+/** A developer product. */
+interface DeveloperProductInfo extends ProductInfo {
+	ProductId: number;
+}
+
+/** A pass. */
+type GamePassProductInfo = ProductInfo;
+
 /** The price level of one user's region. */
 interface PriceLevelInfo {
 	UserId: number;
@@ -1140,14 +1153,14 @@ interface PriceLevelInfo {
 }
 
 /** A game pass or developer product to rank. */
-interface ProductIdentifier {
+interface MarketplaceProductIdentifier {
 	InfoType: Enum.InfoType;
 	Id: number;
 }
 
 /** A product in the order that suits the player. */
 interface RankedItem {
-	ProductIdentifier: ProductIdentifier;
+	ProductIdentifier: MarketplaceProductIdentifier;
 	ProductInfo: ProductInfo;
 }
 
@@ -1306,7 +1319,7 @@ interface NumberedCollisionGroupInfo extends CollisionGroupInfo {
 // --- Players
 
 /** Where a player's camera is. */
-interface CameraState {
+interface PlayerCameraState {
 	CFrame: CFrame;
 	/** In degrees. */
 	FieldOfView: number;
@@ -1379,7 +1392,7 @@ interface BanConfigType {
 interface UnbanConfigType {
 	/** At most 50. */
 	UserIds: readonly number[];
-	ApplyToUniverse: boolean;
+	ApplyToUniverse?: boolean;
 }
 
 /** The kind of an asset. */
@@ -2321,14 +2334,14 @@ interface VoxelChannelsToWrite {
 // --- Tests
 
 /** The settings of a test or of a suite. */
-interface TestOptions {
+interface TestRegistrationOptions {
 	Tags?: readonly string[];
 	/** From 0, for no limit, to 86400. */
 	TimeoutSec?: number;
 }
 
 /** Which tests to run. A test has to fit every field that is set. */
-interface TestFilter {
+interface TestRunFilter {
 	TestId?: string;
 	Suite?: string;
 	/** A part of the test's name, as plain text. */
@@ -2409,7 +2422,7 @@ interface CageTextureOptions {
 // --- Entries of pages
 
 /** A place of the game. */
-interface PlaceInfo {
+interface GamePlaceInfo {
 	Name: string;
 	PlaceId: number;
 }
@@ -2460,7 +2473,7 @@ interface OutfitInfo {
 }
 
 /** Something that a player owns. */
-interface InventoryItem {
+interface AvatarInventoryItem {
 	AssetId: number;
 	AssetType: string;
 	Name: string;
@@ -2482,4 +2495,26 @@ interface TimeValueTable {
 	Minute: number;
 	Second: number;
 	Millisecond: number;
+}
+
+// --- Answers of callbacks
+
+/** What to do with a player whose device was judged. */
+interface PlayerDeviceTrustResult {
+	Action: Enum.PlayerDeviceTrustDecision;
+	/** What a rejected player reads. */
+	Message?: string;
+}
+
+/** How the debugger goes on. */
+interface ScriptResumeAction {
+	steppedType: Enum.DebuggerResumeType;
+	/** The thread to step; a step needs it. */
+	threadId?: number;
+}
+
+/** Where a call takes place. */
+interface CallInviteTarget {
+	PlaceId: number;
+	ReservedServerAccessCode: string;
 }
