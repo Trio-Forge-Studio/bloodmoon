@@ -93,7 +93,6 @@ With an error in the game:
 | `spread-of-pairs` | What `pairs` gives, when it is not written straight into the `for` or the `[...]`: `const each = pairs(map)`, then `[...each]` or `for (… of each)`, and the same with `(pairs(map))` in parentheses and `on ? pairs(a) : pairs(b)` | `spread_pairs_left` |
 | `optional-join` | `list?.join()` where the list holds neither text nor numbers | `miscompiled_optional_join`, `fuzz_values` |
 | `declared-below` | What is used above its `declare function` | `miscompiled_declared_below` |
-| `called-above` | A function called above its line | `miscompiled_early`, `async_functions`, `exports_function`, `more`, `tuple_checks` |
 | `search-from` | `indexOf` and `includes` from a negative place, one beyond all numbers of a list such as `1e21`, or `NaN` | |
 | `nan-key` | `NaN` as a key: `map.set(0 / 0, 7)`, `set.add` | `miscompiled_nan_key` |
 | `static-super` | A method that uses `this`, called through `super` in the value of a static field, `static start = super.read()` | `miscompiled_static_super` |
