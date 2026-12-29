@@ -51,6 +51,10 @@
   `settings: unknown`. A number or `true` there stopped the game with an error, as with roblox-ts. The same in JSX, `<frame {...value} />`.
 - `list[key]` finds the place that a text such as `"0"` names where the type of `key` hangs on a type parameter, as `keyof T` does, or is any text. It
   gave `undefined` in 0.1.0-alpha.10 alone, without an error. It is right as well in a function that has a variable called `tonumber`.
+- **`0 in list` says whether the list has a first element.** `i in list` asked for the element before `list[i]`, so `0 in list` was always `false`,
+  without an error and as with roblox-ts. **If you wrote `i + 1 in list` to make up for it, take the `+ 1` out.**
+- **The left side of `in` runs before the right one.** `next() in load()` called `load` first, and `key in load()` read `key` only after `load` had run. If
+  `load` changes `key`, the answer was wrong, without an error and as with roblox-ts.
 
 #### Names
 
