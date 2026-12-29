@@ -93,15 +93,15 @@ local function sounds()
 			return plain.id
 		end,
 	})
-	local help
-	local helped = Sound.new({
+	local helped
+	local function help()
+		return helped.id
+	end
+	helped = Sound.new({
 		onError = function()
 			return help()
 		end,
 	})
-	function help()
-		return helped.id
-	end
 	return { sound, plain, helped }
 end
 local function calls(signal)

@@ -18,7 +18,7 @@ export function given(v: number) {
 	use(v, fn());
 }
 
-// Nothing in a parameter is declared early, not even in a function its default makes.
+// What a function in a default declares, and one that is used above its line.
 export function defaults(
 	make = () => {
 		use(() => later, () => sum(1));
@@ -30,6 +30,9 @@ export function defaults(
 	},
 ) {
 	return make;
+}
+export function summed() {
+	return defaults()()(1);
 }
 export const outside = () => {
 	use(() => later);
