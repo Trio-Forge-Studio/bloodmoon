@@ -99,7 +99,8 @@ priv fn obey(w: Wish) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Failed 
     let made = make(w, here, config, if is_file { .Some(given) } else { .None }, false, mut packages)?
     for text in made.warnings { std.sys.Stdio.eprintln("warning bloodmoon: $text") }
     let shown = made.shown
-    let has_changed = made.old is .Some(text) && choices_of(text) != choices_of(made.now)
+    // What a file was written with, and what now says nothing of, is easily forgotten.
+    let lost = if made.old is .Some(text) { lost_settings(choices_of(text), choices_of(made.now)) } else { "" }
     if made.is_same() {
         warn_unread(made.config, made.to, shown)
         return "$shown is up to date"
@@ -107,9 +108,9 @@ priv fn obey(w: Wish) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Failed 
     if w.is_check {
         let how = "run bloodmoon tree${w.as_options()}"
         if made.old is .None { fail Failed { text: "$shown is missing: $how" } }
-        fail Failed { text: "$shown is out of date: $how${if has_changed { ". It was written with other options: use the same ones here, or put them in ${settings.FILE}" } else { "" }}" }
+        fail Failed { text: "$shown is out of date: $how${if lost != "" { ". It was written with other options: use the same ones here, or put them in ${settings.FILE}: $lost" } else { "" }}" }
     }
-    if has_changed { std.sys.Stdio.eprintln("warning bloodmoon: $shown was written with other options before. To use the same ones each time, put them in ${settings.FILE}: \"tree\": { \"place\": ..., \"under\": ... }") }
+    if lost != "" { std.sys.Stdio.eprintln("warning bloodmoon: $shown was written with other options before. To use them each time, put them in ${settings.FILE}: $lost") }
     made.write()?
     // It may not have been there when the options were read.
     let now: Option<project.Config> = try project.load(config)
@@ -167,8 +168,9 @@ priv fn make(asked: Wish, here: str, config: str, routes: Option<str>, is_kept: 
     let choices: Vec<str> = []
     if w.place != "" { choices.push(with_place(rojo.relative(c.dir, w.place))) }
     if w.under.len() > 0 { choices.push(only_under(w.under)) }
-    if is_kept && old is .Some(text) && choices_of(text) != choices {
-        fail Failed { text: "$shown was written with other options, so it is not kept up to date. Put them in ${settings.FILE}: \"tree\": { \"place\": ..., \"under\": ... }" }
+    if is_kept && old is .Some(text) {
+        let lost = lost_settings(choices_of(text), choices)
+        if lost != "" { fail Failed { text: "$shown was written with other options, so it is not kept up to date. Put them in ${settings.FILE}: $lost" } }
     }
 
     // What was made last time says nothing now, and its names would count as taken.

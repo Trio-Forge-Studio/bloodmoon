@@ -48,8 +48,8 @@ interface Workspace_Map extends Folder {
   { "tree": { "place": "map.rbxl", "under": "Workspace.Map" } }
   ```
 
-- The first lines of the file say with which options it was written. When they are other ones now, `serve` leaves the file alone and says why, as it could lose a map that
-  only the place has. `--check` says it too, and the command itself writes, with a warning.
+- The first lines of the file say with which options it was written. When neither the command line nor `bloodmoon.json` says one of them now, `serve` leaves the file alone and
+  says what to put there, as it could lose a map that only the place has. `--check` says it too, and the command itself writes, with a warning.
 - **With `--place FILE` the project goes over that place**, as `serve` does it: for a map that only the place file has.
 - `CHILDREN` stands for types alone. The file has it, and the calls that use it, at its end. It asks for `@rbxts/types` in its first lines, as the calls have to
   come behind Roblox's own.
