@@ -22,19 +22,19 @@ name of your own instead of `game/`:
 We tried each on public projects, and read what it found. Where a rule can be wrong, its text says so. Only four have a
 fix: `--fix` is for what is right everywhere.
 
-## Performance
+## Style
 
 ### `is-empty` and `is-not-empty`
 
-`size()` of a `Map` or a `Set` becomes a loop over all entries in Luau, and `isEmpty()` a look at the first one. An
-array and a string know their size, so the type matters here: without `types`, these rules would report every array.
+For a project that wants one way to ask whether a `Map` or a `Set` holds anything. Both are as fast: compared with 0, `size()`
+only looks at the first entry. Without `types`, these rules would report every array too.
 
 ```jsonc
 "game/is-empty": {
 	"find": "$X.size() === 0",
 	"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
 	"fix": "$X.isEmpty()",
-	"message": "size() counts every entry of $X. Use $X.isEmpty().",
+	"message": "Write $X.isEmpty().",
 	"valid": [
 		"declare const list: number[]; print(list.size() === 0);",
 		"declare const m: Map<Player, number>; print(m.size() === 1);",
@@ -54,7 +54,7 @@ array and a string know their size, so the type matters here: without `types`, t
 	"find": "$X.size() > 0",
 	"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
 	"fix": "!$X.isEmpty()",
-	"message": "size() counts every entry of $X. Use !$X.isEmpty().",
+	"message": "Write !$X.isEmpty().",
 	"valid": [
 		"declare const list: number[]; print(list.size() > 0);"
 	],
@@ -66,6 +66,8 @@ array and a string know their size, so the type matters here: without `types`, t
 	]
 }
 ```
+
+## Performance
 
 ### `parent-last`
 

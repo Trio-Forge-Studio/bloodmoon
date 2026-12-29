@@ -1,0 +1,167 @@
+namespace lint
+
+// What `bloodmoon/no-unknown-child` says of code that looks for things in the game of `tests/fixtures/tree/`.
+
+/// What `rule` says of the files `codes`, `a.ts` and so on, in a game with the types `tree`. `is_whole` says whether all files of the
+/// project are there.
+priv fn said_in_game(library: syntax.Ast, rule: str, tree: str, codes: Vec<str>, is_whole: bool) -> Vec<str> needs { std.sys.Stdio } {
+    let a = library.clone()
+    if tree != "" { a = syntax.parse_as(move a, "tree.d.ts", tree, .Global) catch { syntax.Syntax { .. } => syntax.Ast.new() } }
+    let first = a.files.len()
+    let head = "declare const Workspace: Workspace, ReplicatedStorage: ReplicatedStorage;\ndeclare const map: Workspace_Map, plain: Folder;\ndeclare function use(...of: Array<unknown>): void;\n"
+    if tree == "" { head = "declare const map: Folder;\ndeclare function use(...of: Array<unknown>): void;\n" }
+    for i in 0..codes.len() { a = read_with(a, "${["a", "b", "c"][i]}.tsx", "$head${codes[i]}\nexport {};\n") }
+    let c = check.check(a)
+    for p in a.problems { std.sys.Stdio.eprintln("${codes[0]}: ${p.text}") }
+    for d in c.diags { std.sys.Stdio.eprintln("${codes[0]}: ${d.text}") }
+    let config = just([rule.clone()])
+    config.homes.insert("a.tsx", ["ReplicatedStorage", "TS", "shopp", "a"])
+    config.is_whole = is_whole
+    let out: Vec<str> = []
+    let docs = Docs {}
+    for i in first..a.files.len() { for f in one_of_many(a, mut c, i, config, mut docs) { out.push("${a.files[i].text[f.start..f.end]}: ${f.text}") } }
+    out
+}
+
+test "a name that is close to one in the game is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        // What `bloodmoon tree` wrote for the project beside it, as `apps/bloodmoon/tests/builds/tree_tests.blood` makes sure.
+        let game = std.sys.Fs.read_text("tests/fixtures/tree/tree.d.ts")?
+        let wrong: Vec<(str, str)> = [
+            ("use(map.WaitForChild(\"Shpo\"));", "Shop"),
+            ("use(map.WaitForChild(\"shop\", 5));", "Shop"),
+            ("use(map.FindFirstChild(\"BigDoor\"));", "Big Door"),
+            ("use(map.FindFirstChild(\"big_door\")?.Name);", "Big Door"),
+            ("use(Workspace.Map.WaitForChild(`Chekpoint`));", "Checkpoint"),
+            ("use(Workspace.Map.WaitForChild((\"Checkpaint\") as string));", "Checkpoint"),
+            ("use(map.WaitForChild(\"Shopp\"));", "Shop"),
+            ("use(map.WaitForChild(\"Canon\"));", "Cannon"),
+            ("use(map.WaitForChild(\"LitlteCat\"));", "LittleCat"),
+            ("use(map.WaitForChild(\"DOOR1\"));", "Door1"),
+            ("use(map.WaitForChild(\"Shop\").WaitForChild(\"Conter\"));", "Counter"),
+            ("const shop = map.FindFirstChild(\"Shop\"); use(shop?.WaitForChild(\"Cuonter\"));", "Counter"),
+            ("declare const gui: PlayerGui; use(gui.WaitForChild(\"hud\"));", "Hud"),
+            ("declare const either: Workspace_Map | undefined; use(either!.WaitForChild(\"Shpo\"));", "Shop"),
+            ("function f<T extends Workspace_Map>(of: T) { return of.WaitForChild(\"Shpo\"); } use(f);", "Shop"),
+            ("declare const more: Workspace_Map & { Extra: Part }; use(more.WaitForChild(\"Shpo\"));", "Shop"),
+            ("use(map.FindFirstChild(\"Shpo\", false));", "Shop"),
+            // What is found is neither copied nor moved.
+            ("const shop = map.WaitForChild(\"Shpo\"); shop.Name = \"Other\"; use(shop.Parent, shop.Clone);", "Shop"),
+            ("const shop = map.WaitForChild(\"Shpo\"); plain.Parent = shop; use(plain.Clone());", "Shop"),
+            // Two are as close, one in each part of a union.
+            ("declare const either: Workspace_Map | Workspace_Map_Shop; use(either.WaitForChild(\"Cuonter\"));", "Counter"),
+            ("declare const either: Left | Right; interface Left extends Folder { readonly [CHILDREN]: { Shop: Part } } interface Right extends Folder { readonly [CHILDREN]: { SHOP: Part } } use(either.WaitForChild(\"shop\"));", "SHOP"),
+            // A string that is about something else.
+            ("use(map.WaitForChild(\"Shpo\"), \"Shop\", `$${map.Name}`, \"a\" + map.Name);", "Shop")
+        ]
+        let is_right = true
+        for (code, meant) in wrong {
+            let said = said_in_game(l, UNKNOWN_CHILD, game, [code.clone()], true)
+            if said.len() == 1 && said[0].ends_with("Did you mean \"$meant\"?") { continue }
+            is_right = false
+            std.sys.Stdio.eprintln("not one report of $meant in $code: ${std.text.join(said, " | ")}")
+        }
+        assert is_right
+        assert said_in_game(l, UNKNOWN_CHILD, game, ["use(map.WaitForChild(\"Shpo\"));"], true) == ["\"Shpo\": The types of the game have no \"Shpo\" here, so this may wait forever. Did you mean \"Shop\"?"]
+        assert said_in_game(l, UNKNOWN_CHILD, game, ["use(map.WaitForChild(\"Shpo\", 5));"], true) == ["\"Shpo\": The types of the game have no \"Shpo\" here, so this may find nothing. Did you mean \"Shop\"?"]
+        // A wrong name that only stands where something is looked for is said of each time, in every file.
+        assert said_in_game(l, UNKNOWN_CHILD, game, ["use(map.WaitForChild(\"Shpo\"), map.WaitForChild(\"Shpo\"));", "if (map.FindFirstChild(\"Shpo\")) use(plain.WaitForChild(\"Shpo\"));"], true).len() == 3
+    }
+}
+
+test "a name that the program may give itself is left alone" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        // What `bloodmoon tree` wrote for the project beside it, as `apps/bloodmoon/tests/builds/tree_tests.blood` makes sure.
+        let game = std.sys.Fs.read_text("tests/fixtures/tree/tree.d.ts")?
+        let right: Vec<str> = [
+            "use(map.WaitForChild(\"Shop\"), map.FindFirstChild(\"Big Door\"), map.WaitForChild(\"Name\"));",
+            "use(map.WaitForChild(\"Else\"), map.FindFirstChild(\"Round\"));",
+            // A series.
+            "use(map.WaitForChild(\"Tile7\"), map.FindFirstChild(\"Tile0123\"));",
+            // Another number, another letter behind, one and many, other words, short words.
+            "use(map.WaitForChild(\"Door2\"), map.WaitForChild(\"Door11\"), map.WaitForChild(\"Door\"));",
+            "use(map.WaitForChild(\"SpawnB\"), map.WaitForChild(\"Spawn\"));",
+            "use(map.WaitForChild(\"Shops\"), map.WaitForChild(\"Planets\"), map.WaitForChild(\"Checkpoints\"));",
+            "use(map.WaitForChild(\"LittleHat\"), map.WaitForChild(\"LittleDog\"));",
+            "use(map.WaitForChild(\"Boot\"), map.WaitForChild(\"Goat\"), map.WaitForChild(\"Bat\"), map.WaitForChild(\"Cable\"), map.WaitForChild(\"Plant\"));",
+            // No plain string.
+            "declare const some: string; use(map.WaitForChild(some), map.WaitForChild(`Shpo$${1}`));",
+            "const NAME = \"Shpo\"; use(map.WaitForChild(NAME));",
+            // It may look further down.
+            "use(map.FindFirstChild(\"Shpo\", true));",
+            "declare const deep: boolean; use(map.FindFirstChild(\"Shpo\", deep));",
+            // A copy keeps its name, and so does what is moved.
+            "plain.WaitForChild(\"BigDoor\").Clone().Parent = map; use(map.WaitForChild(\"BigDoor\"));",
+            "use((plain.FindFirstChild(\"BigDoor\") as Part)!.Clone(), map.WaitForChild(\"BigDoor\"));",
+            "use(plain.FindFirstChild(\"BigDoor\")?.Clone(), map.WaitForChild(\"BigDoor\"));",
+            "plain.WaitForChild(\"BigDoor\").Parent = map; use(map.WaitForChild(\"BigDoor\"));",
+            "const door = plain.WaitForChild(\"BigDoor\") as Part; function add() { door.Clone().Parent = map; } add(); use(map.WaitForChild(\"BigDoor\"));",
+            "let door = plain.FindFirstChild(\"BigDoor\"); if (door) door.Parent = map; door = undefined; use(map.WaitForChild(\"BigDoor\"));",
+            "let door: Instance | undefined; door = plain.FindFirstChild(\"BigDoor\"); door!.Parent = map; use(map.WaitForChild(\"BigDoor\"));",
+            // A script, or a folder of scripts, has no line in the types.
+            "use(require(map.WaitForChild(\"Shpo\") as ModuleScript));",
+            "use(map.FindFirstChild(\"Shpo\") as LocalScript | undefined);",
+            "use(map.WaitForChild(\"shopp\"));",
+            // Of several with one name nobody knows which one it is.
+            "use(map.WaitForChild(\"Yard\").WaitForChild(\"Crate\").WaitForChild(\"Lidd\"));",
+            // Another kind of thing.
+            "use(plain.WaitForChild(\"Shpo\"));",
+            "class Own { WaitForChild(name: string) { return name; } } use(new Own().WaitForChild(\"Shpo\"));",
+            "declare const either: Workspace_Map | Folder; use(either.WaitForChild(\"Shpo\"));",
+            "declare const either: Workspace_Map | ReplicatedStorage_Pets; use(either.WaitForChild(\"Lizzard\"));",
+            "declare const more: Workspace_Map & { Shpo: Part }; use(more.WaitForChild(\"Shpo\"));",
+            // The game has one elsewhere, which may be moved here.
+            "use(map.WaitForChild(\"Lizzard\"));",
+            // The program has the name.
+            "plain.Name = \"Shpo\"; use(map.WaitForChild(\"Shpo\"));",
+            "const NAME = \"Shpo\"; plain.Name = NAME; use(map.WaitForChild(\"Shpo\"));",
+            "const all = { Shpo: 1 }; for (const [name] of pairs(all)) plain.Name = name; use(map.WaitForChild(\"Shpo\"));",
+            "enum Zone { Shpo } plain.Name = Zone[Zone.Shpo]; use(map.WaitForChild(\"Shpo\"));",
+            "plain.Name = \"Sh\" + 1; plain.Name = \"Che\" + 1; use(map.WaitForChild(\"Chekpoint\"));",
+            "plain.Name = 1 + \"point\"; use(map.WaitForChild(\"Chekpoint\"));",
+            "plain.Name = `Chek$${plain.Name}`; use(map.WaitForChild(\"Chekpoint\"));",
+            "plain.SetAttribute(\"Shpo\", 1); use(map.WaitForChild(\"Shpo\"));",
+            "use(plain.FindFirstChildOfClass(\"Part\"), plain.GetAttribute(\"Shpo\"), map.WaitForChild(\"Shpo\"));"
+        ]
+        let is_right = true
+        for code in right {
+            let said = said_in_game(l, UNKNOWN_CHILD, game, [code.clone()], true)
+            if said.len() == 0 { continue }
+            is_right = false
+            std.sys.Stdio.eprintln("a report in $code: ${std.text.join(said, " | ")}")
+        }
+        assert is_right
+        // One part of a union has it.
+        let either = "declare const CHILDREN: unique symbol;\ninterface Workspace_Map extends Folder { readonly [CHILDREN]: { Trail: Part; Trial: Model } | { Trail: Part } }\n"
+        assert said_in_game(l, UNKNOWN_CHILD, either, ["use((plain as Workspace_Map).WaitForChild(\"Trial\"));"], true).len() == 0
+        assert said_in_game(l, UNKNOWN_CHILD, either, ["use((plain as Workspace_Map).WaitForChild(\"Triall\"));"], true).len() == 0
+        assert said_in_game(l, UNKNOWN_CHILD, either, ["use((plain as Workspace_Map).WaitForChild(\"Traill\"));"], true).len() == 1
+        let wrong = "use(map.WaitForChild(\"Shpo\"));"
+        // In another file, also one that is read later.
+        assert said_in_game(l, UNKNOWN_CHILD, game, [wrong.clone(), "plain.Name = \"Shpo\";"], true).len() == 0
+        // An editor may not have that file.
+        assert said_in_game(l, UNKNOWN_CHILD, game, [wrong.clone()], false).len() == 0
+        // Without types of the game, or with none that lists children.
+        assert said_in_game(l, UNKNOWN_CHILD, "", [wrong.clone()], true).len() == 0
+        assert said_in_game(l, UNKNOWN_CHILD, "declare const CHILDREN: unique symbol;\ninterface Workspace_Map extends Folder { readonly Shop: Part }\n", [wrong.clone()], true).len() == 0
+    }
+}
+
+test "which names are close" {
+    let close: Vec<(str, str)> = [("shop", "Shop"), ("Big_Door", "BigDoor"), ("BigDoor", "Bigdoor"), ("Wall 1", "Wall1"), ("Shpo", "Shop"), ("Buton", "Button"), ("Leaderbord", "Leaderboard"), ("Checkpoimt", "Checkpoint"), ("UIFraem", "UIFrame"), ("Map-Shpo", "MapShop"), ("Big-Door-2x", "BigDoor-2x")]
+    for (x, y) in close { assert closest(x, [y.clone()]) == .Some(y.clone()) && closest(y, [x.clone()]) == .Some(x.clone()) }
+    let apart: Vec<(str, str)> = [
+        ("Shop", "Stop"), ("Door", "Doors"), ("Door1", "Door2"), ("Door 1 1", "Door 11"), ("Wall1_2", "Wall12"), ("X-10", "X10"), ("Wall-1", "Wall1"), ("Step 1-2", "Step 12"), ("Close", "Closed"), ("Table", "Cable"), ("Sand", "Stand"), ("Rock", "Rocket"),
+        ("RedCar", "RedCat"), ("PartA", "PartB"), ("LeftArm", "RightArm"), ("UI", "Ui"), ("", "a"), ("", ""), ("Tür", "Tor"), ("Türen", "Tören"), ("Counter", "Counters"), ("Coutner Tabel", "Counter Table")
+    ]
+    for (x, y) in apart { assert closest(x, [y.clone()]) is .None && closest(y, [x.clone()]) is .None }
+    // The same letters come first.
+    assert closest("shop", ["Shpo", "Shop"]) == .Some("Shop")
+    // Then the alphabet, whatever the order they are given in.
+    assert closest("Buton", ["Button", "Butoon"]) == .Some("Butoon") && closest("Buton", ["Butoon", "Button"]) == .Some("Butoon")
+    assert closest("shop", ["shoP", "Shop"]) == .Some("Shop")
+    assert words_of("BigDoor_2 UIFrame-é(x)") == ["big", "door", "2", "ui", "frame", "é(", "x", ")"]
+    assert words_of("X-10 Y-z") == ["x", "-", "10", "y", "z"]
+}

@@ -200,10 +200,25 @@ return function(host: any)
 		return fail(text, debug.traceback())
 	end
 
-	-- An error of a thread that nobody waits for belongs to the test that runs, or to the file.
+	local function path_of(node: any): { string }
+		local out = {}
+		local at = node
+		while at and at.parent do
+			table.insert(out, 1, at.name)
+			at = at.parent
+		end
+		return out
+	end
+
+	-- An error of a thread that nobody waits for belongs to the test that runs, or to the file. When an earlier test has
+	-- started that thread, the failure says so, as the code of the one that runs has nothing to do with it.
 	local function thrown_aside(thrown: any, trace: string)
-		local wrong = failure_of(thrown)
+		local wrong = table.clone(failure_of(thrown))
 		wrong.trace = trace
+		local from = host.owner and host.owner()
+		if from and from ~= running then
+			wrong.message ..= `\n\nIt was thrown by code that an earlier test started: "{table.concat(path_of(from), " > ")}".`
+		end
 		table.insert(if running then stray else root_failures, wrong)
 	end
 
@@ -291,7 +306,7 @@ return function(host: any)
 		end
 	end
 
-	local function add_test(of: Style, how: How, title: any, body: any, args: any, milliseconds: number?)
+	local function add_test(of: Style, how: How, title: any, body: any, args: any, milliseconds: number?, trace: string?)
 		local name = tostring(title)
 		declare(of, "it", name)
 		if is_around then
@@ -316,7 +331,7 @@ return function(host: any)
 			run = body,
 			args = args,
 			seconds = if milliseconds then milliseconds / 1000 else nil,
-			trace = debug.traceback(),
+			trace = trace or debug.traceback(),
 		} :: Test)
 	end
 
@@ -546,16 +561,6 @@ return function(host: any)
 		return finish(h.run, nil, context, h.seconds or USUAL_SECONDS[style or "jest"], h.trace, `The {kind} hook`, true)
 	end
 
-	local function path_of(node: any): { string }
-		local out = {}
-		local at = node
-		while at and at.parent do
-			table.insert(out, 1, at.name)
-			at = at.parent
-		end
-		return out
-	end
-
 	-- Which tests are not skipped, before any runs: one `only` anywhere in the file skips the others.
 	local function choose(wanted: (({ string }) -> boolean)?): ({ [any]: boolean }, { [any]: boolean })
 		local has_only = false
@@ -731,6 +736,14 @@ return function(host: any)
 		run = run,
 		failure_of = failure_of,
 		thrown_aside = thrown_aside,
+		-- A test of Jest's kind that some other library has declared, at the place `trace`.
+		add_test = function(how: How, name: string, body: () -> any, milliseconds: number?, trace: string)
+			add_test("jest", how, name, body, nil, milliseconds, trace)
+		end,
+		-- The test that runs, for the world to keep with each thread that it starts.
+		running = function(): Test?
+			return running
+		end,
 		-- Runs what an `init.spec` of TestEZ gives, whose hooks are for all specs in its folder. Its tests are its own.
 		around = function(declares: () -> ())
 			is_around = true

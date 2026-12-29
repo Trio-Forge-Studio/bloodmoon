@@ -4,7 +4,7 @@ Roblox's own Luau, which runs the specs of `bloodmoon test`, as a small program 
 
 ```sh
 node apps/bloodmoon-luau/build.mjs            # Luau and shim.cpp as one library, in apps/bloodmoon-luau/lib
-cd machine && blood test          # the functions of the door, and what `host` gives a program
+cd apps/bloodmoon-luau && blood test          # the functions of the door, and what `host` gives a program
 node apps/bloodmoon-luau/build.mjs OUT        # the library, then the program as OUT, as it goes into an npm package
 node apps/bloodmoon-luau/try.mjs              # all of it, with times, and which libraries the program asks for
 ```
@@ -21,7 +21,7 @@ The Luau of `packages/testing/luau` is in the program, as `own/host.luau` and so
 | `src/main.blood` | The program |
 | `build.mjs`, `try.mjs` | What compiles the C++ and puts the Luau of `packages/testing/luau` in, and what tries the whole |
 | `shim.cpp` | The only C++ of ours. No exception of Luau leaves it, and it never calls Blood |
-| `packages/compiler/src/luau/` | Luau 0.751 as Roblox publishes it, commit 658989e, MIT: `LICENSE.txt` and `lua_LICENSE.txt` |
+| `luau/` | Luau 0.751 as Roblox publishes it, commit 658989e, MIT: `LICENSE.txt` and `lua_LICENSE.txt` |
 
 **Why apart.** A program with C++ in it takes the long way through Blood: a development build of Bloodmoon after one edit went from
 16 to 143 seconds with Luau linked in. Bloodmoon's own build does not look into this folder, because it has a `package.blood` of its own, and
@@ -34,7 +34,7 @@ newer when it is built on Ubuntu 22.04, and on every x86-64 processor.
 
 ## Taking a newer Luau
 
-Never change a file in `packages/compiler/src/luau/`. From a clone of [luau-lang/luau](https://github.com/luau-lang/luau) at the new tag, take `include` and
+Never change a file in `luau/`. From a clone of [luau-lang/luau](https://github.com/luau-lang/luau) at the new tag, take `include` and
 `src` of `VM`, `Compiler`, `Ast`, `Bytecode` and `Common`, and the two licenses. Left out are the type checker, native code and the tools,
 which are in other folders, and the files of these five that nothing here includes or needs: printing Luau and bytecode, graphs of bytecode,
 tracing of time. `build.mjs` takes every `.cpp` there is. Then `node apps/bloodmoon-luau/try.mjs`, and the version in this file and in

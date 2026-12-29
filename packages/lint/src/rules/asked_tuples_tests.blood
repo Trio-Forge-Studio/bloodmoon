@@ -1,0 +1,59 @@
+namespace lint
+
+const LUA_TUPLE: str = "roblox-ts/no-user-defined-lua-tuple"
+
+test "a tuple is left alone where its place asks for one" {
+    provide { std.sys.Host } {
+        let store = "declare const store: DataStore;"
+        assert tells(bloodmoon.installed()?, LUA_TUPLE, [
+            "function pair() { return $$tuple(1, 2); } use(pair());",
+            "const pair = () => $$tuple(1, 2); use(pair());",
+            "const pair = (): LuaTuple<[number]> => [1] as never; use(pair());",
+            "class A { get() { return $$tuple(1); } } use(new A());",
+            "class A { get = () => $$tuple(1); } use(new A());",
+            "const held = { get: () => $$tuple(1) }; use(held);",
+            "$store function next() { return $$tuple(1); } use(store.UpdateAsync(\"a\", next));",
+            "$store use(store.UpdateAsync(\"a\", () => { const own = () => $$tuple(1); return own(); }));",
+            // These take whatever is returned.
+            "declare function run<T>(get: () => T): T; use(run(() => $$tuple(1, 2)));",
+            "declare function run<T>(get: () => T): T; use(run((): LuaTuple<[number]> => [1] as never));",
+            "declare function run(get: () => unknown): void; run(() => $$tuple(1, 2));",
+            "declare function run(get: Callback): void; run(() => $$tuple(1));",
+            // Only the type that is written there is said of.
+            "declare function run<T>(get: () => T): T; use(run<LuaTuple<[number]>>(() => $$tuple(1)));"
+        ], [
+            "$store use(store.UpdateAsync(\"a\", () => $$tuple(1)));",
+            "$store use(store.UpdateAsync<number, number>(\"a\", (old) => $$tuple((old ?? 0) + 1)));",
+            "$store use(store.UpdateAsync<number, number>(\"a\", (old) => { if (old === 1) return $$tuple(undefined); return $$tuple(2); }));",
+            "$store use(store.UpdateAsync(\"a\", (old?: number): LuaTuple<[number]> => $$tuple(old ?? 1)));",
+            "$store use(store.UpdateAsync(\"a\", (function () { return ($$tuple(1)); })));",
+            "$store use(store.UpdateAsync(\"a\", () => (numbers.size() > 0 ? $$tuple(1) : $$tuple(2))));",
+            "$store use(store.UpdateAsync(\"a\", numbers.size() > 0 ? () => $$tuple(1) : () => $$tuple(2)));",
+            "use(pcall(() => $$tuple(1, 2)));",
+            "declare const shop: { get: () => LuaTuple<[number]> }; shop.get = () => $$tuple(1);",
+            "declare const shop: { get?: () => LuaTuple<[number]> }; shop.get = (): LuaTuple<[number]> => $$tuple(1);",
+            "declare function take(all: { get(): LuaTuple<[number]> }): void; take({ get: () => $$tuple(1) }); take({ get() { return $$tuple(1); } });",
+            "interface Pair { (): LuaTuple<[number]> } const pair: Pair = () => $$tuple(1); use(pair);",
+            "interface Pair { (): LuaTuple<[number]> } class A { pair: Pair = () => $$tuple(1); } use(new A());",
+            "declare function take(one: LuaTuple<[number]>): void; take($$tuple(1));",
+            "declare function run<F extends () => LuaTuple<[number]>>(get: F): void; run(() => $$tuple(1));",
+            "declare function run(get: () => Promise<LuaTuple<[number]>>): void; run(async () => $$tuple(1));",
+            "declare function run(get: () => Promise<LuaTuple<[number]>>): void; run(async (): Promise<LuaTuple<[number]>> => $$tuple(1));"
+        ])
+    }
+}
+
+test "without types a tuple is only said of where no place can ask for it" {
+    provide { std.sys.Host } {
+        let config = just([LUA_TUPLE])
+        let cases: Vec<(str, u64)> = [
+            ("function pair() { return $$tuple(1, 2); }", 1), ("const pair = (): LuaTuple<[number]> => $$tuple(1);", 2),
+            ("store.UpdateAsync(\"a\", (): LuaTuple<[number]> => $$tuple(1));", 0), ("take($$tuple(1));", 0)
+        ]
+        for (code, wanted) in cases {
+            let a = syntax.parse_file(syntax.Ast.new(), "a.ts", "$code\nexport {};\n")?
+            let c = check.start(a)
+            assert file_alone(a, mut c, 0, config).len() == wanted
+        }
+    }
+}

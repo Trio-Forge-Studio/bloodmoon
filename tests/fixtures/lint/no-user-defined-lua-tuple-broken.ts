@@ -1,7 +1,5 @@
 // rules: roblox-ts/no-user-defined-lua-tuple
 // fixes differ: the plugin's change what types say of other functions, go by the names, and drop a parenthesis or a comment
-type LuaTuple<T> = T;
-interface LuaTuple { a: 1 }
 class C { a: LuaTuple<[number]> = 1; b(c: LuaTuple<[number]>): LuaTuple<[string, number]> {} }
 export type A = LuaTuple<[number, string]>;
 export type B = LuaTuple<([number, string])>;
@@ -21,7 +19,6 @@ declare function told(): LuaTuple<[number]>;
 declare const said: LuaTuple<[number]>;
 declare class Shown { a: LuaTuple<[number]>; b(): LuaTuple<[number]> }
 declare namespace N {
-	type LuaTuple<T> = T;
 	export type R = LuaTuple<[number]>;
 }
 declare global {
@@ -66,6 +63,5 @@ const member = o.$tuple(1);
 const bang = $tuple!(1);
 const made2 = new $tuple(1);
 const name = $tuple;
-const LuaTuple = $tuple(function () { return $tuple(1); });
-function $tuple(a: number) { return $tuple(a); }
+const inner = $tuple(function () { return $tuple(1); });
 const cast = (value) as LuaTuple<[number]>;

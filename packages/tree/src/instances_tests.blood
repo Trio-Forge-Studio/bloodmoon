@@ -29,7 +29,7 @@ priv fn mode(move n: place.Node, name: str, k: u32) -> place.Node {
 priv fn body(mut kit: place.Kit, move services: Vec<place.Node>, only: Vec<str>) -> str {
     let root = kit.pool.node("game", "DataModel")
     root.children = move services
-    let text = text_of(draw(root, types_of([("roblox.d.ts", ROBLOX)]), only.view_of()), only.view_of())
+    let text = text_of(draw(root, types_of([("roblox.d.ts", ROBLOX)]), only.view_of()), [])
     let from = (text.find("types\" />\n\n") ?? 0) + 11
     text[from..text.len() - CALLS.len() - 1].clone()
 }
@@ -200,19 +200,19 @@ test "only the way to a part, and that part" {
     let gui = node(mut kit, "StarterGui StarterGui", [move label])
     let said = body(mut kit, [move store, move gui], ["ReplicatedStorage", "Map", "Shop"])
     assert said.contains("readonly Counter: Part;") && !said.contains("Other") && !said.contains("StarterGui")
-    assert text_of([], ["Workspace", "Map"]).contains("\n// Only Workspace.Map is here.")
+    assert only_under(["Workspace", "Map"]).starts_with("// Only Workspace.Map is here.")
 }
 
 test "too many lines are refused, with where they are" {
     let shapes: Vec<Shape> = []
-    let given: [(str, u64); 3] = [("Workspace", 1), ("Workspace.Trees", 1500), ("Workspace.Rocks", 600)]
+    let given: [(str, u64); 3] = [("Workspace", 2), ("Workspace.Trees", 1500), ("Workspace.Rocks", 600)]
     for (at, count) in given {
-        let s = Shape { name: "", at: at.clone() }
-        for i in 0..count { s.lines.push(Line { name: "a$i", ty: "", what: "" }) }
+        let s = Shape { name: at.clone(), at: at.clone() }
+        for i in 0..count { s.lines.push(Line { name: "a$i", ty: if count > 2 { "Part" } else if i == 0 { "Workspace.Trees" } else { "Workspace.Rocks" }, what: "" }) }
         shapes.push(move s)
     }
-    assert refuse_many(shapes) is .Some(why) && why.contains("2101 instances and groups") && why.contains("Workspace.Trees (1500), Workspace.Rocks (600), Workspace (1)") && why.ends_with("--under Workspace.Trees")
-    shapes[1].lines.truncate(1399)
+    assert refuse_many(shapes) is .Some(why) && why.contains("2102 instances and groups") && why.contains("Workspace.Trees (1500), Workspace.Rocks (600), Workspace (2)") && why.ends_with("--under Workspace.Trees")
+    shapes[1].lines.truncate(1398)
     assert refuse_many(shapes) is .None
 }
 
@@ -232,9 +232,7 @@ priv fn ran(dir: str, words: Vec<str>) -> (str, bool) needs { std.sys.Fs, std.sy
     for w in words { all.push(w.clone()) }
     let .Ok(w) = read_wish(all) else { return ("no wish", false) }
     try { (obey(w)?, true) } catch {
-        Failed { text } => (text.clone(), false)
-        project.Refused { text, .. } => (text.clone(), false)
-        std.sys.IoError { path, .. } => ("cannot read $path", false)
+        Failed { text, .. } => (text.clone(), false)
     }
 }
 
@@ -272,8 +270,8 @@ test "a project is read as if it were built, and the file only written when some
         assert !plain.contains(";\n") && format.format_text(path, plain, settings.options_for(path)?)? == plain
         // Another map.
         put_all(dir, [("default.project.json", GAME.replace("Door", "Gate"))])?
-        assert ran(dir, ["--check"]).0.ends_with("src/tree.d.ts is out of date: run bloodmoon tree. If it was written with other options, --check needs the same ones")
-        assert ran(dir, ["--check", "--under", "Workspace"]).0.contains("run bloodmoon tree --under Workspace. If")
+        assert ran(dir, ["--check"]).0.ends_with("src/tree.d.ts is out of date: run bloodmoon tree $dir")
+        assert ran(dir, ["--check", "--under", "Workspace"]).0.ends_with("run bloodmoon tree $dir --under Workspace")
         // There can be only one.
         assert ran(dir, ["-o", "$dir/src/shop.d.ts"]).0.ends_with("src/tree.d.ts too, and a project can have only one such file. Delete it, or write to it again")
         assert ran(dir, []).1 && std.sys.Fs.read_text(path)?.contains("Gate: Part")
@@ -315,6 +313,8 @@ test "what stops it says so, and changes nothing" {
         put_all(dir, [("src/more.ts", "interface Workspace { Door: string }\nconst CHILDREN = 1 // global")])?
         assert ran(dir, []).1
         put_all(dir, [("src/tree.d.ts", "declare const mine: string;\n// Written by `bloodmoon tree`: not this one")])?
+        assert ran(dir, []).0.contains("is not of bloodmoon tree")
+        std.sys.Fs.write("$dir/src/tree.d.ts", [255, 254, 0])?
         assert ran(dir, []).0.contains("is not of bloodmoon tree")
         std.sys.Fs.remove("$dir/src/tree.d.ts")?
         put_all(dir, [("src/tree.ts", "export {}")])?
@@ -370,7 +370,7 @@ test "what a name or a class has cannot end a comment or a string" {
     let store = node(mut kit, "ReplicatedStorage ReplicatedStorage", move all)
     let said = body(mut kit, [move store], [])
     assert said.contains("/** Odd* /Class. */") && said.contains("[name: `a\\`\\$${\\r\\n$${number}`]: Part;")
-    assert text_of([], ["Workspace", "a\nb"]).contains("\n// Only Workspace.a b is here.")
+    assert only_under(["Workspace", "a\nb"]).starts_with("// Only Workspace.a b is here.") && !with_place("a\n.rbxl").contains("\n")
 }
 
 test "the children that all of a class have are not told of another one" {
@@ -430,4 +430,195 @@ test "an instance of the project is one of the place at most" {
     assert game.children.len() == 1
     let said = std.text.join(["${x.class} ${std.text.join([y.name.clone() for y in x.children], "+")}" for x in game.children[0].children], ", ")
     assert said.contains("Folder B") && said.contains("+") && said.contains("A") && said.contains("C") && game.children[0].children.len() == 3
+}
+
+/// A place file whose map has a part at `x`, called `name`.
+priv fn place_text(name: str, x: str, mode: str) -> str {
+    "<roblox version=\"4\"><Item class=\"Workspace\" referent=\"1\"><Properties><string name=\"Name\">Workspace</string></Properties><Item class=\"Part\" referent=\"2\"><Properties><string name=\"Name\">$name</string><Vector3 name=\"size\"><X>$x</X><Y>1</Y><Z>1</Z></Vector3><CoordinateFrame name=\"CFrame\"><X>$x</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><Color3uint8 name=\"Color3uint8\">$mode</Color3uint8></Properties></Item></Item></roblox>"
+}
+
+const BASE: [(str, str); 6] = [
+    ("tsconfig.json", CONFIG), ("package.json", "{}"), ("default.project.json", GAME), ("node_modules/@rbxts/compiler-types/index.d.ts", ""), ("node_modules/@rbxts/types/index.d.ts", ROBLOX), ("src/shared/main.ts", "export {}")
+]
+
+priv fn base() -> Vec<(str, str)> { [(name.clone(), text.clone()) for (name, text) in BASE] }
+
+test "the options can stand in bloodmoon.json, and the file says which ones it was written with" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tree")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        let path = "$dir/src/tree.d.ts"
+        put_all(dir, base())?
+        put_all(dir, [("map.rbxlx", place_text("Tower", "1", "4288914085")), ("bloodmoon.json", "{ \"tree\": { \"place\": \"map.rbxlx\" } }")])?
+        assert ran(dir, []).1
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("readonly Tower: Part;") && text.contains("readonly Door: Part;")
+        assert choices_of(text) == ["// Rojo project: ../default.project.json", "// With what is in ../map.rbxlx, a place that the project is synced into."]
+        assert ran(dir, ["--check"]).1 && ran(dir, ["--place", "$dir/map.rbxlx", "--check"]).1
+        // Without the settings, `--check` says why it is another file.
+        put_all(dir, [("bloodmoon.json", "{}")])?
+        assert ran(dir, ["--check"]).0.contains("was written with other options: use the same ones here, or put them in bloodmoon.json: \"tree\": { \"place\": \"map.rbxlx\" }")
+        put_all(dir, [("bloodmoon.json", "{ \"tree\": { \"under\": \"Workspace\" } }")])?
+        assert ran(dir, []).1 && choices_of(std.sys.Fs.read_text(path)?)[1].starts_with("// Only Workspace is here.")
+        // Another name for the file is kept without saying it again.
+        std.sys.Fs.remove(path)?
+        assert ran(dir, ["-o", "$dir/src/map.d.ts"]).1 && ran(dir, []).0.ends_with("src/map.d.ts is up to date") && !rojo.is_file(path)
+        for (given, why) in [("{ \"plce\": \"a\" }", "has no setting \"plce\", expected place, under"), ("{ \"place\": 1 }", "\"place\" needs a string"), ("{ \"under\": \"\" }", "\"under\" is empty")] {
+            put_all(dir, [("bloodmoon.json", "{ \"tree\": $given }")])?
+            let said = ran(dir, [])
+            assert !said.1 && said.0.contains("bloodmoon.json:1:") && said.0.contains(why)
+        }
+    }
+}
+
+/// Whether one of these questions has another answer now.
+priv fn is_told(eyes: Vec<project.Asked>) -> bool needs { std.sys.Fs } {
+    eyes.any({ q => project.answer_now(q.ask, q.path).0 != q.answer })
+}
+
+test "a server keeps the file as the map is, and leaves it alone when only the look of the map changed" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tree")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        let path = "$dir/src/tree.d.ts"
+        put_all(dir, base())?
+        put_all(dir, [("map.rbxlx", place_text("Tower", "1", "4288914085")), ("bloodmoon.json", "{ \"tree\": { \"place\": \"map.rbxlx\" } }")])?
+        let k = Keeper.new("$dir/tsconfig.json", .None, false)
+        // Nobody asked for the file yet. Once somebody does, it is looked at.
+        let eyes = k.round()
+        assert !rojo.is_file(path) && k.wrong == "" && !is_told(eyes)
+        assert ran(dir, []).1 && is_told(eyes)
+        eyes = k.round()
+        assert !is_told(eyes)
+        // Moved, larger and in another color.
+        let before = std.sys.Fs.read_text(path)?
+        put_all(dir, [("map.rbxlx", place_text("Tower", "250", "4278190335"))])?
+        assert is_told(eyes)
+        // With another line break, so that a write would show.
+        put_all(dir, [("src/tree.d.ts", before.replace("\n", "\r\n"))])?
+        eyes = k.round()
+        assert std.sys.Fs.read_text(path)? == before.replace("\n", "\r\n") && !is_told(eyes)
+        put_all(dir, [("map.rbxlx", place_text("Castle", "250", "4278190335"))])?
+        assert is_told(eyes)
+        eyes = k.round()
+        assert std.sys.Fs.read_text(path)?.contains("readonly Castle: Part;") && !is_told(eyes)
+        // A project that cannot be read changes nothing, and is read again once it can.
+        put_all(dir, [("default.project.json", "{")])?
+        eyes = k.round()
+        assert k.wrong != "" && std.sys.Fs.read_text(path)?.contains("Castle")
+        put_all(dir, [("default.project.json", GAME.replace("Door", "Gate"))])?
+        assert is_told(eyes)
+        eyes = k.round()
+        assert k.wrong == "" && std.sys.Fs.read_text(path)?.contains("readonly Gate: Part;")
+        // The place on the command line alone: without it the file would lose what is in there.
+        put_all(dir, [("bloodmoon.json", "{}")])?
+        assert is_told(eyes)
+        eyes = k.round()
+        assert k.wrong.ends_with("Put them in bloodmoon.json: \"tree\": { \"place\": \"map.rbxlx\" }") && std.sys.Fs.read_text(path)?.contains("Castle")
+        // Settings that say something else are meant.
+        put_all(dir, [("bloodmoon.json", "{ \"tree\": { \"place\": \"map.rbxlx\", \"under\": \"Workspace\" } }")])?
+        assert is_told(eyes)
+        let _ = k.round()
+        assert k.wrong == "" && std.sys.Fs.read_text(path)?.contains("// Only Workspace is here.")
+    }
+}
+
+test "the settings to add are for the file that has them" {
+    let old: Vec<str> = [of_project("../default.project.json"), with_place("../../maps/big one.rbxl"), only_under(["Workspace", "Map"])]
+    assert lost_settings(old, [], "/a/games/one/src", "/a") == "\"tree\": { \"place\": \"games/maps/big one.rbxl\", \"under\": \"Workspace.Map\" }"
+    assert lost_settings(old, [only_under(["Workspace"])], "/a/games/one/src", "/a/games/one") == "\"tree\": { \"place\": \"../maps/big one.rbxl\" }"
+    assert lost_settings(old, old, "/a", "/a") == ""
+}
+
+/// A project with its types and a server for them, which has looked at them once.
+priv fn kept(dir: str) -> Keeper needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    put_all(dir, base())?
+    let _ = ran(dir, [])
+    let k = Keeper.new("$dir/tsconfig.json", .None, false)
+    let _ = k.round()
+    k
+}
+
+test "a server writes only what it has read, for the project that the file is of" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tree")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        let path = "$dir/src/tree.d.ts"
+        let k = kept(dir)?
+        assert k.wrong == "" && k.known.shown.ends_with("src/tree.d.ts")
+        let first = std.sys.Fs.read_text(path)?
+        // Somebody else writes it between the reading and the writing.
+        put_all(dir, [("default.project.json", GAME.replace("Door", "Gate"))])?
+        let .Ok(made) = k.make_again() else {
+            assert false
+            return
+        }
+        assert !made.is_same()
+        put_all(dir, [("src/tree.d.ts", "declare const mine: 1")])?
+        assert !made.write()? && std.sys.Fs.read_text(path)? == "declare const mine: 1"
+        // An empty one is not finished yet for the server. The command takes it.
+        put_all(dir, [("src/tree.d.ts", "\n")])?
+        let eyes = k.round()
+        assert std.sys.Fs.read_text(path)? == "\n" && k.known.shown == "" && k.wrong == ""
+        assert ran(dir, []).1 && is_told(eyes) && std.sys.Fs.read_text(path)?.contains("Gate: Part")
+        // Another project in the same folder.
+        put_all(dir, [("lobby.project.json", GAME.replace("Door", "Sofa"))])?
+        let other = Keeper.new("$dir/tsconfig.json", .Some("$dir/lobby.project.json"), false)
+        let _ = other.round()
+        assert other.wrong.contains("lobby.project.json") && other.wrong.contains("and not from") && std.sys.Fs.read_text(path)?.contains("Gate: Part")
+        assert ran("$dir/lobby.project.json", ["--check"]).0.contains("default.project.json, and not from ")
+        assert ran("$dir/lobby.project.json", []).1
+        let _ = k.round()
+        assert k.wrong.contains("and not from") && std.sys.Fs.read_text(path)?.contains("Sofa: Part")
+        // Under another name it is found for its own project alone.
+        std.sys.Fs.rename(path, "$dir/src/map.d.ts")?
+        let _ = other.round()
+        assert other.wrong == "" && other.known.shown.ends_with("src/map.d.ts")
+        let _ = k.round()
+        assert k.wrong == "" && k.known.shown == ""
+        // One from before the file said so.
+        put_all(dir, [("src/map.d.ts", first.replace("// Rojo project: ../default.project.json\n", ""))])?
+        let _ = k.round()
+        assert k.wrong.starts_with("an older Bloodmoon wrote it") && ran(dir, []).1
+        let _ = k.round()
+        assert k.wrong == "" && std.sys.Fs.read_text("$dir/src/map.d.ts")?.contains("Gate: Part")
+    }
+}
+
+test "a server sees other packages, and says nothing while there is no file" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tree")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        let path = "$dir/src/tree.d.ts"
+        let k = kept(dir)?
+        assert std.sys.Fs.read_text(path)?.contains("readonly Door: Part;") && k.known.packages is .Some(first) && first.asked.len() > 0
+        // Packages that lack a class, found at the next change of anything else.
+        put_all(dir, [("node_modules/@rbxts/types/index.d.ts", ROBLOX.replace("interface Part extends BasePart {}\ninterface SpawnLocation extends Part {}\n", ""))])?
+        let _ = k.round()
+        assert std.sys.Fs.read_text(path)?.contains("readonly Door: BasePart;")
+        // One that TypeScript leaves out is still kept, and that is said once.
+        assert !k.is_unread
+        put_all(dir, [("tsconfig.json", CONFIG.replace("} }", "}, \"include\": [\"src/shared\"] }"))])?
+        let _ = k.round()
+        assert k.is_unread && k.wrong == ""
+        std.sys.Fs.remove(path)?
+        put_all(dir, [("default.project.json", "{")])?
+        let _ = k.round()
+        assert k.known.shown == "" && !rojo.is_file(path)
+    }
+}
+
+test "the project file that only Rojo knows" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tree")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        put_all(dir, base())?
+        std.sys.Fs.rename("$dir/default.project.json", "$dir/default.project.jsonc")?
+        assert ran(dir, []).1 && std.sys.Fs.read_text("$dir/src/tree.d.ts")?.contains("// Rojo project: ../default.project.jsonc\n")
+    }
 }

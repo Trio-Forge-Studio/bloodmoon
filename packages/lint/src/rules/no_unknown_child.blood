@@ -1,0 +1,241 @@
+namespace lint
+
+const UNKNOWN_CHILD: str = "bloodmoon/no-unknown-child"
+
+/// `bloodmoon/no-unknown-child`: `map.WaitForChild("Shpo")`, where the game has a `Shop` there when it starts. Code may make a `Shpo`, and
+/// `bloodmoon tree` leaves out scripts and what only a place file has. So a name is only spoken of when it is close to one that is there
+/// and nothing in the program has it.
+priv fn no_unknown_child(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    // An editor may not have the file that makes it.
+    if !l.is_whole { return }
+    let .Some((object, called, at, name)) = child_asked(a, id) else { return }
+    if !l.docs.tree.is_there(a, c) { return }
+    let .Some(ty) = loose_type_of(mut c, a, object) else { return }
+    let there: Vec<str> = []
+    for part in c.t.parts(c.non_null(ty)) {
+        let .Some(children) = l.docs.tree.children_of(a, mut c, part) else { return }
+        if has_child(a, mut c, children, name) || has_child(a, mut c, part, name) { return }
+        for p in c.all_props(a, children) { if !check.names_symbol(p.name) { there.push(p.name.clone()) } }
+    }
+    let .Some(other) = closest(name, there) else { return }
+    // Something of that name may be moved here or copied.
+    if l.docs.tree.names.contains(name) { return }
+    if l.docs.used is .None { l.docs.used = .Some(used_in(a, c)) }
+    if l.docs.used is .Some(used) && used.has(name) { return }
+    if l.docs.scripts.contains(name) || is_script_meant(a, mut c, id) { return }
+    let has_end = called == "FindFirstChild" || (a.nodes[id].data is .Call { args, .. } && args.len() > 1)
+    let what = if has_end { "find nothing" } else { "wait forever" }
+    l.report(a, at, "The types of the game have no \"$name\" here, so this may $what. Did you mean \"$other\"?", .None)
+}
+
+/// What a script is, or what holds the source of one.
+const SCRIPTS: [str; 5] = ["ModuleScript", "LocalScript", "Script", "BaseScript", "LuaSourceContainer"]
+
+/// Whether the code takes the child that the call `id` asks for as a script: `require(map.WaitForChild("shop"))`, or `… as ModuleScript`.
+/// Those have no line in the types.
+priv fn is_script_meant(a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+    let whole = wrapped(a, id)
+    if a.nodes[a.parent(whole)].data is .Call { callee, args, .. } && args.contains(whole) && is_named(a, bare(a, callee), "require") { return true }
+    let .Some(ty) = loose_type_of(mut c, a, whole) else { return false }
+    let meant = c.non_null(ty)
+    c.t.kinds[meant] is .Ref { sym, .. } && project.one_of(SCRIPTS, c.b.syms[sym].name)
+}
+
+// ---- What the program may give as a name ----
+
+/// The strings of a program, without those that only ask for a child. A copy of what one finds has its name, and goes elsewhere.
+pub struct UsedNames {
+    pub whole: Set<str> = Set.new()
+    /// What stands around the holes of a template or beside a `+`, when it is long enough to tell something.
+    pub around: Vec<Vec<str>> = []
+}
+
+/// How much of a string has to be known before what fits it counts as made by it. `${player.Name}` fits everything.
+const TELLING: u64 = 3
+
+priv fn used_in(a: syntax.Ast, c: check.Checker) -> UsedNames {
+    let out = UsedNames {}
+    for f in a.files {
+        if f.origin != syntax.Origin.Module { continue }
+        // A script is in the game too, and has no line in the types.
+        let _ = out.whole.insert(script_name(f.path))
+        for id in f.first..f.root {
+            match a.nodes[id].data {
+                .Str(raw) | .TplText(raw) => {
+                    if only_asks_child(a, c, id) { continue }
+                    let name = syntax.cooked(raw)
+                    let side = wrapped(a, id)
+                    if name.len() >= TELLING && a.nodes[a.parent(side)].data is .Binary { op: .Add, left, .. } { out.around.push(if left == side { [name.clone(), ""] } else { ["", name.clone()] }) }
+                    let _ = out.whole.insert(name)
+                }
+                .Tpl { texts, .. } => {
+                    let known: Vec<str> = [syntax.cooked(t) for t in texts]
+                    let size: u64 = 0
+                    for t in known { size += t.len() }
+                    if size >= TELLING { out.around.push(known) }
+                }
+                // `for (const [name] of pairs({ Shop: 1 }))`, and `Zone[Zone.Shop]`.
+                .Prop { key, .. } | .EnumMember { key, .. } | .Short(key) => { if a.nodes[key].data is .Ident(name) { let _ = out.whole.insert(name.clone()) } }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// The name in the game of the script at `path`: `Shop` for `Shop.server.ts` and for `Shop/index.ts`.
+priv fn script_name(path: str) -> str {
+    let parts = path.split("/")
+    let own = parts[parts.len() - 1].split(".")[0].clone()
+    if own == "index" && parts.len() > 1 { parts[parts.len() - 2].clone() } else { own }
+}
+
+/// Whether the string `id` is what a call looks for a child by, and the child is neither copied nor moved.
+priv fn only_asks_child(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let at = wrapped(a, id)
+    let call = a.parent(at)
+    let .Call { callee, args, .. } = a.nodes[call].data else { return false }
+    let .Member { name, .. } = a.nodes[bare(a, callee)].data else { return false }
+    if (name != "WaitForChild" && name != "FindFirstChild") || args.len() == 0 || args[0] != at { return false }
+    if is_taken_along(a, call) { return false }
+    let whole = wrapped(a, call)
+    let held: u32 = match a.nodes[a.parent(whole)].data {
+        .Decl { name: own, .. } => own
+        .Assign { op: .Set, left, right } if right == whole => bare(a, left)
+        _ => { return true }
+    }
+    if !(a.nodes[held].data is .Ident(_)) || c.b.of[held] == check.NO_SYM { return true }
+    let f = a.file_of(id)
+    for use in a.files[f].first..a.files[f].root { if c.b.of[use] == c.b.of[held] && a.nodes[use].data is .Ident(_) && is_taken_along(a, use) { return false } }
+    true
+}
+
+/// `id` with the parentheses, casts and `!` around it.
+priv fn wrapped(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while untyped(a, a.parent(at)) == id { at = a.parent(at) }
+    at
+}
+
+/// Whether the instance `id` is copied or gets another place there: `id.Clone()`, or `id.Parent = map`.
+priv fn is_taken_along(a: syntax.Ast, id: u32) -> bool {
+    let whole = wrapped(a, id)
+    let member = a.parent(whole)
+    let .Member { object, name, .. } = a.nodes[member].data else { return false }
+    if object != whole { return false }
+    match a.nodes[around(a, member)].data {
+        .Call { callee, .. } => name == "Clone" && bare(a, callee) == member
+        .Assign { op: .Set, left, .. } => name == "Parent" && bare(a, left) == member
+        _ => false
+    }
+}
+
+pub fn UsedNames.has(u: UsedNames, name: str) -> bool { u.whole.contains(name) || u.around.any({ texts => check.match_texts(name, texts) is .Some(_) }) }
+
+// ---- Which names are close ----
+
+/// The one of `names` that `name` was probably meant to be. Of several that are as close it is the first by the alphabet, whatever the
+/// order of members and unions is.
+priv fn closest(name: str, names: Vec<str>) -> Option<str> {
+    let sorted = names.clone()
+    sorted.sort()
+    let plain = plain_name(name)
+    let words = words_of(name)
+    let near: Option<str> = .None
+    for other in sorted {
+        // Two letters are often a mark: `UI` and `Ui`.
+        if plain.len() >= 3 && plain_name(other) == plain { return .Some(other.clone()) }
+        if near is .None && has_one_slip(words, words_of(other)) { near = .Some(other.clone()) }
+    }
+    near
+}
+
+/// Whether a space, `_` or `-` stands at `i`. A `-` right before a digit is a sign: `X-10` is not `X10`.
+priv fn is_gap(name: str, i: u64) -> bool {
+    let c = name.byte(i)
+    c == ' ' || c == '_' || (c == '-' && !syntax.is_digit(syntax.byte_at(name, i + 1)))
+}
+
+priv fn is_big(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+
+priv fn small(c: u8) -> u8 { if is_big(c) { c + 32 } else { c } }
+
+priv fn is_letter(c: u8) -> bool { small(c) >= 'a' && small(c) <= 'z' }
+
+/// `name` in small letters and without gaps, but for one between two digits: `Wall 1_2` is not `Wall 12`.
+priv fn plain_name(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let had_gap = false
+    let last: u8 = 0
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if is_gap(name, i) {
+            had_gap = true
+            continue
+        }
+        if had_gap && syntax.is_digit(last) && syntax.is_digit(c) { out.push_byte(' ') }
+        had_gap = false
+        last = c
+        out.push_byte(small(c))
+    }
+    out.to_str() catch { std.Malformed { .. } => name.clone() }
+}
+
+/// The words of `name` in small letters: `BigDoor2` has `big`, `door` and `2`. What is neither a letter nor a digit is a word as well.
+priv fn words_of(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..name.len() {
+        if i > from && name.is_char_boundary(i) && begins_word(name, i) {
+            add_word(name, from, i, mut out)
+            from = i
+        }
+    }
+    add_word(name, from, name.len(), mut out)
+    out
+}
+
+priv fn add_word(name: str, from: u64, to: u64, mut out: Vec<str>) {
+    if from < to && !is_gap(name, from) { out.push(check.apply_casing(.Lower, name[from..to].clone())) }
+}
+
+/// Whether another word begins at `i`.
+priv fn begins_word(name: str, i: u64) -> bool {
+    let (before, here) = (name.byte(i - 1), name.byte(i))
+    if is_letter(before) != is_letter(here) || syntax.is_digit(before) != syntax.is_digit(here) || is_gap(name, i - 1) != is_gap(name, i) { return true }
+    // `bigDoor`, and `UIFrame`.
+    is_big(here) && (!is_big(before) || (i + 1 < name.len() && is_letter(name.byte(i + 1)) && !is_big(name.byte(i + 1))))
+}
+
+/// Whether two names have the same words, but for one with a slip of the fingers in it.
+priv fn has_one_slip(x: Vec<str>, y: Vec<str>) -> bool {
+    if x.len() != y.len() { return false }
+    let slips: u64 = 0
+    for i in 0..x.len() {
+        if x[i] == y[i] { continue }
+        slips += 1
+        if slips > 1 || !is_slip(x[i], y[i]) { return false }
+    }
+    slips == 1
+}
+
+/// Whether one of two words is probably the other, typed wrong. Short words are often one letter apart and both meant: `Cat` and `Hat`,
+/// `Sand` and `Stand`. So are those with another end or start: `Door` and `Doors`, `Close` and `Closed`, `Table` and `Cable`.
+priv fn is_slip(x: str, y: str) -> bool {
+    if x.len() > y.len() { return is_slip(y, x) }
+    // All of a word is of one kind.
+    if !is_letter(x.byte(0)) || !is_letter(y.byte(0)) { return false }
+    let n = x.len()
+    if y.len() > n + 1 { return false }
+    let at: u64 = 0
+    while at < n && x.byte(at) == y.byte(at) { at += 1 }
+    if y.len() == n {
+        if at + 1 >= n { return false }
+        let is_swap = x.byte(at) == y.byte(at + 1) && x.byte(at + 1) == y.byte(at) && x[at + 2..] == y[at + 2..]
+        return (is_swap && n >= 4) || (at > 0 && n >= 7 && x[at + 1..] == y[at + 1..])
+    }
+    if x[at..] != y[at + 1..] { return false }
+    // Of a doubled letter the second counts as the one too many.
+    let is_doubled = at > 0 && y.byte(at) == y.byte(at - 1)
+    (is_doubled && n >= 4) || (at > 0 && at < n && n >= 6)
+}

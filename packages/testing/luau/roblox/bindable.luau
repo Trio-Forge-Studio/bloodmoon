@@ -7,7 +7,7 @@ local missing = require("./missing")
 -- An UnreliableRemoteEvent drops what has more bytes.
 local MOST = 1000
 
--- parts: instances, clock, is_server, is_client, local_player()
+-- parts: instances, clock, is_server, is_client, client(), sender()
 return function(parts: any)
 	local instances, clock = parts.instances, parts.clock
 	local is_server: boolean, is_client: boolean = parts.is_server, parts.is_client
@@ -89,6 +89,24 @@ return function(parts: any)
 		end
 	end
 
+	-- A client never sees a remote in ServerStorage, so its code cannot have it to send with.
+	local function check_there(object: any, method: string)
+		if copy.is_hidden(object) then
+			error(`{method}: {object:GetFullName()} does not exist on a client. Put it in ReplicatedStorage`, 0)
+		end
+	end
+
+	-- A server can send with such a one, and nobody gets it. Roblox says nothing.
+	local function is_lost(object: any, method: string): boolean
+		if copy.is_hidden(object) then
+			clock.say(
+				`{method}: nobody gets this, as {object:GetFullName()} does not exist on a client. Put it in ReplicatedStorage`
+			)
+			return true
+		end
+		return false
+	end
+
 	-- What comes before anybody listens is kept, and given to the first who does.
 	local function send(object: any, event: string, ...: any)
 		local way: copy.Way = if event == "OnClientEvent" then "client" else "far"
@@ -135,22 +153,23 @@ return function(parts: any)
 				FireServer = function(self: any, ...: any)
 					self_of(self, class, "FireServer")
 					only(is_client, "client", "FireServer", "called from")
+					check_there(self, "FireServer")
 					if is_server then
-						send(self, "OnServerEvent", parts.local_player(), ...)
+						send(self, "OnServerEvent", parts.sender(), ...)
 					end
 				end,
 				FireClient = function(self: any, player: any, ...: any)
 					self_of(self, class, "FireClient")
 					only(is_server, "server", "FireClient", "called from")
 					check_player(player, "FireClient")
-					if is_client and player == parts.local_player() then
+					if not is_lost(self, "FireClient") and is_client and player == parts.client() then
 						send(self, "OnClientEvent", ...)
 					end
 				end,
 				FireAllClients = function(self: any, ...: any)
 					self_of(self, class, "FireAllClients")
 					only(is_server, "server", "FireAllClients", "called from")
-					if is_client then
+					if not is_lost(self, "FireAllClients") and is_client then
 						send(self, "OnClientEvent", ...)
 					end
 				end,
@@ -174,16 +193,17 @@ return function(parts: any)
 			InvokeServer = function(self: any, ...: any): ...any
 				self_of(self, "RemoteFunction", "InvokeServer")
 				only(is_client, "client", "InvokeServer", "called from")
+				check_there(self, "InvokeServer")
 				if not is_server then
 					unanswered(self, "InvokeServer")
 				end
-				return invoke(self, "OnServerInvoke", "far", "client", parts.local_player(), ...)
+				return invoke(self, "OnServerInvoke", "far", "client", parts.sender(), ...)
 			end,
 			InvokeClient = function(self: any, player: any, ...: any): ...any
 				self_of(self, "RemoteFunction", "InvokeClient")
 				only(is_server, "server", "InvokeClient", "called from")
 				check_player(player, "InvokeClient")
-				if not (is_client and player == parts.local_player()) then
+				if copy.is_hidden(self) or not (is_client and player == parts.client()) then
 					unanswered(self, "InvokeClient")
 				end
 				return invoke(self, "OnClientInvoke", "client", "far", ...)

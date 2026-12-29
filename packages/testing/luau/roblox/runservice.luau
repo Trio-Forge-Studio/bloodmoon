@@ -38,7 +38,7 @@ return function(parts: any)
 	end
 
 	-- What BindToRenderStep was given, sorted by priority and then by the order it came.
-	type Step = { name: string, priority: number, work: (number) -> () }
+	type Step = { name: string, priority: number, work: (number) -> (), owner: any }
 	local steps: { Step } = {}
 
 	local function check_client(method: string)
@@ -57,7 +57,7 @@ return function(parts: any)
 		while at > 1 and steps[at - 1].priority > priority do
 			at -= 1
 		end
-		table.insert(steps, at, { name = name, priority = priority, work = work })
+		table.insert(steps, at, { name = name, priority = priority, work = work, owner = clock.owner() })
 	end
 
 	local function unbind(_: any, name: any)
@@ -111,7 +111,9 @@ return function(parts: any)
 		PreRender = function()
 			for _, step in table.clone(steps) do
 				if table.find(steps, step) then
-					clock.resume(clock.create(step.work), FRAME)
+					clock.run_for(step.owner, function()
+						clock.resume(clock.create(step.work), FRAME)
+					end)
 				end
 			end
 			fire("PreRender", FRAME)

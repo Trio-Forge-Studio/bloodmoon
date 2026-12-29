@@ -1,0 +1,27 @@
+namespace bloodmoon
+
+test "a function of the library for several types refuses what it cannot tell" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/maths/index.d.ts")? }
+    let first = "import { damp, moveTowards } from \"bloodmoon/maths\";\ndeclare const wild: any;\ndeclare const mixed: number | Vector3;\ndeclare const all: [any, any, number, number];\n"
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        for (wrong, said) in [
+            ("damp(wild, 1, 1, 1);", "a.ts:5:6: error bloodmoon: Bloodmoon has to know the type of this, because `damp` has a function for each"),
+            ("moveTowards(1, wild, 1);", "a.ts:5:16: error bloodmoon: Bloodmoon has to know the type of this, because `moveTowards` has a function for each"),
+            ("damp(...all);", "a.ts:5:6: error bloodmoon: Bloodmoon has to see each argument of `damp`, which has a function for each type"),
+            ("moveTowards(mixed, mixed, 1);", "error TS2769"),
+            ("const follow = damp;", "can only be called"),
+        ] {
+            provide { std.sys.MemFs } {
+                lay()?
+                lay_kit("", kit.VERSION)?
+                write_at("$HOME/node_modules/bloodmoon/maths/index.d.ts", types)?
+                write_at("$HOME/src/a.ts", "$first$wrong\nexport {};\n")?
+                write_at("$HOME/src/b.ts", "export {};\n")?
+                let text = again(shared).text
+                if !text.contains(said) { provide { std.sys.Host } { std.sys.Stdio.eprintln(text) } }
+                assert text.contains(said)
+            }
+        }
+    }
+}

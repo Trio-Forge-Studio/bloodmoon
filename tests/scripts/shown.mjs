@@ -187,6 +187,32 @@ const names = [
 	),
 }));
 
+// Another function assigns something with the name of the variable all the time, and hides from who goes by names that this one is assigned.
+const MASKS = [
+	["function mask(x: number): void {", "x = 1; }"],
+	["function mask(): void { let x = 0;", "x = 1; }"],
+	["function mask(): void { let { x } = { x: 0 };", "x = 1; }"],
+	["function mask(): void { for (let x of [1]) {", "x = 1; } }"],
+	["function mask(): void { try { print(0); } catch (x) {", "x = 1; } }"],
+	["function mask(): void { const own = (x: number): void => {", "x = 1; }; own(1); }"],
+];
+const SETS = ["", "print(x);", "x = 1;", "[x] = [1];", "for (x of [1]) print(1);", "let x = 0; x = 1;"];
+const masked = [
+	["let x = 1 as number | undefined;\nconst ok = x !== undefined;\nconst y = ok ? x : 0;", "export const known: number = it;\n"],
+	['let x = "" as string | number;\nconst ok = typeIs(x, "string");\nset();\nconst y = ok ? x : "";', ""],
+].flatMap(([tests, known], n) =>
+	MASKS.map(([start, end], m) => ({
+		title: `a name that another function assigns, way ${n}.${m}`,
+		passes,
+		asks: `${asks}${known}`,
+		texts: [`${start} ${end}`, `${start} ${end.replace("x = 1;", "print(x);")}`].flatMap(mask =>
+			SETS.flatMap(body => [`export function set(): void { ${body} }\nexport ${mask}`, `export ${mask}\nexport function set(): void { ${body} }`, `export function set(): void { own(); }\nfunction own(): void { ${body} }\n${mask}`]).map(
+				all => `${tests}\nexport const shown = (n: number) => y;\n${all}\n`,
+			),
+		),
+	})),
+);
+
 // A body stands wherever one can, gives one type or another, and the third file asks whether what comes of it holds.
 const HELPERS =
 	"declare function give<T>(it: () => T): T;\ndeclare function keep<T>(it: T): T;\ndeclare function base<T>(it: () => T): new () => { m(): T };\ndeclare function curried<S>(): <T>(it: () => T) => { m: T; of: S };\ndeclare function calls(it: () => unknown): number;\n";
@@ -278,7 +304,7 @@ const filesOf = kind => ({
 	}),
 });
 /** The kinds, by family. One with several kinds comes up to four times as often. */
-const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, places, privates].map(all => all.map(filesOf));
+const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, places, privates].map(all => all.map(filesOf));
 
 /**
  * Another text of the kind that `all` has, or one of any kind: what it is, and its files. What private members hang on is asked

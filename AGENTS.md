@@ -61,8 +61,11 @@ still writes the expected Luau and `.d.ts` files, where `tests/fixtures/ours.txt
 | Another tool to compare with | `tests/reference/NAME/`, with its own `package.json` and `setup.mjs` |
 | What a script leaves behind | A temporary folder, or one that `.gitignore` names |
 
+A new file of `packages/compiler/src/check/` goes into the folder of what it does, which `docs/architecture.md` lists, and the core in `check/` itself stays
+small.
+
 A package uses another only when its `package.blood` says so. The way is `syntax`, `library` and `rojo`, then `compiler`, then `format`, `lint`,
-`testing`, `tree`, `docs` and `editor`, then the program: never back. A `check/relate.blood` in a text is the file in `packages/compiler/src/`.
+`testing`, `tree`, `docs` and `editor`, then the program: never back. A `check/relate/relate.blood` in a text is the file in `packages/compiler/src/`.
 
 ## Rules
 
@@ -72,7 +75,7 @@ A package uses another only when its `package.blood` says so. The way is `syntax
 - Never emit Luau that may be wrong. What is not supported yet is a located error.
 - Everything is Blood, except the scripts in `tests/`, that drive the judge, and the extension for VS Code, which
   `apps/vscode/CONTRIBUTING.md` tells of.
-- Put a feature in files of its own (`packages/compiler/src/check/classes.blood`, `packages/compiler/src/lower/classes.blood`), with one
+- Put a feature in files of its own (`packages/compiler/src/check/classes/classes.blood`, `packages/compiler/src/lower/classes.blood`), with one
   line in the shared `match` that calls it. Others are editing the shared files too.
 - Do not reformat, rename or move code outside your area.
 - Update the lists in `docs/support.md` when a feature lands.
@@ -96,7 +99,7 @@ node tests/scripts/run.mjs                 # run the fixtures: their Luau must p
 node tests/scripts/dealt.mjs EXE           # several cores, with the files dealt to them at random, give what one gives
 node tests/fuzz/forms.mjs TABLE            # every form of a thing against all it may have, by both; `--only TEXT` shows a case
 node tests/scripts/broken.mjs EXE          # programs broken at random: the compiler must always end by itself. With a --dev build it says where not
-node benchmark/check.mjs                   # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
+node benchmark/check.mjs                   # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte, but for `tests/fixtures/ours/benchmark.txt`
 node packages/docs/copy.mjs                # after a change of a page of apps/site/: the copy that `bloodmoon docs` shows; with --check, whether it is old
 blood test                                 # unit tests and golden comparisons
 blood check && blood lint                  # before every pull request
@@ -149,7 +152,8 @@ the places that forget it.
   `tests/fixtures/conformance/` is what roblox-ts makes of its tests.
 - A repair that makes Luau other than stock's: list the fixture that shows it in `tests/fixtures/ours.txt`, and the files of
   roblox-ts's tests that change with it in `tests/fixtures/ours/conformance.txt`, each with the name of that fixture. Then
-  `node tests/scripts/refresh.mjs NAME` and `node tests/scripts/conformance.mjs --keep` write what we make of them.
+  `node tests/scripts/refresh.mjs NAME` and `node tests/scripts/conformance.mjs --keep` write what we make of them. For a program that stock
+  refuses or stops at, the line is `NAME.ts: alone: why`.
 
 Many agents share this machine and its memory. Run one `blood` command at a time, stop what
 you start, and use `blood test -k TEXT` while working.
