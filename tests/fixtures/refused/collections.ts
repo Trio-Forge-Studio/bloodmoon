@@ -38,7 +38,7 @@ declare function gen(): Generator<number>;
 { const { get } = m; }
 { const x = m["get"]("a"); }
 { const x = m["get"]; }
-{ for (const end of s) print(1); }
+{ for (const end of s) print(1); } // missed: it goes by another name in Luau
 { const x = $range(1, 2); }
 { print($range(1, 2)); }
 { print(...$range(1, 2)); }

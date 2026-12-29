@@ -22,8 +22,8 @@ declare function take(x: unknown): void;
 { const x: { m: () => Promise<number> } = { async m() { return 1; } }; }
 { const x: { m(): Promise<number> } = { async m() { return 1; } }; }
 { const f = async function g() {}; }
-{ const f = async (end: number) => 1; }
-{ async function repeat() {} }
+{ const f = async (end: number) => 1; } // missed: it goes by another name in Luau
+{ async function repeat() {} } // missed: it goes by another name in Luau
 { const P = Promise; P.resolve(1); }
 { const f = Promise.resolve; take(f); }
 { const f = async (x: unknown) => { const y = x as any; await y; }; }

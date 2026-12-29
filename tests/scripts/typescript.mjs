@@ -27,7 +27,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { answers, errors, version } from "../reference/typescript/judge.mjs";
 import { reasons } from "./ours.mjs";
-import { asStock } from "./stock-words.mjs";
+import { asStock, isName } from "./stock-words.mjs";
 
 const TAG = "v5.9.3";
 const here = path.join(import.meta.dirname, "../fixtures");
@@ -89,9 +89,14 @@ const flat = text => text.replace(/\s+/g, " ").trim();
 const place = d => `${d.line}:${d.column} ${d.code}`;
 const whole = d => `${place(d)} ${d.text}`;
 const digest = text => createHash("sha1").update(text).digest("hex").slice(0, 12);
-/// An answer in one line: what was written, or where it was refused and how. Two are the same when their lines are.
+/// An answer in one line: what was written, or where it was refused and how. Two are the same when their lines are. That the name of
+/// a variable is none for Luau does not count: `names` is a program that is only refused for that.
 const taken = luau => `ok ${digest(luau.replaceAll("\r\n", "\n").trimEnd())}`;
-const refused = said => `refused ${digest(said.map(place).sort().join("\n"))} ${digest(said.map(whole).sort().join("\n"))}`;
+const refused = said => {
+	const others = said.filter(d => !isName(d.text));
+	if (said.length > 0 && others.length === 0) return "names";
+	return `refused ${digest(others.map(place).sort().join("\n"))} ${digest(others.map(whole).sort().join("\n"))}`;
+};
 
 // What roblox-ts makes of them, by their text.
 const kept = path.join(store, "theirs");
@@ -199,7 +204,7 @@ const oursOf = c => {
 	return { said: mine };
 };
 const kindOf = (ours, theirs) => {
-	if (ours === theirs) return "same";
+	if (ours === theirs || (theirs === "names" && ours.startsWith("ok "))) return "same";
 	const [[how, where], [theirHow, theirWhere]] = [ours.split(" "), theirs.split(" ")];
 	if (how !== theirHow) return how === "ok" ? "accepted" : "over";
 	return how === "ok" ? "luau" : where === theirWhere ? "text" : "place";

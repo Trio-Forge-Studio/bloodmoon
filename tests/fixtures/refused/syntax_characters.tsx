@@ -1,13 +1,13 @@
 // Characters beyond ASCII: names, white space, line ends and mistakes.
 export {};
 // ---
-const été = 1; const Ωmega = été; print(Ωmega);
+const été = 1; const Ωmega = été; print(Ωmega); // missed: it goes by another name in Luau
 let a→b = 1;
 let a = 1 → 2;
 let 😀 = 1;
 print(“a”);
 const it’s = 1;
-let a‍b = 1;
+let a‍b = 1; // missed: it goes by another name in Luau
 let a​b = 1;
 let a = 1;
 let a = 1 let b = 2;
@@ -25,7 +25,7 @@ let a=1;
 let a = 1; let b = 2; a ++b;
 const o = { a: 1 }; o.→;
 function →() {}
-const 𝒳 = 1; print(𝒳);
+const 𝒳 = 1; print(𝒳); // missed: it goes by another name in Luau
 →
 “a”
 import → from "a";

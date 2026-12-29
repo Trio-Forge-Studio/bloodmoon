@@ -23,6 +23,10 @@
   `list[1]`. A `ReadonlyArray` is right. It is quiet about `list[1]` and `list[i + 1]`, where you may count from 1 already.
 - **`bloodmoon test` runs the test classes of `@rbxts/lunit`**, of version 3 and 4. You need no runner: a file exports its class with `export =`.
   `@Retry` and `@Repeat` do not work yet. [How to write one](https://bloodmoon-rbx.dev/docs/integrations/tests/#lunit).
+- **A variable can have any name that TypeScript takes**, such as `end`, `type`, `next`, `string`, `$x` or `é`. So can a parameter, a function, a class, an
+  enum or a namespace. These were refused, as with roblox-ts, because Luau has no such name or because the compiled Luau uses it. Now it has another
+  name in the Luau, such as `end_1`. Fields and exports keep theirs. If your project also has to build with roblox-ts, switch on the rule
+  `roblox-ts/no-invalid-identifier` in `bloodmoon.json`.
 
 ### Changed
 
@@ -34,6 +38,9 @@
 
 #### Loops and `switch`
 
+- **The variable of a loop or a `catch` no longer takes the place of what Luau has under its name**, as in `for (const string of lines) print(text.size(), text.upper())` or
+  `catch (string)`. `text.upper()` then asked the variable for `upper`, and stopped with an error or gave something else, as with roblox-ts. So it was with `table`,
+  `math`, `next` and the like.
 - **A counting loop sees every write to its variable**: behind a `!`, as in `for (let i = 0; i < 9; i++) { i! += 2; }`, behind a cast, and behind a
   `...` in a pattern. The loop went on from its own count as if nothing had been written, without an error and as with roblox-ts.
   `bloodmoon/no-miscompiled` no longer warns of it. In such a loop a variable named like a global of Luau, such as `type`, is refused now, as in

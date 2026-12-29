@@ -49,7 +49,7 @@ namespace N { import B = A.X; const A = Missing; export const z: B = { s: "" }; 
 declare namespace N { export import a = Missing.c; }
 declare namespace N { export import a = T.c; }
 declare namespace N { const A: number; import Y = A; import string = D.I; }
-namespace N { export import string = A.a; export const v = string; }
+namespace N { export import string = A.a; export const v = string; } // missed: it goes by another name in Luau
 namespace N { import P1 = P2; } import P2 = Missing.x;
 namespace N { import P1 = N.P3; export import P3 = P1.Q; } // differs: as TypeScript 7.1 judges it
 namespace N { export import P3 = O.P4; } namespace O { export import P4 = N.P3.Q; export const k = 1; } print(N.P3, O.P4); // differs: as TypeScript 7.1 judges it

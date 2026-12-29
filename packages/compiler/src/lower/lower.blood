@@ -14,6 +14,8 @@ pub struct Lower {
     pub renamed: Map<u32, luau.Expr>
     /// The variables that go by another name all the way, so that nothing hides them.
     pub apart: Map<u32, str> = Map.new()
+    /// By name of the program that no variable of the Luau can have: what those of the file are called; see `own_words.blood`.
+    pub words: Map<str, str> = Map.new()
     /// By `for` loop: what carries its variables into the next turn, needed before each `continue`.
     pub finishers: Map<u32, Vec<luau.Stmt>> = Map.new()
     /// By `switch`: the variable that says that a `continue` in it is for the loop around it.
@@ -115,6 +117,7 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.next_temp = 1
     l.renamed = Map.new()
     l.apart = Map.new()
+    l.words = Map.new()
     l.finishers = Map.new()
     l.leaving = Map.new()
     l.chains = Set.new()
@@ -155,6 +158,7 @@ pub fn Lower.tree(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Tr
     let used = usage(l.c.b, a, at)
     l.turn_to(move place, move used)
     let root = a.files[at].root
+    l.find_own_words(a, at)
     l.find_slots(a, at)
     l.find_kit_names(a, at)
     let body = l.statements(a, root, a.children(root))
@@ -203,7 +207,7 @@ priv fn Lower.note(mut l: Lower, node: u32, code: u32, text: str) {
 
 pub fn Lower.temp(mut l: Lower, name: str) -> luau.Expr {
     l.next_temp += 1
-    .Temp { id: l.next_temp, name: name.clone() }
+    .Temp { id: l.next_temp, name: plain(name) }
 }
 
 /// `local _name = value`, answering `_name`.
@@ -460,13 +464,6 @@ pub fn Lower.truthy_as(mut l: Lower, mut out: Vec<luau.Stmt>, move e: luau.Expr,
 
 // ---- Names ----
 
-/// Words roblox-ts keeps for its own use.
-const TAKEN: [str; 27] = [
-    "_G", "TS", "assert", "bit32", "coroutine", "error", "exports", "getmetatable", "ipairs", "next", "pairs",
-    "pcall", "require", "script", "select", "self", "setmetatable", "string", "super", "table", "utf8", "math",
-    "tostring", "type", "typeof", "unpack", "game"
-]
-
 /// Whether `id` is an element, or picks one. Without the types of a JSX library the checker
 /// calls it `any`; TypeScript has a type of its own there, which roblox-ts takes.
 priv fn is_element(a: syntax.Ast, id: u32) -> bool {
@@ -563,25 +560,36 @@ pub fn Lower.check_entry(mut l: Lower, a: syntax.Ast, p: u32) {
     }
 }
 
-/// Whether roblox-ts keeps `name` for its own use.
+/// Whether the Luau of the compiler uses `name` for something of its own. By the first letter: every name of a file is asked about.
 pub fn is_taken(name: str) -> bool {
-    for t in TAKEN {
-        if t == name { return true }
+    if name.is_empty() { return false }
+    match name.byte(0) {
+        '_' => name == "_G"
+        'T' => name == "TS"
+        'a' => name == "assert"
+        'b' => name == "bit32"
+        'c' => name == "coroutine"
+        'e' => name == "error" || name == "exports"
+        'g' => name == "game" || name == "getmetatable"
+        'i' => name == "ipairs"
+        'm' => name == "math"
+        'n' => name == "next"
+        'p' => name == "pairs" || name == "pcall"
+        'r' => name == "require"
+        's' => name == "string" || name == "self" || name == "script" || name == "select" || name == "super" || name == "setmetatable"
+        't' => name == "type" || name == "table" || name == "typeof" || name == "tostring"
+        'u' => name == "unpack" || name == "utf8"
+        _ => false
     }
-    false
 }
 
-/// Reports a declared name Luau or roblox-ts could not use.
+/// Reports a name that Luau or the compiler could not use, where the variable has no other: [[Lower.find_own_words]] gives those of
+/// the program one.
 pub fn Lower.check_name(mut l: Lower, a: syntax.Ast, id: u32) {
     let .Ident(name) = a.nodes[id].data else { return }
-    if !luau.is_name(name) {
-        l.refuse(id, rbxts.invalid_name(name))
-        return
-    }
-    let first = name.byte(0)
-    for t in TAKEN {
-        if t.byte(0) == first && t == name { l.refuse(id, rbxts.reserved_name(name)) }
-    }
+    let is_name = luau.is_name(name)
+    if (is_name && !is_taken(name)) || l.apart.contains(l.c.b.uses.lookup(id) ?? l.c.b.of[id]) { return }
+    l.refuse(id, if is_name { rbxts.reserved_name(name) } else { rbxts.invalid_name(name) })
 }
 
 /// The variable a declaring name becomes.
@@ -1026,7 +1034,9 @@ pub fn Lower.default(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: l
         // roblox-ts looks up the `b` of `{ a = b }` as if it were the `a`, which leaves it as it is
         // written, unless `a` is exported.
         let place = l.expr(a, mut body, name)
-        if !place.is_id() { value = move place } else if !value.is_id() { value = luau.name(text) }
+        if l.words.contains(text) {
+            // It has its name here, whatever `a` is.
+        } else if !place.is_id() { value = move place } else if !value.is_id() { value = luau.name(text) }
     }
     body.push(.Assign { target: id.clone(), op: "=", value: move value })
     out.push(.If { cond: luau.binary(id.clone(), "==", .Nil), yes: move body, no: [], chained: false })

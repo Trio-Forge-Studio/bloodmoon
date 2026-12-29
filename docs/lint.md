@@ -79,7 +79,7 @@ no use. In a comment that begins with `bloodmoon-`, the text says `bloodmoon-dis
 ESLint may find what this linter does not look for. So nothing is said of
 
 - a rule that is not here;
-- a rule that the compiler stands in for, "refused" in the table below, unless the settings switch it on;
+- a rule that the compiler stands in for, "refused" in the table below, or `roblox-ts/no-invalid-identifier`, unless the settings switch it on;
 - a rule that needs types, in a file that has none, such as a declaration file;
 - a comment that names no rule, while `rules` switches one on that is not here;
 - a comment that names no rule, where a "refused" rule of the table below finds something;
@@ -255,7 +255,7 @@ the real one says of the files in `tests/fixtures/lint`, and the tests compare.
 | `roblox-ts/no-function-expression-name` | error | | yes |
 | `roblox-ts/no-get-set` | off, refused | | |
 | `roblox-ts/no-implicit-self` | error | | yes |
-| `roblox-ts/no-invalid-identifier` | off, refused | | |
+| `roblox-ts/no-invalid-identifier` | off | | |
 | `roblox-ts/no-namespace-merging` | off, refused | | |
 | `roblox-ts/no-null` | error | | yes |
 | `roblox-ts/no-object-math` | error | yes | yes |
@@ -275,6 +275,9 @@ the rule has no fix to add to that. The plugin has these on. Here they wait unti
 Of undeclared scopes the compiler lets imports pass that leave no Luau, such as `import type`. It also takes
 `[a, ...b] = list`, which `no-unsupported-syntax` is against, and a namespace of types beside a value of its
 name, which `no-namespace-merging` and `no-enum-merging` are against.
+
+`no-invalid-identifier` is off as well, as Bloodmoon takes a variable of any name and gives it another one in the Luau. Switch it on when your
+project also has to build with roblox-ts.
 
 Options, as in the plugin but for `fixToUnknown`:
 
