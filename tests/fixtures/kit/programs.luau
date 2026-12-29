@@ -219,6 +219,21 @@ assert(ran({
 assert(heard() == "paid of 120, paid of 70, 280 -1 false")
 assert(ran(mixed(60)) == "NoCoins 40")
 assert(heard() == "paid of 60")
+-- What a `function*` gives may be written, as it will be on the body of a service
+local told = function(coins)
+	return {
+		run = function()
+			local _failure, _value = pay(coins)
+			if _failure then
+				return _failure
+			end
+			return nil, `left {_value}`
+		end,
+	}
+end
+assert(ran(told(80)) == "gave left 30")
+assert(ran(told(10)) == "NoCoins 40")
+assert(heard() == "paid of 80")
 -- In a `try`: what a program returns gets out, with its value. A failure is no error: it passes a `catch` by, and runs a `finally`
 local guarded = function(coins, how)
 	return {

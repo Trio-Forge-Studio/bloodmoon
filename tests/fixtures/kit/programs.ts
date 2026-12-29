@@ -1,5 +1,5 @@
 // Typed programs: what `yield*` runs, what `return` gives, and where a failure ends them. `node packages/library/run.mjs` runs what becomes of it.
-import { Effect, TaggedError } from "bloodmoon";
+import { Effect, TaggedError, type Body } from "bloodmoon";
 
 class NoCoins extends TaggedError("NoCoins")<{ missing: number }> {}
 class Closed extends TaggedError("Closed") {}
@@ -102,6 +102,14 @@ assert(
 assert(heard() === "paid of 120, paid of 70, 280 -1 false");
 assert(ran(mixed(60)) === "NoCoins 40");
 assert(heard() === "paid of 60");
+
+// What a `function*` gives may be written, as it will be on the body of a service
+const told = Effect.fn(function* (coins: number): Body<string, Effect<number, NoCoins>> {
+	return `left ${yield* pay(coins)}`;
+});
+assert(ran(told(80)) === "gave left 30");
+assert(ran(told(10)) === "NoCoins 40");
+assert(heard() === "paid of 80");
 
 // In a `try`: what a program returns gets out, with its value. A failure is no error: it passes a `catch` by, and runs a `finally`
 const guarded = Effect.fn(function* (coins: number, how: string) {
