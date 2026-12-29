@@ -45,6 +45,9 @@ pub struct Parser {
     pub no_in: bool = false
     /// How many templates were given up.
     pub left: u64 = 0
+    /// As in [[SourceFile]].
+    pub asks_inside: bool = false
+    pub asks_tree: bool = false
 }
 
 /// Parses `text` into `ast`, adding a `SourceFile`.
@@ -96,7 +99,7 @@ pub fn parse_scanned(move ast: Ast, path: str, text: str, origin: Origin, move t
     if !broken { p.problems = std.mem.take(mut p.later) }
     p.problems.append_move(std.mem.take(mut p.notes))
     if stopped is .None && p.ast.too_deep(first, root) is .Some(id) { fail Syntax { at: p.ast.nodes[id].start, text: TOO_DEEP.clone() } }
-    let file = SourceFile { path: path.clone(), text: std.mem.take(mut p.src), root, first, lists, origin, directives, partial: stopped is .Some(_), broken, syntax_errors }
+    let file = SourceFile { path: path.clone(), text: std.mem.take(mut p.src), root, first, lists, origin, directives, partial: stopped is .Some(_), broken, syntax_errors, asks_inside: p.asks_inside, asks_tree: p.asks_tree }
     if tsx { jsx_pragmas(mut file) }
     if p.ast.keeps_tokens { p.ast.tokens = std.mem.take(mut p.toks) }
     p.ast.files.push(move file)
@@ -197,6 +200,11 @@ pub fn Parser.finish(mut p: Parser, from: u64, move data: Data) -> u32 {
     let full: u32 = if from == 0 { 0 } else { p.toks[from - 1].end }
     let start = p.toks[from].start
     p.finish_at(full, start, move data)
+}
+
+/// Notes what a call of `callee` can ask for.
+priv fn Parser.note_call(mut p: Parser, callee: u32) {
+    if p.ast.nodes[callee].data is .Ident(name) && name == "$$getModuleTree" { p.asks_tree = true }
 }
 
 /// Closes a node that began where `left` did.
@@ -1095,6 +1103,7 @@ pub fn Parser.postfix_of(mut p: Parser, first: u32) -> u32 fails { Syntax } {
                 let type_args = if p.at(.Lt) { p.value_type_args() ?? [] } else { [] }
                 if p.at(.LParen) || type_args.len() > 0 {
                     let args = p.args()?
+                    p.note_call(left)
                     left = p.extend(left, .Call { callee: left, type_args: move type_args, args: move args, opt: true })
                 } else if p.eat(.LBracket) {
                     let index = p.index()?
@@ -1124,6 +1133,7 @@ pub fn Parser.postfix_of(mut p: Parser, first: u32) -> u32 fails { Syntax } {
             }
             .LParen => {
                 let args = p.args()?
+                p.note_call(left)
                 left = p.extend(left, .Call { callee: left, type_args: [], args: move args, opt: false })
             }
             .Lt => {
@@ -1138,6 +1148,7 @@ pub fn Parser.postfix_of(mut p: Parser, first: u32) -> u32 fails { Syntax } {
                     continue
                 }
                 let args = p.args()?
+                p.note_call(left)
                 left = p.extend(left, .Call { callee: left, type_args: type_args.clone(), args: move args, opt: false })
             }
             .Bang => {

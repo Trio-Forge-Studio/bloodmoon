@@ -222,6 +222,7 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
     for d in c.later.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     c.check_signatures(a)
     c.repeat_at_ends(a)
+    for d in c.r.gave_up.clone() { c.report(d.node, d.code, d.text.clone()) }
     c.diags.sort_by { x, y => x.node.cmp(y.node) }
 }
 
@@ -626,9 +627,10 @@ priv fn Checker.is_array_by(c: Checker, ty: u32, mut seen: Set<u32>) -> bool {
     if c.t.kinds[ty] is .Tuple { .. } { return true }
     let .Ref { name, sym, .. } = c.t.kinds[ty] else { return false }
     if c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "TemplateStringsArray" || name == "ReadVoxelsArray") { return true }
-    let bases = c.bases.lookup(sym) ?? []
-    if c.forks(bases) && !seen.insert(ty) { return false }
-    for base in bases {
+    let .Some(bases) = c.bases.get_view(sym) else { return false }
+    if c.forks(bases[0..bases.len()]) && !seen.insert(ty) { return false }
+    for n in 0..bases.len() {
+        let base = bases[n]
         if c.is_array_by(base, mut seen) { return true }
         let .Inter(items) = c.t.kinds[base] else { continue }
         for i in items {
@@ -753,6 +755,8 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Switch { expr, cases } => c.switch_statement(a, expr, cases)
         .Try { body, handler, last } => c.try_statement(a, body, handler, last)
         .Interface { bases, members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
+            // What it extends is asked for here, before any class that comes later: in a circle that tells who loses its base.
+            if a.list(bases).len() > 0 && c.b.of[a.children(id)[0]] != NO_SYM { let _ = c.listed_bases(a, c.b.of[a.children(id)[0]]) }
             for b in a.list(bases) { c.meet_base(a, b) }
             let sym = c.b.of[a.children(id)[0]]
             // TypeScript looks at a member with all that is written in it before the next one. Only where

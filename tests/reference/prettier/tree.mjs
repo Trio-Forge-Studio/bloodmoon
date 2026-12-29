@@ -12,7 +12,7 @@ import { prettier, bloodmoon, sources, bytes, summary } from "./lib.mjs";
 const args = process.argv.slice(2);
 const comparing = args[0] === "--compare";
 if (comparing) args.shift();
-const files = sources(args);
+const files = sources(args).filter(file => !file.endsWith(".json"));
 
 const SKIP = new Set(["type", "range", "loc", "comments", "tokens", "parent", "__contentEnd", "start", "end", "extra"]);
 const NAMED = ["name", "operator"];

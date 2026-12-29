@@ -168,6 +168,9 @@ Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8
 On `main`, and held back from every release until a real save has been through a DataStore ([library.md](library.md) says how):
 
 - `toBuffer<T>(value)`, `fromBuffer<T>(data)` and `isBufferOf<T>(data)` of `bloodmoon`.
+- `bloodmoon/networking`: `toServer`, `toClient`, `onRefused` and all methods of what they give. A message is made in a `const` at the
+  top of a file, or in a field of an object there; elsewhere it is an error. So is a type with something that cannot be sent, such as a function. Not
+  supported, and only said on the server while the game runs: messages in a script of an `Actor`.
 
 ## Known differences
 
@@ -185,6 +188,8 @@ Bloodmoon refuses those.
 - On purpose: in a `.d.ts` file, the `infer T extends X` of a condition nobody wrote gets parentheses where the text
   would otherwise read as something else, as in `() => (infer T extends string) ? T : never`, and `X` names the type
   parameters that are there. TypeScript 6.0.3 writes some of these so that the file does not parse, or says another type.
+- On purpose: in `<a b= "C:\new" />`, with a space after the `=`, the string has no escapes, as TypeScript 7.1 reads it and as it
+  is without the space. roblox-ts on TypeScript 6.0.3 or 5.9.3 makes `\n` a new line there.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
@@ -346,6 +351,10 @@ bloodmoon --cores 1            # use one core: less memory, but longer for a lar
 bloodmoon --traces             # also write what leads errors in the game back to TypeScript
 bloodmoon --version            # its own version, and that of the roblox-ts it matches
 ```
+
+A build warns when a package that the code imports, or one that it needs itself, asks for another scope in its Luau, and no `$path` of the Rojo
+project covers that scope: `@rbxts/react` without `@rbxts-js`. In Roblox it would wait for that folder forever. Nothing is said of a project that is built as a package:
+who uses it has the Rojo project.
 
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,

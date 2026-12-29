@@ -106,7 +106,7 @@ function command(what, files, words, { code, refused } = {}) {
 	const theirs = run(process.execPath, [theirProgram, "--list-different"]);
 	const ours = run(program, ["fmt", "--check"]);
 	// Prettier also names files of other languages.
-	const named = ran => ran.stdout.split("\n").filter(name => /\.tsx?$/.test(name));
+	const named = ran => ran.stdout.split("\n").filter(name => /\.(tsx?|json)$/.test(name));
 	const said = (ran, status = ran.status === 1 && named(ran).length === 0 ? 0 : ran.status) => `exit ${status}: ${named(ran).join(" ")}`;
 	const label = `${what}: ${words.join(" ")}`;
 	const wanted = refused ? "exit 2: " : said(theirs, code);
@@ -220,6 +220,10 @@ const bad = "const a = {b:1}\n";
 const tree = { "a.ts": bad, "b.tsx": bad, "good.ts": "const a = 1;\n", "src/a.ts": bad, "src/B.ts": bad, "src/deep/c.d.ts": bad, "src/deep/_d.ts": bad, "node_modules/x/a.ts": bad, "src/node_modules/y.ts": bad, "lib/[x].ts": bad, "lib/.h.ts": bad };
 for (const words of [["."], ["src"], ["src/"], ["./src", "a.ts"], ["a.ts", "a.ts", "./a.ts"], ["*.ts"], ["**/*.ts"], ["src/*.ts"], ["src/**/*.{ts,tsx}"], ["{a,b}.{ts,tsx}"], ["**/*.ts", "!src"], ["**/*.ts", "!src/**"], ["**/*.ts", "!**/a.ts"], [".", "!src/deep"], ["src", "!a.ts"], ["lib/[x].ts"], ["lib"], ["lib/*.ts"], ["good.ts"], ["nothing"], ["nothing/*.ts", "a.ts"], ["node_modules/x/a.ts"], ["node_modules"], ["src/../a.ts"], ["a.ts", "!a.ts"], ["!a.ts"], ["src/[a-b].ts"], ["src/?.ts"], ["../fixtures/*.ts"], [".//src//*.ts"]])
 	command("files", tree, words);
+const json = { ...tree, "tsconfig.json": "{ // a\n}", "src/package.json": '{"a":[1]}', "good.json": "{}\n", "src/x.json5": "{ }", ".hidden.json": "[ ]" };
+for (const words of [["."], ["src"], ["*.json"], ["**/*.{ts,json}"], ["tsconfig.json"], ["good.json"], [".", "!**/*.json"]]) command("JSON files", json, words);
+command("JSON files left out", { ...json, ".prettierignore": "*.json" }, ["."]);
+command("a comment in package.json", { "package.json": "{ // a\n}", "a.ts": bad }, ["."]);
 command("ignored files", { ...tree, ".prettierignore": "src\n!src/a.ts\n/b.tsx" }, ["."]);
 command("an ignored file by name", { ...tree, ".prettierignore": "a.ts" }, ["a.ts"]);
 command("a syntax error", { "a.ts": "let = = 1", "b.ts": bad }, ["."]);
@@ -240,6 +244,12 @@ for (const [what, files, name] of [
 	["insertPragma", { "a.ts": bad, ".prettierrc": { insertPragma: true } }, "a.ts"],
 	["insertPragma after a comment", { "a.ts": `#!/usr/bin/env node\n/**\n * Says so.\n * @flow strict\n */\n\n${bad}`, ".prettierrc": { insertPragma: true } }, "a.ts"],
 	["insertPragma in a good file", { "a.ts": "const a = 1;\n", ".prettierrc": { insertPragma: true } }, "a.ts"],
+	["JSON with comments", { "tsconfig.json": "\uFEFF// a\r\n{'b': [1,2,], c: { // d\r\n} /* e */}", ".prettierrc": { useTabs: true, trailingComma: "all", insertPragma: true } }, "tsconfig.json"],
+	["package.json", { "package.json": '{"b": [1,2], "c": {}, "d": {"e": .5}}', ".prettierrc": { insertPragma: true } }, "package.json"],
+	["package.json with requirePragma", { "package.json": "{ }", ".prettierrc": { requirePragma: true } }, "package.json"],
+	["JSON with requirePragma", { "a.json": "{ }", ".prettierrc": { requirePragma: true } }, "a.json"],
+	["JSON with another parser", { "a.json": "{ a: [1,\n2], 'b': 'c\"' }", ".prettierrc": { singleQuote: true, overrides: [{ files: "*.json", options: { parser: "json5" } }] } }, "a.json"],
+	["JSON with commas", { "a.json": "{\n'a': [1,\n2] }", ".prettierrc": { overrides: [{ files: "*.json", options: { parser: "jsonc" } }] } }, "a.json"],
 	["overrides", { "a.d.ts": bad, ".prettierrc": { overrides: [{ files: "*.d.ts", options: { semi: false, bracketSpacing: false } }] } }, "a.d.ts"],
 ]) {
 	const [one, two, three] = [project(files), project(files), project(files)];

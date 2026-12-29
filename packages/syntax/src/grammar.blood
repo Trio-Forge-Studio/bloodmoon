@@ -37,7 +37,7 @@ pub fn Ast.check_grammar(a: Ast, text: str, first: u32, root: u32, mut later: Ve
             loose.push(id)
             continue
         }
-        a.check_node(text, id, mut f)
+        if !a.is_plain(id) { a.check_node(text, id, mut f) }
     }
     later.append_move(std.mem.take(mut f.later))
     notes.append_move(std.mem.take(mut f.notes))
@@ -146,11 +146,17 @@ priv fn Ast.no_default(a: Ast, text: str, id: u32, mods: Mods, mut f: Findings) 
     if mods.is_default && a.in_namespace(id) { f.late(seek(text, a.nodes[id].start, "default"), 1319, NO_DEFAULT) }
 }
 
+/// Whether `id` is one of the kinds that most nodes are and that nothing below asks about.
+priv fn Ast.is_plain(a: Ast, id: u32) -> bool {
+    a.nodes[id].data is .Ident(_) | .Member { .. } | .Str(_) | .Num(_) | .Call { .. } | .Prop { .. } | .Object(_) | .Array(_) | .Block(_) | .Eval(_) | .Return(_) | .Decl { .. } | .Param { .. } | .TName { .. } | .TLit(_) | .MField { .. }
+}
+
 priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
     a.check_placement(text, id, mut f)
     if a.nodes[id].data is .Namespace { mods: Mods { declared: true, .. }, .. } | .Func { mods: Mods { declared: true, .. }, .. } | .Class { mods: Mods { declared: true, .. }, .. } | .Global(_) { a.check_ambient(text, id, mut f) }
     let up = a.nodes[id].parent
-    if a.in_space(up) { a.check_default(text, id, mut f) }
+    // What holds a node is looked at only for those that this is about.
+    if a.nodes[id].data is .ExportDefault(_) | .ExportEquals(_) | .Class { .. } | .Func { .. } | .Interface { .. } && a.in_space(up) { a.check_default(text, id, mut f) }
     match a.nodes[id].data {
         .TUnique(of) => a.check_unique(text, id, of, mut f)
         .Var { kind, decls, mods } => {
@@ -424,4 +430,35 @@ priv fn Ast.check_tuple(a: Ast, text: str, items: Vec<u32>, mut f: Findings) {
         }
     }
     let _ = text
+}
+
+test "there is nothing to say of a plain node" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for dir in ["tests/fixtures", "tests/fixtures/refused", "tests/fixtures/conformance"] {
+            for e in std.sys.Fs.list(dir)? {
+                if !e.name.ends_with(".ts") && !e.name.ends_with(".tsx") { continue }
+                let path = "$dir/${e.name}"
+                let text = std.sys.Fs.read_text(path)?
+                // The cases of a refused fixture are read one by one, each behind what they share.
+                let start = text.find("// ---\n") ?? text.len()
+                let cases: Vec<str> = []
+                if start == text.len() { cases.push(text.clone()) } else {
+                    for line in text[start + 7..].lines() { cases.push("${text[0..start]}${line.replace("⏎", "\n")}") }
+                }
+                for one in cases {
+                    let a = parse_file(Ast.new(), path, one) catch { Syntax { .. } => continue }
+                    let f = Findings { file: 0, later: [], notes: [] }
+                    for id in 0..a.nodes.len().to_u32() {
+                        if a.nodes[id].parent != 0 && a.is_plain(id) {
+                            a.check_node(one, id, mut f)
+                            count += 1
+                        }
+                    }
+                    assert f.later.len() == 0 && f.notes.len() == 0
+                }
+            }
+        }
+        assert count > 100000
+    }
 }
