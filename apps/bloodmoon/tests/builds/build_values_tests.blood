@@ -13,26 +13,24 @@ const GAME: str = "/work/game"
 const GAME_OPTIONS: str = "\"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\""
 
 /// A game with the library, of which `a.ts` has `text`.
-priv fn lay_valued_game(declared: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn lay_valued_game(declared: Vec<(str, str)>, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     put_valued("$GAME/package.json", "{ \"name\": \"game\", \"version\": \"1.0.0\" }")?
     put_valued("$GAME/tsconfig.json", "{ \"compilerOptions\": { $GAME_OPTIONS } }")?
     put_valued("$GAME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }")?
     for p in ["types", "compiler-types"] { put_valued("$GAME/node_modules/@rbxts/$p/index.d.ts", "")? }
     put_valued("$GAME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
-    put_valued("$GAME/node_modules/bloodmoon/index.d.ts", declared)?
+    for (path, declarations) in declared { put_valued("$GAME/node_modules/bloodmoon/$path", declarations)? }
     put_valued("$GAME/src/a.ts", text)?
     put_valued("$GAME/src/b.ts", "export const b = 1;\n")?
 }
 
 priv fn build_valued(shared: syntax.Ast) -> project.Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } { project.build_again(["-p", GAME.clone()], "/work", .Plain, .Some("me"), .Some(shared.clone())) }
 
-priv fn declared_library() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("packages/library/modules/index.d.ts")? }
-
 priv fn made_valued(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("$GAME/out/$name")? }
 
 test "what is wrong with a call of the build's values is said where it is, without the value" {
     let shared = provide { std.sys.Host } { installed()? }
-    let declared = provide { std.sys.Host } { declared_library()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
     let one = "reads a `string`, a `number` or a `boolean`"
     let by_name = "only supports importing the functions of its own library by name"
     // The program, what `.env` has, and what has to be said.
@@ -76,7 +74,7 @@ test "what is wrong with a call of the build's values is said where it is, witho
 
 test "a build after a change of what it reads of the build gives what a first one gives" {
     let shared = provide { std.sys.Host } { installed()? }
-    let declared = provide { std.sys.Host } { declared_library()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         lay_valued_game(declared, "import { buildValue as cfg, packageVersion } from \"bloodmoon\";\nexport const a = [cfg(\"TOKEN\", \"none\"), packageVersion];\n")?
         put_valued("$GAME/src/b.ts", "import { buildValue } from \"bloodmoon\";\nexport const b = buildValue(\"TOKEN\", \"none\");\n")?
@@ -113,7 +111,7 @@ test "a build after a change of what it reads of the build gives what a first on
 
 test "a watch sees a new `.env`, a changed one and another version, and writes no value down for itself" {
     let shared = provide { std.sys.Host } { installed()? }
-    let declared = provide { std.sys.Host } { declared_library()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
         lay_valued_game(declared, "import { buildValue, packageVersion } from \"bloodmoon\";\nexport const a = [buildValue(\"TOKEN\", \"none\"), packageVersion];\n")?
         let held = project.Held { given: .Some(shared.clone()), is_kept: true, is_partial: true }
@@ -147,7 +145,7 @@ test "a watch sees a new `.env`, a changed one and another version, and writes n
 
 test "a variable of the process goes before that of `.env`" {
     let shared = provide { std.sys.Host } { installed()? }
-    let declared = provide { std.sys.Host } { declared_library()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
     let vars = std.sys.EnvMap.from([("TOKEN", "process")]) catch { std.Malformed { .. } => std.sys.EnvMap.empty() }
     provide { std.sys.MemFs, std.sys.Env.Fixed(move vars), std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         lay_valued_game(declared, "import { buildValue } from \"bloodmoon\";\nexport const a = buildValue(\"TOKEN\");\n")?
@@ -159,7 +157,7 @@ test "a variable of the process goes before that of `.env`" {
 
 test "no problem, no tree and no declaration shows a value that `buildValue` has read" {
     let shared = provide { std.sys.Host } { installed()? }
-    let declared = provide { std.sys.Host } { declared_library()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.sys.Stdio.Null, std.tasks.PoolTasks } {
         let read = "import { buildValue } from \"bloodmoon\";\nexport const a = buildValue(\"TOKEN\");\nexport const b = buildValue(\"TOKEN\", \"none\");\nexport const c = buildValue<number>(\"PIN\");\nexport const d = buildValue(\"PIN\", 0);\nexport const isIt = buildValue(\"TOKEN\") === \"x\";\n"
         lay_valued_game(declared, read)?
