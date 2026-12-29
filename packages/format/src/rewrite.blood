@@ -32,7 +32,7 @@ priv fn Source.options(s: Source, options: Options) -> Options {
 /// The text as it is printed, with the byte order mark it had.
 pub fn Source.print(s: Source, path: str, options: Options) -> str fails { Unsupported } {
     if trimmed(s.text) == "" { return s.mark() }
-    match read_for(path, s.text, options.experimental_ternaries) {
+    match read_for(path, s.text, options) {
         .Err(e) => fail Unsupported { at: e.at, text: e.text.clone() }
         .Ok(t) => s.print_read(t, options)?
     }
@@ -51,21 +51,23 @@ pub fn format_text(path: str, whole: str, given: Options) -> str fails { Trouble
 
 /// The same; it is read again only with `is_kept`, when it is going to take the place of the file.
 pub fn format_as(path: str, whole: str, given: Options, is_kept: bool) -> str fails { Trouble } {
-    let options = Options { plain_ts: path.ends_with(".ts"), ..given }
+    let options = given.for_file(path)
     let source = Source.new(whole)
-    if options.require_pragma && !has_pragma(source.text) { return whole.clone() }
-    if options.check_ignore_pragma && has_ignore_pragma(source.text) { return whole.clone() }
-    if options.insert_pragma && !options.require_pragma && !has_pragma(source.text) {
+    // Prettier asks no `.json` for a pragma, and puts none in a file that cannot have comments.
+    let has_pragmas = options.language != Language.Json
+    if has_pragmas && options.require_pragma && !has_pragma(source.text) { return whole.clone() }
+    if has_pragmas && options.check_ignore_pragma && has_ignore_pragma(source.text) { return whole.clone() }
+    if has_pragmas && options.language != Language.JsonStringify && options.insert_pragma && !options.require_pragma && !has_pragma(source.text) {
         // What is wrong is told where it stands in the file.
-        if trimmed(source.text) != "" && read(path, source.text) is .Err(e) { fail trouble_at(source.text, e.at, e.text) }
+        if trimmed(source.text) != "" && read_for(path, source.text, options) is .Err(e) { fail trouble_at(source.text, e.at, e.text) }
         source.text = insert_pragma(source.text)
     }
     if trimmed(source.text) == "" { return source.mark() }
-    match read_for(path, source.text, options.experimental_ternaries) {
+    match read_for(path, source.text, options) {
         .Err(e) => fail trouble_at(source.text, e.at, e.text)
         .Ok(before) => {
             let out = source.print_read(before, options) catch { Unsupported { at, text } => fail trouble_at(source.text, at, text) }
-            if is_kept { check_result(path, source.text, before, out)? }
+            if is_kept { check_result(path, source.text, before, out, options)? }
             out
         }
     }
@@ -73,10 +75,10 @@ pub fn format_as(path: str, whole: str, given: Options, is_kept: bool) -> str fa
 
 /// Reads `out`, which was made from `source`, and fails when it does not say the same. That it
 /// comes out the same a second time is not asked: some files do not with Prettier either.
-priv fn check_result(path: str, source: str, before: Tree, out: str) fails { Trouble } {
+priv fn check_result(path: str, source: str, before: Tree, out: str, options: Options) fails { Trouble } {
     let again = Source.new(out)
     if again.text == source { return }
-    match read(path, again.text) {
+    match read_for(path, again.text, options) {
         .Err(e) => fail trouble_at(source, 0, "Bloodmoon printed this file so that it cannot be read again (${e.text}). This is a bug of Bloodmoon; the file is left as it is")
         .Ok(after) => {
             if difference(before, after) is .Some(at) { fail trouble_at(source, at, "Bloodmoon would change what this says. This is a bug of Bloodmoon; the file is left as it is") }

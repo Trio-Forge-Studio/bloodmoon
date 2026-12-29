@@ -1,0 +1,29 @@
+namespace bloodmoon
+
+/// The Luau of `list.sort(...)`, in a file with such a place.
+priv fn sorted_in(text: str, move place: lower.Place) -> str needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, syntax.Syntax, NotInstalled } {
+    let a = syntax.parse_file(installed()?, "a.ts", "declare const list: number[];\n$text\n")?
+    let c = check.check(a)
+    let l = lower.begin(move c)
+    let done = l.file(a, a.files.len() - 1, move place)
+    for line in done.code.lines() {
+        if line.contains("sort") { return line.clone() }
+    }
+    ""
+}
+
+test "a list is sorted by the runtime library where that is sure to be there" {
+    provide { std.sys.Host } {
+        let text = "declare const by: (a: number, b: number) => boolean;\nlist.sort(by);"
+        assert sorted_in(text, lower.Place.standard())? == "TS.sort(list, by)"
+        // The game that has the package may bring a library without it, or none where plain Luau requires the module.
+        assert sorted_in(text, lower.Place { runtime: .Package })? == "(TS and TS.sort or table.sort)(list, by)"
+        let first = lower.Place.standard()
+        first.is_first = true
+        assert sorted_in(text, move first)? == "table.sort(list, by)"
+        let without = lower.Place.standard()
+        without.no_runtime = "no library"
+        assert sorted_in(text, move without)? == "table.sort(list, by)"
+        assert sorted_in("list.sort();", lower.Place.standard())? == "table.sort(list)"
+    }
+}

@@ -15,7 +15,7 @@ pub struct Graph {
     pub falls: Map<u32, u32>
     /// Functions with a `return` that is not after another one.
     pub returns: Set<u32>
-    /// By variable: where its last assignment is, or `NEVER_SETTLED` when another function
+    /// By variable: where its last assignment in its own file is, or `NEVER_SETTLED` when another function
     /// than its own assigns it.
     pub last_write: Map<u32, u32>
     /// Variables something gives a value, beyond changing the one they have.
@@ -273,8 +273,11 @@ priv fn Drawing.visit(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
 priv fn Drawing.note_write(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
     let sym = b.of[id]
     if sym == NO_SYM || assignment_of(a, id) is .None { return }
-    if target_of(a, id) == Assigned.Definite { let _ = d.g.given.insert(sym) }
+    // TypeScript looks for them where the variable is declared. One that is there for all files can be assigned in another, which counts
+    // for TypeScript only if something had it look through that file before. No answer may hang on that.
     let decl = b.syms[sym].decls[0]
+    if a.file_of(id) != a.file_of(decl) { return }
+    if target_of(a, id) == Assigned.Definite { let _ = d.g.given.insert(sym) }
     if d.g.last_write.lookup(sym) == .Some(NEVER_SETTLED) { return }
     if whole_func(a, id) != whole_func(a, decl) {
         d.g.last_write.insert(sym, NEVER_SETTLED)

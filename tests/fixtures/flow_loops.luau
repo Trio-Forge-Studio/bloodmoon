@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local function a(n)
 	n = 1
 	while num() > 2 do
@@ -131,15 +130,16 @@ local function j(s)
 				s = nil
 				continue
 			end
-			local _exitType, _returns = TS.try(function()
+			local _success, _left = pcall(function()
 				s = 1
 				if num() > 3 then
-					return TS.TRY_BREAK
+					return true
 				end
-			end, nil, function()
-				print(s)
 			end)
-			if _exitType then
+			print(s)
+			if not _success then
+				error(_left, 0)
+			elseif _left then
 				break
 			end
 		end
@@ -160,11 +160,13 @@ local function w1(s)
 			if not s then
 				print(1)
 			end
-			TS.try(function()
-				num()
-			end, nil, function()
+			local _success, _error = pcall(function()
 				num()
 			end)
+			num()
+			if not _success then
+				error(_error, 0)
+			end
 		end
 	end
 end
@@ -174,16 +176,20 @@ local function w2(s)
 			if not s then
 				print(1)
 			end
-			TS.try(function()
-				num()
-			end, nil, function()
+			local _success, _error = pcall(function()
 				num()
 			end)
-			TS.try(function()
-				num()
-			end, nil, function()
+			num()
+			if not _success then
+				error(_error, 0)
+			end
+			local _success_1, _error_1 = pcall(function()
 				num()
 			end)
+			num()
+			if not _success_1 then
+				error(_error_1, 0)
+			end
 		end
 	end
 end
@@ -193,21 +199,30 @@ local function w3(s)
 			if not s then
 				print(1)
 			end
-			TS.try(function()
+			local _success, _error = pcall(function()
 				num()
-			end, function()
-				num()
-			end, function()
+			end)
+			if not _success then
+				_success, _error = pcall(function()
+					num()
+				end)
+			end
+			do
 				local c = function()
 					s = nil
 				end
 				c()
-			end)
-			TS.try(function()
+			end
+			if not _success then
+				error(_error, 0)
+			end
+			local _success_1, _error_1 = pcall(function()
 				num()
-			end, nil, function()
-				num()
 			end)
+			num()
+			if not _success_1 then
+				error(_error_1, 0)
+			end
 		end
 	end
 end

@@ -323,8 +323,6 @@ JavaScript, and it is only reported where it goes wrong each time that it runs.
 
 | Code | In Luau | Instead |
 |---|---|---|
-| A function that is used above its declaration: called, passed on or put in an object, in code that runs before it | the function is nil there | The declaration above its first use |
-| The same through a function that is called first: `start(); function helper() {}`, where `start` calls `helper` | `helper` is nil in that call | `helper` above the call of `start` |
 | `Fast.Name.upper()`, where `Fast` is a `const enum` | an error: there is no table `Fast` | `(Fast.Name as string).upper()`, which `--fix` writes |
 | `enum Kind { First = f(), Second = First + 1 }` | `First` is nil: a member is only in the table of its enum | `Second = Kind.First + 1`, which `--fix` writes |
 | An exported `namespace A` with only types, before the class, `const` or enum `A` of the same namespace | `A` is exported before its value is made, and is nil | The namespace below the value |
@@ -339,9 +337,7 @@ JavaScript, and it is only reported where it goes wrong each time that it runs.
 | `import Id = Types.Id`, where `Types` holds only types or is a `const enum` | the whole file fails to load | `type Id = Types.Id`, which `--fix` writes where the type takes no other types |
 | `const Id = 1; import Id = Types.Id`, where the second is only a type | `Id` is nil below the alias | Another name for the alias |
 
-The rule is quiet where the code may be right. For a function that is used too early, it only looks where the use runs each
-time. So it does not see a function that is called by another one behind an `if`, a `return` or an `await`, in a `try`, as a method,
-or by what it was passed to, as in `task.spawn(start)` and `list.forEach(start)`. Nor does it look into other files.
+The rule is quiet where the code may be right.
 
 ### `bloodmoon/no-needless-comparator`
 
@@ -603,6 +599,16 @@ What is in `ServerStorage` and `ServerScriptService` never gets to a player: Rob
 [replicate](https://create.roblox.com/docs/reference/engine/classes/ServerStorage) it. A script of the player can ask for the service, but finds nothing in it.
 What both sides need belongs in `ReplicatedStorage`.
 
+```ts
+const store = DataStoreService.GetDataStore("Saves"); // reported: an error
+```
+
+A data store or a memory store is another matter: Roblox says that only the server can use them, and that a script of the player gets an error, on its pages about
+[data stores](https://create.roblox.com/docs/cloud-services/data-stores) and [memory stores](https://create.roblox.com/docs/cloud-services/memory-stores).
+Call it on the server, and send the player what it needs with a remote. The rule reports
+`GetDataStore()`, `GetGlobalDataStore()`, `GetOrderedDataStore()` and `ListDataStoresAsync()` of `DataStoreService`, and `GetHashMap()`, `GetQueue()` and
+`GetSortedMap()` of `MemoryStoreService`. A `pcall` around it changes nothing. To have the service without such a call is fine.
+
 The rule looks at files that only players run, going by your Rojo project:
 
 - those in `StarterPlayerScripts`, `StarterGui` and `ReplicatedFirst`;
@@ -612,8 +618,13 @@ The rule looks at files that only players run, going by your Rojo project:
 
 A `.server.ts` runs on the server wherever it is, so nothing is said of it or of what it imports. An import that only takes types does not count.
 
-It reports each `game.GetService("ServerStorage")`, `game.ServerStorage` and import from `@rbxts/services` once, and not each use. It is quiet where the
+A spec, `*.spec.ts` or `*.test.ts`, is no part of the game: nothing is said of it, and what it imports does not count. When a test uses what its side does
+not have, [`bloodmoon test`](https://bloodmoon-rbx.dev/docs/integrations/tests/#server-or-player) says so.
+
+It reports each `game.GetService("ServerStorage")`, `game.ServerStorage` and import from `@rbxts/services` once, and not each use. Of a store it
+reports each call. It is quiet where the
 code asks for the side first: inside `if (RunService.IsServer())`, after `if (!RunService.IsServer()) return;` or after an `assert` of it.
+It does not follow calls: a function that opens a store is reported, also when it is only called where the code asked for the server.
 
 ### `bloodmoon/no-stale-character`
 

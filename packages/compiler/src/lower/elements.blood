@@ -1,0 +1,152 @@
+namespace lower
+
+// The elements of `bloodmoon/ui`. A file whose JSX comes from there has no `createElement`: `<frame Size={size} />` is a new `Frame`,
+// with a line for each property. Children are made after the properties of what they stand in, and an element gets its parent
+// last, when all of it stands, so that Roblox lays it out once.
+
+/// The declarations that a file's JSX comes from.
+const ELEMENTS: str = "ui/jsx-runtime"
+
+/// What a file has asked about elements.
+pub struct ElementUse {
+    /// The classes, by their name in small letters. Empty until something asks.
+    classes: Map<str, str> = Map.new()
+    /// Whether the names that elements need were looked at.
+    is_checked: bool = false
+}
+
+/// Whether the elements of the file at `file` are those of our own library.
+pub fn Lower.has_own_elements(l: Lower, a: syntax.Ast, file: u64) -> bool {
+    if l.place.kit.len() == 0 || a.files[file].jsx_module == "" { return false }
+    let .Some(at) = a.files[file].links.lookup(a.files[file].jsx_module) else { return false }
+    l.place.kit.lookup(a.files[at].path) is .Some(m) && m.name == ELEMENTS
+}
+
+/// The element or the fragment `id`, as an instance without a parent.
+pub fn Lower.element(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
+    l.check_element_names(a, id)
+    let .Jsx { tag, attrs, children, .. } = a.nodes[id].data else {
+        l.report(id, "Bloodmoon does not support a fragment of `bloodmoon/ui` that stands by itself yet")
+        return .None
+    }
+    let .JsxName(name) = a.nodes[tag].data else {
+        l.report(tag, "Bloodmoon does not support a component of `bloodmoon/ui` yet")
+        return .None
+    }
+    // Without a class, TypeScript has refused the element.
+    let .Some(class) = l.element_class(a, name) else { return .None }
+    let made = l.keep(mut out, luau.lib_call("Instance", "new", [luau.string(class)]), name)
+    l.element_starts(a, mut out, made, class, attrs)
+    let heard = l.element_attributes(a, mut out, made, class, attrs)
+    for child in l.element_children(a, children) {
+        let body: Vec<luau.Stmt> = []
+        let held = l.element(a, mut body, child)
+        if held is .None { continue }
+        body.push(.Assign { target: luau.prop(move held, "Parent"), op: "=", value: made.clone() })
+        out.push(.Do { body: move body })
+    }
+    out.append_move(move heard)
+    made
+}
+
+/// The class whose name in small letters is `name`.
+priv fn Lower.element_class(mut l: Lower, a: syntax.Ast, name: str) -> Option<str> {
+    if l.elements.classes.len() == 0 {
+        for p in l.c.all_props(a, l.creatable()) { l.elements.classes.insert(std.text.lower(p.name), p.name.clone()) }
+    }
+    l.elements.classes.lookup(name)
+}
+
+/// Roblox's own list of the classes that a script can make.
+priv fn Lower.creatable(mut l: Lower) -> u32 {
+    let sym = l.c.b.lib_type("CreatableInstances")
+    if sym == check.NO_SYM { check.UNKNOWN } else { l.c.t.reference(sym, "CreatableInstances", []) }
+}
+
+/// The type that the class `class` has for `name`, or `UNKNOWN` when it has nothing of that name.
+priv fn Lower.member_type(mut l: Lower, a: syntax.Ast, class: str, name: str) -> u32 {
+    let all = l.creatable()
+    let .Some(own) = l.c.prop(a, all, class) else { return check.UNKNOWN }
+    let .Some(p) = l.c.prop(a, l.c.read_type(own), name) else { return check.UNKNOWN }
+    l.c.read_type(p)
+}
+
+/// What the element starts with, but for what `attrs` surely say otherwise.
+priv fn Lower.element_starts(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, class: str, attrs: Vec<u32>) {
+    let said: Set<str> = Set.new()
+    for at in attrs {
+        let .JsxAttr { name, value } = a.nodes[at].data else { continue }
+        let is_given = if value is .Some(v) { !l.maybe(l.type_of(a, given_in(a, v)), .Undefined) } else { true }
+        if is_given { said.insert(name.clone()) }
+    }
+    for (name, value) in studio_values(class) {
+        if said.contains(name) || said.contains(also_said_by(name)) { continue }
+        out.push(.Assign { target: luau.prop(made.clone(), name), op: "=", value: value.clone() })
+    }
+}
+
+/// The expression that an attribute has in its braces, or its string.
+priv fn given_in(a: syntax.Ast, value: u32) -> u32 { if a.nodes[value].data is .JsxExpr { expr: .Some(e), .. } { e } else { value } }
+
+/// Writes the properties in `attrs`, and gives the statements that listen to the events. Those come once the children stand, so that
+/// nobody hears of how the element was made. `undefined` counts as not given.
+priv fn Lower.element_attributes(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, class: str, attrs: Vec<u32>) -> Vec<luau.Stmt> {
+    let heard: Vec<luau.Stmt> = []
+    for at in attrs {
+        let .JsxAttr { name, value } = a.nodes[at].data else {
+            l.report(at, "Bloodmoon does not support `...` in an element of `bloodmoon/ui` yet")
+            continue
+        }
+        if name == "children" {
+            l.report(at, "Bloodmoon does not support `children` as an attribute of `bloodmoon/ui` yet. Write them between the tags")
+            continue
+        }
+        let ty = l.member_type(a, class, name)
+        if ty == check.UNKNOWN {
+            // TypeScript lets every name with a hyphen pass.
+            l.report(at, "A `$class` has nothing called `$name`")
+            continue
+        }
+        let is_event = l.c.t.kinds[ty] is .Ref { sym, .. } && l.c.b.syms[sym].name == "RBXScriptSignal"
+        let held = l.jsx_given(a, mut out, value)
+        let may_miss = value is .Some(v) && l.maybe(l.type_of(a, given_in(a, v)), .Undefined)
+        // What listens is worked out here, in its turn, and used later.
+        if is_event && !(held is .Func { .. }) || may_miss && !held.is_id() { held = l.keep(mut out, move held, name) }
+        let line: luau.Stmt = if is_event {
+            .Call(.Method { base: Box.new(luau.prop(made.clone(), name)), name: "Connect", args: [held.clone()] })
+        } else {
+            .Assign { target: luau.prop(made.clone(), name), op: "=", value: held.clone() }
+        }
+        if may_miss { line = .If { cond: luau.binary(move held, "~=", .Nil), yes: [move line], no: [], chained: false } }
+        if is_event { heard.push(move line) } else { out.push(move line) }
+    }
+    heard
+}
+
+/// The elements in `children`, those of fragments among them too.
+priv fn Lower.element_children(mut l: Lower, a: syntax.Ast, children: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for child in l.jsx_children(a, children) {
+        let at = if a.nodes[child].data is .JsxExpr { expr: .Some(e), spread: false } { a.skip_down(e) } else { child }
+        match a.nodes[at].data {
+            .Jsx { .. } => out.push(at)
+            .JsxFragment(inner) => out.append_move(l.element_children(a, inner))
+            _ => l.report(at, "Bloodmoon only supports elements written in place as children in `bloodmoon/ui` yet")
+        }
+    }
+    out
+}
+
+/// Reports a variable of the file that has the name of a global which every element needs.
+priv fn Lower.check_element_names(mut l: Lower, a: syntax.Ast, id: u32) {
+    if l.elements.is_checked { return }
+    l.elements.is_checked = true
+    let file = a.file_of(id)
+    for at in a.files[file].first..a.files[file].root {
+        let .Ident(name) = a.nodes[at].data else { continue }
+        if !(name is "Instance" | "Enum" | "Color3") { continue }
+        let sym = l.c.b.of[at]
+        if sym == check.NO_SYM || l.c.b.syms[sym].kind is .Interface | .Alias { continue }
+        if l.c.b.syms[sym].decls.contains(a.parent(at)) { l.report(at, "`$name` is what the elements of `bloodmoon/ui` are made with in Luau, so nothing else can have that name in a file with elements") }
+    }
+}

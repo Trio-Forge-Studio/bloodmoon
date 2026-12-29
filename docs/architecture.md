@@ -58,6 +58,7 @@ also what its functions are called by: `check.`, `lower.`.
 | `packages/lint/` | `bloodmoon lint`; see `docs/lint.md`. `src/rules/` has the code of each rule, and `src/` what they share, the groups, the settings and the command |
 | `packages/testing/` | `bloodmoon test` and `bloodmoon trace`. `docs/testing.md` and `docs/traces.md` are their designs, `packages/testing/README.md` says how the parts meet |
 | `packages/tree/` | `bloodmoon tree`: the types of the instances in a game, from its Rojo project. `docs/rojo.md` says what is in the file. `keep.blood` keeps the file up to date beside `serve` |
+| `packages/start/` | `bloodmoon init`: the files of a new game. Those of the tutorial, `tests/fixtures/projects/moon/project/`, are the same, which a test holds |
 | `packages/editor/` | `bloodmoon lsp`, the language server; see `docs/editor.md` |
 | `packages/docs/` | `bloodmoon docs`: the pages of `apps/site/`, which `copy.mjs` writes to `src/pages.blood`, what finds things in them, and the reader for a terminal |
 
@@ -120,6 +121,9 @@ the files that a game gets, which GitHub does for every entry of the queue.
 - `packages/compiler/src/lower/kit.blood` sees each use, by where a function or a method was declared. `deck.shuffle(cards)` becomes `random.shuffle(deck, cards)`,
   and `Done.takes` says that the file takes `maths/random.shuffle`. What it cannot tell is an error.
 - `packages/compiler/src/lower/kit_macros.blood` has a line for each function whose calls the compiler writes out itself, which then loads nothing for it.
+- `packages/compiler/src/lower/elements.blood` writes out the JSX of a file whose elements come from `packages/library/modules/ui/jsx-runtime.d.ts`: an `Instance.new`
+  with a line for each property. `element_starts.blood` has what each class starts with. A fixture with elements is a `NAME.tsx`, and
+  `node packages/library/run.mjs` runs it with the Roblox of `bloodmoon test`.
 - `packages/compiler/src/project/kit.blood` keeps this for each file in `Held.takes`, beside the `Past`, since a build may leave most files alone. At the end it writes
   `include/bloodmoon/maths/random.luau` with what all files take, or removes it. The first lines of that file say which
   project takes what, as several can share an `include` folder and be built apart.
@@ -128,6 +132,11 @@ the files that a game gets, which GitHub does for every entry of the queue.
   module keeps while the game runs; a game gets it with a function that has the word `state`. A function is handed on only right before `,`
   or `)`, as in `task.spawn(deliver, value)`, since that is how the cut sees it; `return deliver` and `{ deliver }` it would miss. A parameter
   or a local of the same name is not taken for the function. Tests hold the modules to all of this.
+
+- `lower/kit_networking.blood` writes the messages of `bloodmoon/networking`. It gives each the name of its file and constant, and notes it in
+  `Done.takes` beside the functions, as `networking/init.shared/net.shoot=1a2b3c4d`, with a code of its types. So the notes of the whole game are
+  there at the end of every build, and `packages/library/src/messages.blood` makes the function `messages()` of the library's file from them: the sorted names, whose
+  places are the numbers on the wire, and one code of all.
 
 A project that imports nothing of it pays for one question to the file system: whether `include/bloodmoon` is there.
 
@@ -378,6 +387,11 @@ with services, components and guards. Each find names its seed.
 `node tests/scripts/locals.mjs` asks Luau's own compiler where its limit of 200 local variables lies in many shapes of program, and
 whether `packages/compiler/src/luau/places.blood` puts it at the same variable. Run it after a change of either, and after
 `apps/bloodmoon-luau/luau` moved: the limit is counted by the rules of one version.
+
+`node tests/fuzz/both.mjs --seed N` asks something else of generated programs: whether the Luau does what they do as
+JavaScript. It makes each difference small and names its cause as `docs/differences.md` does, and fails for one that has no name there.
+`tests/fuzz/own_names.mjs` gives programs the names that Bloodmoon makes up itself, `_exp` or `_result`, which may change nothing.
+`node tests/scripts/compiles.mjs` gives all expected files to Luau's own compiler, since a game never starts a script that it can't read.
 
 `node tests/scripts/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `tests/fixtures/projects`, which `projects_tests.blood` compares with. `node tests/reference/roblox-ts/include.mjs` writes
