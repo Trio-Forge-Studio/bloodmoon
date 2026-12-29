@@ -316,6 +316,9 @@ must print the same, but for the lines that `tests/fixtures/run/NAME.json` names
 judge of the Luau. What no such run reaches, only the comparisons below guard, and they know nothing of right and wrong: they show
 that something changed. So a change of the Luau first needs a run that shows what it does.
 
+`node tests/scripts/modules.mjs` does so for the programs of several files in `tests/fixtures/modules/`: `NAME/src/` has the files, of which
+`main.ts` starts, and `NAME/made/` the Luau that `blood test` holds Bloodmoon to.
+
 What a run can't show has judges of its own: TypeScript for types and errors, values that must pass or fail for the guards of
 Flamework, and Roblox itself, through `bloodmoon test --roblox`, for events, instances and the order in which things run.
 
