@@ -264,6 +264,10 @@ game that shows only with Flamework, in the order of names in its lists and guar
 `roblox-ts-seven`, as in `check.mjs`, and `roblox-ts-dev` is the one that is timed. A Bloodmoon from before is compared with `roblox-ts-dev`:
 `--reference roblox-ts-dev` of `against.mjs`.
 
+**Some files are Bloodmoon's own on purpose**, and a build has to have exactly these: the library in `include/`, and the Luau of the files that
+`tests/fixtures/ours/benchmark.txt` lists. `check.mjs` reads the same list. The runner takes both from the commit that the program was built from,
+which `PATH.json` beside it or `commit` in `BLOODMOON_ALSO` names, and else from this checkout (`lib/own.mjs`). The reports count them.
+
 `BLOODMOON_SRC=DIR` builds `bloodmoon` from another checkout instead of this one.
 
 ### Compilers of your own

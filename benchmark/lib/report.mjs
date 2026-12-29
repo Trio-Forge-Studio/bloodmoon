@@ -24,7 +24,7 @@ function verdict(entry, scenario) {
 function counts(k) {
 	const documented = Object.entries(k.documented ?? {}).map(([kind, n]) => `${n} ${kind}`).join(", ");
 	const different = documented ? `${k.different} different (${documented}${k.unexplained ? `, ${k.unexplained} otherwise` : ""})` : `${k.different} different`;
-	return `${k.identical} identical, ${different}, ${k.missing} missing${k.extra ? `, ${k.extra} extra` : ""}`;
+	return `${k.identical} identical${k.own ? ` (${k.own} of them Bloodmoon's own)` : ""}, ${different}, ${k.missing} missing${k.extra ? `, ${k.extra} extra` : ""}`;
 }
 
 /** What each watcher holds, from `lib/watch.mjs`; nothing for results from before it was recorded. */
