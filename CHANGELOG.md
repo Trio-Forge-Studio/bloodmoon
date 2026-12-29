@@ -48,6 +48,8 @@
 
 ### Faster
 
+- A test against any class of Roblox, such as `x.IsA(name as keyof Instances)`, takes far less time to check. After it, each of the
+  hundreds of classes was compared with most of the others.
 - **A name that does not exist in `IsA` of an `EnumItem` is an error at once everywhere**, in a callback too: `items.filter((x) => x.IsA("Nope"))` over a
   list of `EnumItem`. The build did not end within ten minutes.
 
