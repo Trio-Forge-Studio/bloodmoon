@@ -1,0 +1,307 @@
+namespace lower
+
+// The functions that a file with getters or setters starts with. Each is written only when the file calls it,
+// so that a game needs no module for them, and a package takes them along.
+//
+// What has a getter or a setter answers by `__index` and `__newindex`, so that what reads it needs to know
+// nothing: behind an interface, a base class or a cast it is read as any other property. A field that is there
+// costs no more than before: Luau asks neither for it.
+//
+// The getters and setters of a class are in `__accessors`, those of its own names in `__staticAccessors`. A
+// class takes over those of what it extends when it is made, so that one look finds a getter however deep it
+// lies.
+
+/// The functions above that the file calls, each by the variable that holds it.
+pub struct AccessorUse {
+    /// Gives a getter without a setter, or a setter without a getter, the other one.
+    pair: Option<luau.Expr> = .None
+    /// Has the instances of a class answer.
+    instances: Option<luau.Expr> = .None
+    /// Has a class answer for its static getters and setters.
+    statics: Option<luau.Expr> = .None
+    /// Has an object literal answer.
+    object: Option<luau.Expr> = .None
+    /// The same for a class that the compiler could not see to extend one with getters.
+    hidden: Option<luau.Expr> = .None
+    /// `super.name` and `super.name = value`.
+    super_get: Option<luau.Expr> = .None
+    super_set: Option<luau.Expr> = .None
+    /// `"name" in value`.
+    has: Option<luau.Expr> = .None
+    /// `rawset`, under a name that no variable of the program can hide.
+    define: Option<luau.Expr> = .None
+}
+
+pub const RECORD: str = "__accessors"
+pub const STATIC_RECORD: str = "__staticAccessors"
+
+priv fn Lower.helper(mut l: Lower, have: Option<luau.Expr>, name: str) -> luau.Expr {
+    if have is .Some(id) { return id.clone() }
+    l.temp(name)
+}
+
+priv fn Lower.pair_helper(mut l: Lower) -> luau.Expr {
+    let id = l.helper(l.accessors.pair, "pair")
+    l.accessors.pair = .Some(id.clone())
+    id
+}
+
+pub fn Lower.instance_helper(mut l: Lower) -> luau.Expr {
+    let _ = l.pair_helper()
+    let id = l.helper(l.accessors.instances, "accessors")
+    l.accessors.instances = .Some(id.clone())
+    id
+}
+
+pub fn Lower.static_helper(mut l: Lower) -> luau.Expr {
+    let _ = l.pair_helper()
+    let id = l.helper(l.accessors.statics, "staticAccessors")
+    l.accessors.statics = .Some(id.clone())
+    id
+}
+
+pub fn Lower.object_helper(mut l: Lower) -> luau.Expr {
+    let _ = l.pair_helper()
+    let id = l.helper(l.accessors.object, "withAccessors")
+    l.accessors.object = .Some(id.clone())
+    id
+}
+
+pub fn Lower.hidden_helper(mut l: Lower) -> luau.Expr {
+    let _ = l.instance_helper()
+    let id = l.helper(l.accessors.hidden, "inheritAccessors")
+    l.accessors.hidden = .Some(id.clone())
+    id
+}
+
+pub fn Lower.super_get_helper(mut l: Lower) -> luau.Expr {
+    let id = l.helper(l.accessors.super_get, "superGet")
+    l.accessors.super_get = .Some(id.clone())
+    id
+}
+
+pub fn Lower.super_set_helper(mut l: Lower) -> luau.Expr {
+    let id = l.helper(l.accessors.super_set, "superSet")
+    l.accessors.super_set = .Some(id.clone())
+    id
+}
+
+pub fn Lower.has_helper(mut l: Lower) -> luau.Expr {
+    let id = l.helper(l.accessors.has, "has")
+    l.accessors.has = .Some(id.clone())
+    id
+}
+
+pub fn Lower.define_helper(mut l: Lower) -> luau.Expr {
+    let id = l.helper(l.accessors.define, "define")
+    l.accessors.define = .Some(id.clone())
+    id
+}
+
+// ---- What stands at the top of the file ----
+
+/// The functions the file calls, each after those it calls itself.
+pub fn Lower.accessor_functions(l: Lower) -> Vec<luau.Stmt> {
+    let out: Vec<luau.Stmt> = []
+    if l.accessors.define is .Some(id) { out.push(.Local { names: [id.clone()], values: [word("rawset")] }) }
+    if l.accessors.pair is .Some(id) { out.push(local_function(id, ["of", "get", "set"], pair_body())) }
+    let pair = l.accessors.pair ?? word("_pair")
+    if l.accessors.instances is .Some(id) { out.push(local_function(id, ["class", "get", "set"], instance_body(pair))) }
+    if l.accessors.hidden is .Some(id) { out.push(local_function(id, ["self"], hidden_body(l.accessors.instances ?? word("_accessors")))) }
+    if l.accessors.statics is .Some(id) { out.push(local_function(id, ["class", "get", "set"], static_body(pair))) }
+    if l.accessors.object is .Some(id) { out.push(local_function(id, ["object", "get", "set"], object_body(pair))) }
+    if l.accessors.super_get is .Some(id) { out.push(local_function(id, ["super", "kept", "self", "key"], super_get_body())) }
+    if l.accessors.super_set is .Some(id) { out.push(local_function(id, ["super", "kept", "self", "key", "value"], super_set_body())) }
+    if l.accessors.has is .Some(id) { out.push(local_function(id, ["key", "object"], has_body())) }
+    out
+}
+
+priv fn word(name: str) -> luau.Expr { luau.name(name) }
+
+priv fn field(base: str, name: str) -> luau.Expr { luau.prop(word(base), name) }
+
+priv fn at(base: str, key: str) -> luau.Expr { luau.index(word(base), word(key)) }
+
+priv fn params(names: [str]) -> Vec<luau.Expr> { [word(n) for n in names] }
+
+priv fn local_function(name: luau.Expr, takes: [str], move body: Vec<luau.Stmt>) -> luau.Stmt {
+    .Func { name: name.clone(), method: .None, is_local: true, params: params(takes), varargs: false, body: move body }
+}
+
+priv fn func_of(takes: [str], move body: Vec<luau.Stmt>) -> luau.Expr {
+    .Func { params: params(takes), varargs: false, body: move body }
+}
+
+priv fn local_is(name: str, move value: luau.Expr) -> luau.Stmt { .Local { names: [word(name)], values: [move value] } }
+
+priv fn both_of(move x: luau.Expr, move y: luau.Expr) -> luau.Expr { luau.binary(move x, "and", move y) }
+
+priv fn no(move x: luau.Expr) -> luau.Expr { luau.unary("not", move x) }
+
+priv fn gives(move value: luau.Expr) -> luau.Stmt { .Return([move value]) }
+
+priv fn loop_over(first: str, second: str, move of: luau.Expr, move body: Vec<luau.Stmt>) -> luau.Stmt {
+    let names: Vec<luau.Expr> = [word(first)]
+    if second != "" { names.push(word(second)) }
+    .For { names: move names, expr: move of, body: move body }
+}
+
+priv fn pair_body() -> Vec<luau.Stmt> {
+    let message = luau.Expr.Interp([
+        .Text("Cannot set property ")
+        .Value(word("key"))
+        .Text(" of ")
+        .Value(word("of"))
+        .Text(" which has only a getter")
+    ])
+    let refuse = func_of([], [.Call(luau.call(word("error"), [move message, luau.number(3)]))])
+    [
+        loop_over("key", "", word("get"), [when(no(at("set", "key")), [set(at("set", "key"), "=", move refuse)])])
+        loop_over("key", "", word("set"), [when(no(at("get", "key")), [set(at("get", "key"), "=", func_of([], []))])])
+    ]
+}
+
+/// `if inherited then` with a getter and its setter for each key that the class says nothing of itself.
+priv fn take_over(move only: Option<luau.Expr>) -> luau.Stmt {
+    let missing = no(at("get", "key"))
+    if only is .Some(more) { missing = both_of(move missing, more.clone()) }
+    when(word("inherited"), [
+        loop_over("key", "getter", field("inherited", "get"), [when(move missing, [
+            set(at("get", "key"), "=", word("getter"))
+            set(at("set", "key"), "=", luau.index(field("inherited", "set"), word("key")))
+        ])])
+    ])
+}
+
+priv fn pair_table() -> luau.Expr {
+    .Table([
+        luau.Field { key: luau.string("get"), value: word("get") }
+        luau.Field { key: luau.string("set"), value: word("set") }
+    ])
+}
+
+/// `__index`: the getter of the key, or else what `rest` says.
+priv fn index_of(move rest: Vec<luau.Stmt>) -> luau.Expr {
+    let body: Vec<luau.Stmt> = [
+        local_is("getter", at("get", "key"))
+        when(word("getter"), [gives(luau.call(word("getter"), [word("self")]))])
+    ]
+    body.append_move(move rest)
+    func_of(["self", "key"], move body)
+}
+
+/// `__newindex`: the setter of the key, or else the key is written to the table itself.
+priv fn newindex_of() -> luau.Expr {
+    func_of(["self", "key", "value"], [
+        local_is("setter", at("set", "key"))
+        .If {
+            cond: word("setter")
+            yes: [.Call(luau.call(word("setter"), [word("self"), word("value")]))]
+            no: [.Call(luau.call(word("rawset"), [word("self"), word("key"), word("value")]))]
+            chained: false
+        }
+    ])
+}
+
+priv fn instance_body(pair: luau.Expr) -> Vec<luau.Stmt> {
+    [
+        .Call(luau.call(pair.clone(), [word("class"), word("get"), word("set")]))
+        local_is("meta", luau.call(word("getmetatable"), [word("class")]))
+        local_is("super", both_of(word("meta"), field("meta", "__index")))
+        local_is("inherited", both_of(word("super"), field("super", RECORD)))
+        take_over(.None)
+        set(field("class", RECORD), "=", pair_table())
+        set(field("class", "__index"), "=", index_of([gives(at("class", "key"))]))
+        set(field("class", "__newindex"), "=", newindex_of())
+    ]
+}
+
+priv fn static_body(pair: luau.Expr) -> Vec<luau.Stmt> {
+    let not_its_own = luau.binary(luau.call(word("rawget"), [word("super"), word("key")]), "==", .Nil)
+    [
+        .Call(luau.call(pair.clone(), [word("class"), word("get"), word("set")]))
+        local_is("meta", luau.call(word("getmetatable"), [word("class")]))
+        // An abstract class that extends nothing has none.
+        when(no(word("meta")), [
+            set(word("meta"), "=", .Table([]))
+            .Call(luau.call(word("setmetatable"), [word("class"), word("meta")]))
+        ])
+        local_is("super", field("meta", "__index"))
+        local_is("inherited", both_of(word("super"), field("super", STATIC_RECORD)))
+        take_over(.Some(move not_its_own))
+        .Call(luau.call(word("rawset"), [word("class"), luau.string(STATIC_RECORD), pair_table()]))
+        // `instanceof` still finds what the class extends.
+        set(field("meta", "__metatable"), "=", .Table([luau.Field { key: luau.string("__index"), value: word("super") }]))
+        set(field("meta", "__index"), "=", index_of([gives(both_of(word("super"), at("super", "key")))]))
+        set(field("meta", "__newindex"), "=", newindex_of())
+    ]
+}
+
+priv fn hidden_body(instances: luau.Expr) -> Vec<luau.Stmt> {
+    let unknown = luau.binary(luau.call(word("rawget"), [word("class"), luau.string(RECORD)]), "==", .Nil)
+    let ours = luau.binary(luau.call(word("rawget"), [word("class"), luau.string("__index")]), "==", word("class"))
+    [
+        local_is("class", luau.call(word("getmetatable"), [word("self")]))
+        when(both_of(both_of(word("class"), move unknown), move ours), [
+            .Call(luau.call(instances.clone(), [word("class"), .Table([]), .Table([])]))
+        ])
+    ]
+}
+
+priv fn object_body(pair: luau.Expr) -> Vec<luau.Stmt> {
+    // A generalized loop over `self` would ask for `__iter` again, and `pairs` asks for nothing.
+    let copy: Vec<luau.Stmt> = [
+        local_is("all", .Table([]))
+        loop_over("key", "value", luau.call(word("pairs"), [word("self")]), [set(at("all", "key"), "=", word("value"))])
+        loop_over("key", "getter", word("get"), [set(at("all", "key"), "=", luau.call(word("getter"), [word("self")]))])
+        .Return([word("next"), word("all")])
+    ]
+    let held = luau.Field { key: luau.string(RECORD), value: word("accessors") }
+    let metatable = luau.Expr.Table([
+        luau.Field { key: luau.string("__metatable"), value: .Table([move held]) }
+        luau.Field { key: luau.string("__index"), value: index_of([]) }
+        luau.Field { key: luau.string("__newindex"), value: newindex_of() }
+        luau.Field { key: luau.string("__iter"), value: func_of(["self"], move copy) }
+    ])
+    [
+        .Call(luau.call(pair.clone(), [luau.string("an object"), word("get"), word("set")]))
+        // A getter that is written after a spread takes the place of what that brought.
+        loop_over("key", "", word("get"), [.Call(luau.call(word("rawset"), [word("object"), word("key"), .Nil]))])
+        local_is("accessors", pair_table())
+        gives(luau.call(word("setmetatable"), [word("object"), move metatable]))
+    ]
+}
+
+priv fn super_get_body() -> Vec<luau.Stmt> {
+    [
+        local_is("accessors", at("super", "kept"))
+        local_is("getter", both_of(word("accessors"), luau.index(field("accessors", "get"), word("key"))))
+        when(word("getter"), [gives(luau.call(word("getter"), [word("self")]))])
+        gives(at("super", "key"))
+    ]
+}
+
+priv fn super_set_body() -> Vec<luau.Stmt> {
+    [
+        local_is("accessors", at("super", "kept"))
+        local_is("setter", both_of(word("accessors"), luau.index(field("accessors", "set"), word("key"))))
+        .If {
+            cond: word("setter")
+            yes: [.Call(luau.call(word("setter"), [word("self"), word("value")]))]
+            no: [set(at("super", "key"), "=", word("value"))]
+            chained: false
+        }
+    ]
+}
+
+priv fn has_body() -> Vec<luau.Stmt> {
+    let held = both_of(
+        luau.binary(word("accessors"), "~=", .Nil)
+        luau.binary(luau.index(field("accessors", "get"), word("key")), "~=", .Nil)
+    )
+    [
+        local_is("meta", luau.call(word("getmetatable"), [word("object")]))
+        local_is("accessors", both_of(word("meta"), field("meta", RECORD)))
+        gives(luau.binary(move held, "or", luau.binary(at("object", "key"), "~=", .Nil)))
+    ]
+}

@@ -3,6 +3,7 @@ namespace lower
 /// The place an assignment writes. `reread` keeps its parts so it can be read back.
 pub fn Lower.slot(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, reread: bool) -> luau.Expr {
     l.check_prototype(a, id)
+    if l.is_super_accessor(a, id) { l.report(id, "Bloodmoon does not support writing a setter of `super` here yet. Write `super.name = value` on its own.") }
     match a.nodes[id].data {
         .Member { object, name, .. } => {
             let base = l.expr(a, mut out, object)
@@ -89,6 +90,7 @@ pub fn Lower.assign(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: sy
 
 /// The same when `used`; otherwise only what a statement needs.
 pub fn Lower.write(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syntax.Op, left: u32, right: u32, used: bool) -> luau.Expr {
+    if l.is_super_accessor(a, left) { return l.super_write(a, mut out, op, left, right, used) }
     let left_ty = l.type_of(a, left)
     let right_ty = l.type_of(a, right)
     let sign = l.assign_op(op, left_ty, right_ty)
@@ -114,7 +116,7 @@ pub fn Lower.write(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syn
         sign = "="
     }
     // Reading a member again could run code, or find something else there.
-    if used && op != syntax.Op.Set && !place.is_id() {
+    if used && !place.is_id() && (op != syntax.Op.Set || l.runs_accessor(a, left)) {
         let result = l.keep(mut out, move value, "result")
         out.push(.Assign { target: move place, op: "=", value: result.clone() })
         return result

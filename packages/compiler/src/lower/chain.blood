@@ -183,6 +183,7 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
         .Member { object, name, .. } => {
             l.not_any(a, object)
             l.check_access(a, item.node)
+            if l.reads_super(a, item.node) { return l.super_get(a, mut out, item.node) }
             let whole = l.deleted(a, mut out, item.node, luau.prop(move base, name))
             l.mark_member(a, item.node, move whole)
         }
@@ -190,6 +191,7 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
             l.not_any(a, object)
             l.not_any(a, index)
             l.check_access(a, item.node)
+            if l.reads_super(a, item.node) { return l.super_get(a, mut out, item.node) }
             let before: Vec<luau.Stmt> = []
             let by = l.expr(a, mut before, index)
             let of = l.c.non_null(l.type_of(a, object))
@@ -208,7 +210,8 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
             let whole = l.deleted(a, mut out, item.node, luau.index(move from, l.array_index(l.type_of(a, object), l.type_of(a, index), move by)))
             l.mark_member(a, item.node, move whole)
         }
-        .Call { args, .. } => {
+        .Call { callee, args, .. } => {
+            l.check_unseen(a, callee, args)
             if item.access == item.node { l.plain_call(a, mut out, item.node, move base, args) } else { l.member_call(a, mut out, item.node, item.access, move base, args) }
         }
         _ => .None
@@ -224,8 +227,10 @@ priv fn is_position(index: luau.Expr) -> bool {
 priv fn is_deleted(a: syntax.Ast, id: u32) -> bool { a.nodes[a.parent(a.skip_up(id))].data is .Unary { op: .Delete, .. } }
 
 /// Writes `nil` when the access is what `delete` deletes.
-pub fn Lower.deleted(l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move whole: luau.Expr) -> luau.Expr {
+pub fn Lower.deleted(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move whole: luau.Expr) -> luau.Expr {
     if is_deleted(a, id) {
+        // Writing `nil` would call the setter.
+        if l.runs_accessor(a, id) { l.report(id, "Bloodmoon does not support `delete` of a getter or a setter") }
         out.push(.Assign { target: move whole, op: "=", value: .Nil })
         return .None
     }

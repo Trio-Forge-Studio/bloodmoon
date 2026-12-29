@@ -45,8 +45,15 @@ pub fn Filling.done(move table: Filling) -> luau.Expr {
 
 pub fn Lower.object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, props: Vec<u32>) -> luau.Expr {
     let table = Filling { name: "object" }
+    let held = Held {}
     l.check_places(a, props)
     for p in props {
+        if a.is_getter(p) is .Some(is_get) {
+            l.check_getter_entry(a, p, is_get)
+            l.literal_accessor(a, mut out, mut table, mut held, p, is_get)
+            continue
+        }
+        if held.len() > 0 { l.check_after_accessor(a, p) }
         l.check_entry(a, p)
         match a.nodes[p].data {
             .Prop { key, .. } | .MethodDef { key, .. } => if a.is_private_name(key) { l.refuse(key, rbxts.NO_PRIVATE_IDENTIFIER) }
@@ -60,6 +67,7 @@ pub fn Lower.object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, props:
             _ => {}
         }
     }
+    if held.len() > 0 { return l.with_accessors(move table, move held) }
     table.done()
 }
 
@@ -97,7 +105,8 @@ pub fn Lower.spread_object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
     let ty = l.type_of(a, expr)
     l.refuse_macro_spread(a, node, ty)
     let whole = l.is_object(ty) && !l.may_be_no_table(ty)
-    if whole && table.kept is .None && table.fields.len() == 0 {
+    // `table.clone` would leave the getters of an object literal behind, which a loop asks.
+    if whole && table.kept is .None && table.fields.len() == 0 && !l.has_accessors(a, ty, true) {
         let source = l.expr(a, mut out, expr)
         let copy = l.keep(mut out, luau.lib_call("table", "clone", [move source]), table.name)
         // A class instance's metatable must not come along.

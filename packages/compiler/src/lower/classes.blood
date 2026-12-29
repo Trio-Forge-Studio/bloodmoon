@@ -37,13 +37,18 @@ pub fn Lower.class(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
     l.class_ids.insert(id, own.clone())
     if !l.hoisted.contains(sym) { out.push(.Local { names: [result.clone()], values: [] }) }
     let body: Vec<luau.Stmt> = []
+    let answers = l.class_has_accessors(a, id, false)
+    let answers_statically = l.class_has_accessors(a, id, true)
     l.class_table(a, mut body, id, own, inner_name)
-    l.constructor(a, mut body, id, own)
+    l.constructor(a, mut body, id, own, answers)
     for m in members { l.check_member(a, id, m) }
     let keys: Map<u32, luau.Expr> = Map.new()
+    let tables = l.accessor_tables(a, mut body, members)
     for m in members {
         if a.nodes[m].data is .CMethod { .. } { l.method(a, mut body, id, m, own, mut keys) }
+        if a.nodes[m].data is .Accessor { .. } { l.class_accessor(a, mut body, m, tables) }
     }
+    l.install_accessors(mut body, own, move tables, answers, answers_statically)
     let instance = l.c.instance_of(a, sym)
     if l.c.prop(a, instance, "toString") is .Some(p) && check.is_one_method(a, p) {
         body.push(.Func { name: own.clone(), method: .Some("__tostring"), is_local: false, params: [], varargs: false, body: [
@@ -60,7 +65,7 @@ pub fn Lower.class(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
                 if a.is_private_name(key) {
                     l.refuse(m, rbxts.NO_PRIVATE_IDENTIFIER)
                 } else if init is .Some(value) {
-                    l.field(a, mut body, own, key, value)
+                    l.field(a, mut body, own, key, value, answers_statically)
                 }
             }
             _ => {}
@@ -108,10 +113,16 @@ priv fn Lower.class_table(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
     ] })
 }
 
-priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, own: luau.Expr) {
+/// `answers` when the instances of the class have getters or setters, so that its fields are written past them.
+priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, own: luau.Expr, answers: bool) {
     let .Class { base, members, .. } = a.nodes[id].data else { return }
     let code: Vec<luau.Stmt> = []
     let me = luau.name("self")
+    // Some class may extend this one without the compiler seeing what that has, as one that a function makes.
+    if answers && !l.base_has_accessors(a, id, false) {
+        let helper = l.hidden_helper()
+        code.push(.Call(luau.call(move helper, [me.clone()])))
+    }
     let made = for m in members {
         if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(_), .. } { break Option.Some(func) }
     } else {
@@ -123,7 +134,7 @@ priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
         let given: Vec<luau.Stmt> = []
         head = l.params(a, func, mut given)
         let set: Vec<luau.Stmt> = []
-        if base is .None { l.fields(a, mut set, members) }
+        if base is .None { l.fields(a, mut set, members, answers) }
         if l.fields_first(a, id, func, set, given) { code.append_move(std.mem.take(mut set)) }
         code.append_move(move given)
         // Fields are set once `super(...)` has run.
@@ -136,15 +147,20 @@ priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
         code.append_move(l.statements(a, body, ordered.slice(0, cut)))
         for p in params {
             if a.nodes[p].data is .Param { name, is_prop: true, .. } && a.nodes[name].data is .Ident(text) {
-                code.push(.Assign { target: luau.prop(me.clone(), text), op: "=", value: l.declared(a, name) })
+                if answers {
+                    let define = l.define_helper()
+                    code.push(.Call(luau.call(move define, [me.clone(), luau.string(text), l.declared(a, name)])))
+                } else {
+                    code.push(.Assign { target: luau.prop(me.clone(), text), op: "=", value: l.declared(a, name) })
+                }
             }
         }
-        if base is .Some(_) { l.fields(a, mut code, members) }
+        if base is .Some(_) { l.fields(a, mut code, members, answers) }
         code.append_move(move set)
         code.append_move(l.statements(a, body, ordered.slice(cut, ordered.len())))
     } else {
         if base is .Some(_) { code.push(.Call(luau.call(luau.prop(luau.name("super"), "constructor"), [me.clone(), .VarArgs]))) }
-        l.fields(a, mut code, members)
+        l.fields(a, mut code, members, answers)
     }
     out.push(.Func { name: own.clone(), method: .Some("constructor"), is_local: false, params: head.0.clone(), varargs: head.1, body: move code })
 }
@@ -162,21 +178,27 @@ pub fn Lower.private_value(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
 }
 
 /// Sets the fields every instance starts with.
-priv fn Lower.fields(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, members: Vec<u32>) {
+priv fn Lower.fields(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, members: Vec<u32>, answers: bool) {
     for m in members {
         if a.nodes[m].data is .CField { key, mods, .. } && !mods.is_static && a.is_private_name(key) {
             // roblox-ts points at the class.
             l.refuse(a.parent(m), rbxts.NO_PRIVATE_IDENTIFIER)
             continue
         }
-        if a.nodes[m].data is .CField { key, init: .Some(value), mods, .. } && !mods.is_static { l.field(a, mut out, luau.name("self"), key, value) }
+        if a.nodes[m].data is .CField { key, init: .Some(value), mods, .. } && !mods.is_static { l.field(a, mut out, luau.name("self"), key, value, answers) }
     }
 }
 
-priv fn Lower.field(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, base: luau.Expr, key: u32, value: u32) {
+/// `past` where the field must not be asked of a setter: JavaScript gives the object a property of its own.
+priv fn Lower.field(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, base: luau.Expr, key: u32, value: u32, past: bool) {
     let name = l.key(a, mut out, key)
     let held = l.expr(a, mut out, value)
-    out.push(.Assign { target: luau.index(base.clone(), move name), op: "=", value: move held })
+    if past {
+        let define = l.define_helper()
+        out.push(.Call(luau.call(move define, [base.clone(), move name, move held])))
+    } else {
+        out.push(.Assign { target: luau.index(base.clone(), move name), op: "=", value: move held })
+    }
 }
 
 /// The name a member is written with, when it is a plain one.
@@ -211,7 +233,7 @@ priv fn Lower.check_member(mut l: Lower, a: syntax.Ast, id: u32, m: u32) {
         l.refuse(key, rbxts.reserved_member(name))
     }
     l.check_bases(a, id, m, key)
-    if a.nodes[m].data is .Accessor { .. } { l.refuse(m, rbxts.NO_GETTER_SETTER) }
+    l.check_class_accessor(a, id, m)
 }
 
 /// Checks that a member is a method where what the class derives from has one, and not where not.
@@ -285,6 +307,8 @@ pub fn Lower.this_value(l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
 pub fn Lower.super_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, callee: u32, args: Vec<u32>) -> luau.Expr {
     let from = luau.name("super")
     let func = match a.nodes[callee].data {
+        // What a getter of `super` gives is called with `this`, as any method is.
+        .Member { .. } | .Index { .. } if l.is_super_accessor(a, callee) => l.super_get(a, mut out, callee)
         .Member { name, .. } => luau.prop(move from, name)
         .Index { index, .. } => luau.index(move from, l.expr(a, mut out, index))
         _ => luau.prop(move from, "constructor")

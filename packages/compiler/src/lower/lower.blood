@@ -69,6 +69,8 @@ pub struct Lower {
     pub shapes: Shapes = Shapes {}
     /// The checks for `is` that stand at the top of the file.
     pub checks: Checks = Checks {}
+    /// The functions for getters and setters that the file calls.
+    pub accessors: AccessorUse = AccessorUse {}
 }
 
 /// The uses of the variables of one file, as a list for each symbol.
@@ -147,6 +149,7 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.elements = ElementUse {}
     l.shapes = Shapes {}
     l.checks = Checks {}
+    l.accessors = AccessorUse {}
 }
 
 /// The Luau for file `at` of `a`.
@@ -184,6 +187,7 @@ pub fn Lower.tree(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Tr
 priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
     out.push(.Comment(HEADER.clone()))
     if l.uses_runtime { out.push(runtime_import(l.place.runtime)) }
+    out.append_move(l.accessor_functions())
     if l.kit.places.table is .Some(table) { out.push(.Local { names: [table.clone()], values: [.Table([])] }) }
     out.append_cloned(l.kit.imports)
     out.append_move(l.buffer_code())
@@ -774,6 +778,18 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
             l.not_any(a, expr)
             let slot = l.slot(a, mut out, expr, true)
             let op = if up { "+=" } else { "-=" }
+            // A getter runs once here, and the setter once.
+            if l.runs_accessor(a, expr) {
+                let by = if up { "+" } else { "-" }
+                if prefix {
+                    let value = l.keep(mut out, luau.binary(slot.clone(), by, luau.number(1)), "value")
+                    out.push(.Assign { target: move slot, op: "=", value: value.clone() })
+                    return value
+                }
+                let old = l.keep(mut out, slot.clone(), "original")
+                out.push(.Assign { target: move slot, op: "=", value: luau.binary(old.clone(), by, luau.number(1)) })
+                return old
+            }
             if prefix {
                 out.push(.Assign { target: slot.clone(), op: op.clone(), value: luau.number(1) })
                 return slot
@@ -794,7 +810,11 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
             let x = luau.take(mut sides[0])
             let y = luau.take(mut sides[1])
             if op is .InstanceOf { return l.instance_test(a, id, right, move x, move y) }
-            if op == syntax.Op.In { return l.is_in(mut out, move x, l.type_of(a, left), move y, l.type_of(a, right)) }
+            if op == syntax.Op.In {
+                // `obj["x"] ~= nil` would run the getter, and say no for one that gives nothing.
+                if l.asks_accessor(a, left, right) { return luau.call(l.has_helper(), [move x, move y]) }
+                return l.is_in(mut out, move x, l.type_of(a, left), move y, l.type_of(a, right))
+            }
             l.operator(mut out, move x, l.type_of(a, left), op, move y, l.type_of(a, right))
         }
         .Assign { op, left, right } => {
