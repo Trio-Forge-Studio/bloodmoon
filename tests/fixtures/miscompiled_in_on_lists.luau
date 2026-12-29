@@ -1,5 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- `in` asks a list for its place as it stands in Luau, where the first is 1.
+-- `in` asks a list for its places as JavaScript counts them, from 0.
 local pick = function(value)
 	return value
 end
