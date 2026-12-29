@@ -98,5 +98,6 @@ With an error in the game:
 | `search-from` | `indexOf` and `includes` from a negative place, one beyond all numbers of a list such as `1e21`, or `NaN` | |
 | `nan-key` | `NaN` as a key: `map.set(0 / 0, 7)`, `set.add` | `miscompiled_nan_key` |
 | `made-list-size` | `size()` of an interface that is made from a list's type and declares it anew, `interface List extends Omit<number[], "push"> { size(): number }` | `miscompiled_size_of_made_list` |
+| `list-as-smaller-type` | A method of a list, a text, a map or a set, called behind a type that asks for only that method: `<T extends { size(): number }>(value: T) => value.size()`, or `const p: { push(value: number): number } = list`. Luau's tables have no such methods, and nothing there says that it is a list. Until it is repaired, ask for the list itself, `readonly number[]` | `miscompiled_list_as_smaller_type` |
 
 Rare, and later: `tagged-escapes`, `\65` and `\8` in a tagged template (`templates_tagged_escapes`).
