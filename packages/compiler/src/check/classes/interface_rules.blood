@@ -180,33 +180,6 @@ pub fn Checker.straight_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u3
     out
 }
 
-/// Whether `ty` is a type parameter whose bound is the interface `sym`, or one that leads there. As a base of `sym` it
-/// gives it nothing: `interface B<S extends B<S>> extends S {}`.
-pub fn Checker.is_bound_by(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32) -> bool {
-    if !(c.t.kinds[ty] is .Param { .. }) { return false }
-    let at = ty
-    // What bounds a parameter may be another one, but never itself: that is a circle, and no bound.
-    while c.t.kinds[at] is .Param { .. } { at = c.bound(a, at) ?? { return false } }
-    for up in c.t.heads(at) {
-        let seen: Set<u32> = Set.new()
-        if up == sym || c.reaches_back(a, up, sym, mut seen) { return true }
-    }
-    false
-}
-
-/// The same from the interface `at`, by what it extends and by what bounds that.
-priv fn Checker.reaches_back(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mut seen: Set<u32>) -> bool {
-    if !(c.b.syms[at].kind is .Interface) || !seen.insert(at) { return false }
-    for base in c.listed_bases(a, at) {
-        let from = base
-        while c.t.kinds[from] is .Param { .. } { from = c.bound(a, from) ?? { break } }
-        for up in c.t.heads(from) {
-            if up == sym || c.reaches_back(a, up, sym, mut seen) { return true }
-        }
-    }
-    false
-}
-
 /// Whether an interface can extend `ty`.
 pub fn Checker.can_be_base(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let kind = c.t.kinds[ty].clone()
@@ -271,9 +244,10 @@ priv fn Checker.extends_right(mut c: Checker, a: syntax.Ast, sym: u32, name: u32
     let this = c.self_type(a, sym)
     let .Ref { args, .. } = c.t.kinds[own].clone() else { return false }
     let bases = [b for b in c.bases_of(a, sym, args) if !c.t.is_any(b) && c.can_be_base(a, b)]
-    // It has to fit those too that give it nothing.
-    for b in c.listed_bases(a, sym) {
-        if c.is_bound_by(a, b, sym) { bases.push(b) }
+    let listed = c.listed_bases(a, sym)
+    if listed.any({ b => c.t.is_open_base(b) }) {
+        // It has to fit a type parameter as it is written, also one that leads back to it.
+        bases = [b for b in listed if bases.contains(b) || (c.t.is_open_base(b) && c.can_be_base(a, b))]
     }
     if !c.bases_agree(a, sym, name, bases) { return false }
     for base in bases {
@@ -282,7 +256,7 @@ priv fn Checker.extends_right(mut c: Checker, a: syntax.Ast, sym: u32, name: u32
             continue
         }
         // What a type parameter stands for may have more than its bound.
-        if !(c.t.kinds[base] is .Param { .. }) && c.fits_as_this(a, this, base) { continue }
+        if !c.t.is_open_base(base) && c.fits_as_this(a, this, base) { continue }
         if c.assignable(a, own, base) {
             // What the base says of `this` holds for everything that extends this one too.
             for want in c.gather(a, base, this, true) {

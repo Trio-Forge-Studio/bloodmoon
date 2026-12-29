@@ -162,6 +162,17 @@ local function talk()
 		return #list + held.x + (if cond() then coroutine.yield("j") else 0)
 	end)
 end
+-- Answers it until it ends.
+local function answered(answers)
+	local asked = talk()
+	local step = asked.next(0)
+	for _, n in answers do
+		if not step.done then
+			step = asked.next(n)
+		end
+	end
+	return step.value
+end
 -- Reading one.
 local function read()
 	local out = {}
@@ -278,5 +289,6 @@ end
 return {
 	count = count,
 	talk = talk,
+	answered = answered,
 	read = read,
 }

@@ -29,6 +29,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `decorator-gets-class` | The decorator of a member | Is given the prototype | Is given the class | A class is one table | `classes_decorated_exports` |
 | `cast-to-method` | A function that only a cast makes a method, `{ buy: (n: number) => n } as unknown as Shop`, where `Shop` declares `buy(n: number): number` | Is given `n` | Is given the object first | The declared type decides between `:` and `.`, since the tables of Luau and Roblox need both. Without the cast it doesn't build. Declare it as a property: `buy: (n: number) => number` | `differs_cast_to_method`, `roblox_contracts` |
 | `filled-array` | `new Array(3, 0)` | `[3, 0]` | `[0, 0, 0]` | The types say so: a length and a value, as `table.create` has it | `differs_no_holes` |
+| `not-its-type` | A value that is something else than its type says: after a wrong cast, from `any`, or from a variable of all files that another file assigns after it was tested | Asks the value itself in `if (y)`, `!y`, `a \|\| b` and `a + b` | Goes by the type: `0` behind the type `string` counts as true, and `0 + 1` behind it is `"01"` | To ask what each value is would cost time at each such place. Test the value again after the call, or keep it in a `const` before | `differs_not_its_type`, and the case "a variable for all is assigned in another file than its own" of the project `globals` |
 | `tables-as-text` | A list, an object or a function in a text, `` `${list}` `` | `1,2`, `[object Object]`, its code | `table: 0x…`, `function: 0x…` | It is Luau's own `tostring` | `differs_tables_as_text`, `collections_new` |
 | `spread-of-text` | A text that the types only know as `unknown` or `{}`, spread into an object, `{ ...value }` | Gives a field for each letter | Gives nothing | TypeScript refuses it for what it knows as a text, and to look for one at each spread costs time | `spread_no_table` |
 | `spread-of-maps` | A list, a map or a set spread into an object, `{ ...scores }` and `<Frame {...scores} />`, also where the type only says that it can be one: in a union or an intersection, by the bound of a type parameter, or by what an interface extends | Gives the places of a list as `0`, `1`, …, and nothing of a map or a set | An error at the build | Its entries are the fields of a table, so they would all become fields of the object. roblox-ts refuses it too, but takes `T extends Map<string, number>`, `{ kind: string } & Map<string, number>` and `interface Scores extends Map<string, number> {}` | `spread_macros`, of `tests/fixtures/refused/` |
@@ -63,7 +64,8 @@ Without an error in the game:
 | `component-as-text` | `<_Host />` and `<é />` are taken for elements of Roblox | `jsx_elements`, `jsx_letters` |
 | `generator-not-closed` | A generator that is not gone through to its end stays where it was: what its `finally` holds never runs. So it is after a `break`, a `return` or an error in a loop, and after an array pattern | `generator_not_closed` |
 | `replaced-method` | A method of a list, a map, a set or a text that the program replaces, `list.push = f`, is still the library's where it is called | `macro_replaced` |
-| `array-like-from-0` | `like[0]` of an `ArrayLike` gives nothing, and `like[1]` what stands first. So it is with a list behind `Pick<number[], number>`, which has nothing left that only a list has. `Pick<number[], number \| "isEmpty">` is right | `miscompiled_array_like`, `collections_arrays` |
+| `array-like-from-0` | `like[0]` of an `ArrayLike` gives nothing, and `like[1]` what stands first. So it is with a list behind `Pick<number[], number>`, which has nothing left that only a list has. `Pick<number[], number \| "isEmpty">` is right. And so it is with a list or a tuple that is handed to a type with numbers for its fields, `const plain: { 0: number; 1: string } = pair` or `{ [place: number]: number }` | `miscompiled_array_like`, `miscompiled_tuple_as_object`, `collections_arrays` |
+| `in-on-lists` | `0 in list` asks for the place before the first, so it is false, and `list.size() in list` is true. `"0" in list` is always false | `miscompiled_in_on_lists` |
 | `enum-member-name` | A member of an enum under its bare name, `B = f(A)`, is nothing where the value is worked out when the program runs | `miscompiled_enum_members`, `enums_more` |
 | `target-twice` | `(f().n)++`, with the target in parentheses and its value used, calls `f` twice. So do `++(f().n)` and `--` | `miscompiled_target_twice`, `effects_assign` |
 | `join-with-space` | `[2, 3].join()`, without a text, gives `"2, 3"` and not `"2,3"`. It stays until a version that may break code, since programs have built on it. Write `join(",")` | `arrays`, `mixed`, `collections_arrays` |
@@ -95,13 +97,6 @@ With an error in the game:
 | `called-above` | A function called above its line | `miscompiled_early`, `async_functions`, `exports_function`, `more`, `tuple_checks` |
 | `search-from` | `indexOf` and `includes` from a negative place, one beyond all numbers of a list such as `1e21`, or `NaN` | |
 | `nan-key` | `NaN` as a key: `map.set(0 / 0, 7)`, `set.add` | `miscompiled_nan_key` |
-| `static-super` | A method that uses `this`, called through `super` in the value of a static field, `static start = super.read()` | `miscompiled_static_super` |
 | `made-list-size` | `size()` of an interface that is made from a list's type and declares it anew, `interface List extends Omit<number[], "push"> { size(): number }` | `miscompiled_size_of_made_list` |
-
-The file does not load:
-
-| Name | What | Test |
-|---|---|---|
-| `brace-in-text` | A value in a template that begins with a table, `${new Set<number>() !== undefined}` | `miscompiled_brace_in_text` |
 
 Rare, and later: `tagged-escapes`, `\65` and `\8` in a tagged template (`templates_tagged_escapes`).

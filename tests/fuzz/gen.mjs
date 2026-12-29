@@ -157,6 +157,8 @@ export function program(seed, options = {}) {
 		}
 		return CALLS[type] ? `${CALLS[type]}()` : `fo().f`;
 	};
+	/** The place of a list that is read or written: with `options.there` most often the first, which most lists have. */
+	const index = d => (options.there && chance(options.there) ? "0" : e("num", d));
 	const args = d => Array.from({ length: int(4) }, () => e(pick(TYPES), d)).join(", ");
 
 	/** An access to member `name` of an object, by `?.` when it may be missing. */
@@ -194,7 +196,7 @@ export function program(seed, options = {}) {
 		const choices = [];
 		if (names.length > 0) choices.push([6, () => pick(names)]);
 		if (field) choices.push([2, () => `${e("obj", d, CALL)}${chance(0.2) ? `["${field}"]` : `.${field}`}`]);
-		if (type === "num") choices.push([2, () => `${e("arr", d, CALL)}[${e("num", d)}]`]);
+		if (type === "num") choices.push([2, () => `${e("arr", d, CALL)}[${index(d)}]`]);
 		if (choices.length === 0) return undefined;
 		const text = weigh(choices);
 		return chance(0.04) ? `(${text})` : text;
@@ -242,8 +244,8 @@ export function program(seed, options = {}) {
 			case "num": return [pick(NUMBERS), ATOM];
 			case "str": return [pick(STRINGS), ATOM];
 			case "bool": return [pick(["true", "false"]), ATOM];
-			case "arr": return [pick(["[]", "[1]", "[1, 2, 3]"]), ATOM];
-			case "strs": return [pick(["[]", "['a']", "['a', \"b\"]"]), ATOM];
+			case "arr": return [pick(options.there ? ["[1]", "[1, 2, 3]"] : ["[]", "[1]", "[1, 2, 3]"]), ATOM];
+			case "strs": return [pick(options.there ? ["['a']", "['a', \"b\"]"] : ["[]", "['a']", "['a', \"b\"]"]), ATOM];
 			case "fun": return [pick(["(x: number) => x", "(x: number) => x + 1", "() => 1"]), ASSIGN];
 			case "either": return literal(pick(["num", "str"]));
 			case "obj": return ["fo()", CALL];
@@ -330,7 +332,7 @@ export function program(seed, options = {}) {
 				return [`${pick(["-", "-", "~"])}${mine < UNARY || inner.startsWith("-") ? `(${inner})` : inner}`, UNARY];
 			}],
 			[4, () => step(d)],
-			[1.5, () => [`${e("arr", d, CALL)}[${e("num", d)}]`, CALL]],
+			[1.5, () => [`${e("arr", d, CALL)}[${index(d)}]`, CALL]],
 			[1.5, () => [`${e("obj", d, CALL)}.n`, CALL]],
 			[1.5, () => [`${e("obj", d, CALL)}${pick([".f", ".m", "['m']", "[\"f\"]"])}(${e("num", d)})`, CALL]],
 			[1, () => [`${e("fun", d, CALL)}(${e("num", d)})`, CALL]],
@@ -341,7 +343,7 @@ export function program(seed, options = {}) {
 			[0.4, () => [`${e("arr", d, CALL)}.findIndex(${callback(d, EACH, "bool")})`, CALL]],
 			[0.5, () => [`${e("str", d, CALL)}.size()`, CALL]],
 			[0.4, () => [`${e(pick(["objs", "bools", "strs"]), d, CALL)}.size()`, CALL]],
-			[0.5, () => [`${e("objs", d, CALL)}[${e("num", d)}].n`, CALL]],
+			[0.5, () => [`${e("objs", d, CALL)}[${index(d)}].n`, CALL]],
 			[0.5, () => [`${e(pick(["map", "set"]), d, CALL)}.size()`, CALL]],
 			[0.4, () => expr("en", d - 1)],
 			[0.8, () => [`${e("inst", d, CALL)}${pick([".n", ".n", "[\"n\"]"])}`, CALL]],
@@ -370,7 +372,7 @@ export function program(seed, options = {}) {
 			])}`, CALL]],
 			[0.5, () => [`tostring(${e(pick(TYPES), d)})`, CALL]],
 			[0.5, () => [`typeOf(${e(pick(TYPES), d)})`, CALL]],
-			[0.5, () => [`${e("strs", d, CALL)}[${e("num", d)}]`, CALL]],
+			[0.5, () => [`${e("strs", d, CALL)}[${index(d)}]`, CALL]],
 			[0.3, () => [`${e("obj", d, CALL)}[${e("num", d)}]`, CALL]],
 			[0.4, () => [`E[${e("en", d)}]`, CALL]],
 			[0.3, () => [`ft(${args(d)})[1]`, CALL]],
@@ -378,7 +380,7 @@ export function program(seed, options = {}) {
 		bool: d => [
 			[4, () => binary(pick(["num", "str"]), d, REL, pick(["<", ">", "<=", ">="]))],
 			[4, () => binary(pick(TYPES), d, EQ, pick(["===", "!=="]))],
-			[0.7, () => [`${e("bools", d, CALL)}[${e("num", d)}]`, CALL]],
+			[0.7, () => [`${e("bools", d, CALL)}[${index(d)}]`, CALL]],
 			[0.4, () => [`"${pick(["n", "s", "o"])}" in ${e("obj", d, SHIFT)}`, REL]],
 			[0.4, () => [`${e("objs", d, CALL)}.${pick(["every", "some"])}(${callback(d, ["obj", "num", "objs"], pick(["bool", "obj?", "num?"].slice(0, 1)))})`, CALL]],
 			[2, () => {
@@ -413,7 +415,7 @@ export function program(seed, options = {}) {
 			[0.7, () => [`${e("arr", d, CALL)}.map(${callback(d, EACH, "obj")})`, CALL]],
 		],
 		bools: d => [[3, () => list("bool", d)], [1, () => [`${e("arr", d, CALL)}.map(${callback(d, EACH, "bool")})`, CALL]]],
-		obj: d => [[3, () => object(d)], [1, () => [`${e("objs", d, CALL)}[${e("num", d)}]`, CALL]], [1, () => [`${e("obj", d, CALL)}.o!`, CALL]]],
+		obj: d => [[3, () => object(d)], [1, () => [`${e("objs", d, CALL)}[${index(d)}]`, CALL]], [1, () => [`${e("obj", d, CALL)}.o!`, CALL]]],
 		arr: d => [
 			[4, () => list("num", d)],
 			[0.5, () => [`[...${e("set", d)}]`, ATOM]],
@@ -506,7 +508,11 @@ export function program(seed, options = {}) {
 				const maybe = chance(0.3) ? `${e("obj?", d, CALL)}?.xs` : e("arr", d, CALL);
 				return [`${maybe}.${weigh([
 					[3, () => pick(["pop()", "shift()", "clear()", "sort()", "size()", "isEmpty()"])],
-					[3, () => `${pick(["push", "unshift", "insert"])}(${e("num", d)}, ${e("num", d)})`],
+					[3, () => {
+						const what = pick(["push", "unshift", "insert"]);
+						// JavaScript has no `insert`, so there is nothing to say of one past the end.
+						return `${what}(${options.there && what === "insert" ? "0" : e("num", d)}, ${e("num", d)})`;
+					}],
 					[2, () => `${pick(["remove", "unorderedRemove", "push"])}(${e("num", d)})`],
 					[2, () => `forEach(${callback(d, EACH, pick(["num", "bool", "str?"]))})`],
 					[1, () => `map(${callback(d, EACH, "num")})`],
