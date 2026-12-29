@@ -95,11 +95,11 @@ export function viewed() {
 	for (const key of map.keys()) keys.push(key);
 	let total = 0;
 	for (const value of map.values()) total += value;
-	const pairs = new Array<string>();
-	for (const [key, value] of map.entries()) pairs.push(`${key}=${value}`);
-	for (const pair of map.entries()) pairs.push(`${pair[0]}+${pair[1]}`);
-	for (const [key] of map.entries()) pairs.push(key);
-	print(sorted(keys), total, sorted(pairs), reads);
+	const lines = new Array<string>();
+	for (const [key, value] of map.entries()) lines.push(`${key}=${value}`);
+	for (const pair of map.entries()) lines.push(`${pair[0]}+${pair[1]}`);
+	for (const [key] of map.entries()) lines.push(key);
+	print(sorted(keys), total, sorted(lines), reads);
 	const seen = new Array<number>();
 	for (const value of set.keys()) seen.push(value);
 	for (const value of set.values()) seen.push(value + 3);
@@ -120,6 +120,11 @@ function found(map: Map<string, number>, price: number): string | undefined {
 	return undefined;
 }
 
+function doubling(): (value: number) => number {
+	reads += 1;
+	return (value) => value * 2;
+}
+
 function count(...all: string[]): number {
 	return all.size();
 }
@@ -131,9 +136,12 @@ export function listed() {
 	print(sorted([...prices().keys(), "fig"]), reads);
 	print(count(...map.keys()), count(...new Set<string>().values()));
 	print(sorted(Array.from(map.keys())), ordered(Array.from(map.values(), (value) => value * 2)));
-	print(ordered(Array.from(set)), ordered(Array.from(set.keys(), (value, at) => value * 10 + at - at)));
+	// The type is named: our checker does not infer it from a set that has `symmetricDifference`, as TypeScript does.
+	print(ordered(Array.from<number>(set)), ordered(Array.from(set.keys(), (value, at) => value * 10 + at - at)));
 	print(ordered(Array.from(map.keys(), (_, at) => at)));
 	print(Array.from(map).size(), [...set.entries()].size(), [...map.entries()].size());
+	// The function is worked out once, after the source.
+	print(ordered(Array.from(map.values(), doubling())), reads);
 }
 
 export function changed() {
