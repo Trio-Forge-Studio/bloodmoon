@@ -107,6 +107,9 @@ function check(program, env, keep) {
  */
 const GAMES = 40;
 
+/** How long the program with counters may take for one file of refused programs, in milliseconds. Each takes a second at most. */
+const LATE = 60_000;
+
 /**
  * Runs `program`, which counts, over what it is to learn from. What the games count goes to `games`, and `aside`
  * is for counts nobody needs.
@@ -115,23 +118,24 @@ function train(program, aside, into, games) {
 	fs.mkdirSync(into, { recursive: true });
 	const compile = (words, ends, options) => {
 		const done = ask(program, words, options);
-		if (done.error || (ends && !ends.includes(done.status))) throw new Error(`the program with counters ended with ${done.status ?? done.signal ?? done.error} on ${words.join(" ")}: ${done.stderr?.slice(0, 500)}`);
+		const isLate = options?.timeout !== undefined && done.error?.code === "ETIMEDOUT";
+		if ((done.error && !isLate) || (ends && !ends.includes(done.status))) throw new Error(`the program with counters ended with ${done.status ?? done.signal ?? done.error} on ${words.join(" ")}: ${done.stderr?.slice(0, 500)}`);
 		return done;
 	};
 	const sources = dir => fs.readdirSync(path.join(root, dir)).filter(f => f.endsWith(".ts") && !f.endsWith(".d.ts")).sort().map(f => `${dir}/${f}`);
 	// Some fixtures are only compiled in part as yet, and `blood test` says which.
-	const lone = (f, ends) => compile(["--project", "tests/reference/roblox-ts", f, "-o", path.join(into, "out.luau")], ends);
+	const lone = (f, ends, options) => compile(["--project", "tests/reference/roblox-ts", f, "-o", path.join(into, "out.luau")], ends, options);
 	for (const f of sources("tests/fixtures")) lone(f, [0, 1]);
 	// These hold many small programs, which `blood test` compiles one by one. Here they are one
-	// program with every name declared many times. A crash on it, 101 or a signal, is worth a line, but it
+	// program with every name declared many times. A crash on it, 101 or a signal, or no end within LATE, is worth a line, but it
 	// is `blood test` that says whether the compiler is right. More than two are no longer the odd program
 	// that nobody writes: then this one was built wrongly.
 	const crashed = [];
 	for (const f of sources("tests/fixtures/refused")) {
-		const done = lone(f);
+		const done = lone(f, undefined, { timeout: LATE });
 		if ([0, 1].includes(done.status)) continue;
 		crashed.push(f);
-		console.error(`release: NOTHING LEARNED from ${f}, taken as one program, as it ended with ${done.status ?? done.signal}: ${done.stderr.split("\n")[0]}`);
+		console.error(`release: NOTHING LEARNED from ${f}, taken as one program, as it ${done.error ? `had not ended after ${LATE / 1000} s` : `ended with ${done.status ?? done.signal}`}: ${done.stderr.split("\n")[0]}`);
 	}
 	if (crashed.length > 0) console.error(`release: ${crashed.length} of the refused files passed over, two at most`);
 	if (crashed.length > 2) throw new Error(`the program with counters crashed on ${crashed.join(", ")}`);

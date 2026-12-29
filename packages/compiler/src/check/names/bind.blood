@@ -1,0 +1,788 @@
+// Translated from TypeScript's binder.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+@derive(Copy, Eq)
+pub enum SymKind {
+    Const
+    Let
+    Param
+    /// What a `catch` names.
+    Caught
+    Func
+    Interface
+    Alias
+    TypeParam
+    Enum
+    ConstEnum
+    EnumMember
+    /// In both namespaces: the constructor and the type of its instances.
+    Class
+    Namespace
+    ImportAlias
+    /// A name a file imports; `Bound.targets` says what it means.
+    Import
+    /// All that a file exports, for `import * as name`.
+    Module
+}
+
+/// One name, in either the value or the type namespace.
+pub struct Symbol {
+    pub name: str
+    pub kind: SymKind
+    /// The nodes that declare it: several for overloads and merged interfaces.
+    pub decls: Vec<u32>
+    pub exported: bool
+    /// The namespace that exports it, or `NO_SYM`.
+    pub home: u32
+    /// Something assigns it after its declaration.
+    pub assigned: bool
+    pub lib: bool
+}
+
+/// What a name means where it stands.
+@derive(Copy)
+pub struct Way {
+    pub sym: u32
+    /// What has the name there: `sym`, or an alias of it.
+    pub hit: u32
+    /// Whether nothing nearer has the name. False in doubt.
+    pub is_nearest: bool
+}
+
+/// `Bound.of` for a node that names nothing.
+pub const NO_SYM: u32 = 4294967295
+
+/// Every name in the program resolved to the symbol it means.
+pub struct Bound {
+    pub syms: Vec<Symbol>
+    /// By node id: what an identifier or a type name refers to.
+    pub of: Vec<u32>
+    pub diags: Vec<Diag>
+    /// By file: the names a module declares. Those of a global file are in `globals`. A checker
+    /// that only leads to Luau goes without them ([[Bound.forget_files]]), so only what binds, `dts/` and `lint/`
+    /// may ask here.
+    pub files: Vec<Scope>
+    pub globals: Scope
+    /// The symbol of the value `undefined`.
+    pub undefined: u32
+    /// The symbol of `globalThis`, whose members are the global names.
+    pub global_this: u32
+    /// The symbol of `arguments`, in every function.
+    pub arguments: u32
+    /// The first node of the program's own files. The library's come before it.
+    pub user: u32
+    /// Where the program's own files end. Other declarations can come after them.
+    pub past: u32
+    /// By symbol: the members of an enum, or what a namespace or a file exports. Read with `contents_of`.
+    priv members: Map<u32, Scope>
+    /// By namespace declaration: the names it keeps to itself, until they are resolved.
+    pub locals: Map<u32, Scope>
+    /// By JSX element or fragment: what its factories stand for.
+    pub jsx: Map<u32, JsxNames> = Map.new()
+    /// By symbol: what `import A = N.B` stands for.
+    pub aliases: Map<u32, Target>
+    /// By file: what it exports, and the symbol for all of it.
+    pub exports: Vec<Exports> = []
+    pub modules: Vec<u32> = []
+    /// By imported name: where it comes from, and what that turns out to mean.
+    pub imports: Map<u32, Remote> = Map.new()
+    /// What leads back to itself, once that is reported.
+    pub circled: Set<str> = Set.new()
+    pub targets: Map<u32, Meant> = Map.new()
+    /// By identifier: the imported name it uses. `of` has what that means.
+    pub uses: Map<u32, u32> = Map.new()
+    /// By type name: the `import A = B.C` it goes through.
+    pub ways: Map<u32, u32> = Map.new()
+    /// Names of generic aliases that another alias stands for, or a list of another file.
+    pub passed: Set<u32> = Set.new()
+    /// By file and name, with a line break between: a property of what the file's `export =` gives.
+    pub props: Map<str, u32> = Map.new()
+    /// By such a property: the symbol it is taken from.
+    pub part_of: Map<u32, u32> = Map.new()
+    /// Imported names that something uses as a value.
+    pub used: Set<u32> = Set.new()
+    /// Nodes that export by a list or an expression.
+    pub listed: Set<u32> = Set.new()
+    /// Each statement that adds to a module, and the file it adds to.
+    pub augmented: Vec<(u32, u32)> = []
+    /// The modules that files of global declarations declare, by name; see [[Bound.number_ambient]].
+    pub ambient: Map<str, u32> = Map.new()
+    /// Each such declaration, and the module it is of.
+    pub outside: Vec<(u32, u32)> = []
+    pub clashes: Vec<Clash> = []
+    /// The same for `import A = N.B`, by its statement.
+    pub alias_clashes: Vec<Clash> = []
+    /// Whether every alias that can be followed has been.
+    pub settled: bool = false
+    pub mixed: Vec<Mixed> = []
+    /// By alias of what is not there: the first name on its right, when nothing has it.
+    pub adrift: Map<u32, u32> = Map.new()
+    /// Those of them whose first name is a namespace, but no value.
+    pub barred: Set<u32> = Set.new()
+    /// By alias that cannot be followed: the one it waits for.
+    pub alias_waits: Map<u32, u32> = Map.new()
+    /// By name before a dot that is no namespace: the type of that name.
+    pub typed_spaces: Map<u32, u32> = Map.new()
+    /// By symbol: the first of its namespaces that leaves a table at run time.
+    pub tables: Map<u32, u32> = Map.new()
+    /// The namespaces roblox-ts refuses to merge.
+    pub unmerged: Set<u32> = Set.new()
+    /// The names of which something counts as another definition, though it leaves nothing at run time.
+    pub beside: Set<u32> = Set.new()
+    /// By class: the namespaces of its name that stand before it.
+    pub led_by: Map<u32, Vec<u32>> = Map.new()
+    /// By file: how many names were not found.
+    pub guesses: Map<u32, u64> = Map.new()
+    /// The files that are declarations of a package.
+    pub declares_only: Set<u32> = Set.new()
+    priv scopes: Vec<Scope>
+    /// What the class being read extends.
+    pub extending: Option<u32> = .None
+    /// How many names in brackets are being read, one in the other.
+    pub keys: u32 = 0
+    /// How many static members of classes are being read, one in the other.
+    pub fixed: u32 = 0
+    /// The function a declared class is as well.
+    pub called: Map<u32, u32> = Map.new()
+    /// By function: the assignments that declare its properties, and the function of each.
+    pub expandos: Map<u32, Vec<u32>> = Map.new()
+    pub expando_of: Map<u32, u32> = Map.new()
+    /// By namespace: the statement that TypeScript takes for its declaration in place of its own.
+    pub moved_spaces: Map<u32, u32> = Map.new()
+    /// The interfaces of modules that a value or a namespace of the same file shares its name with.
+    pub twofold: Set<u32> = Set.new()
+    /// Empty scopes to use again.
+    priv spare: Vec<Scope> = []
+    priv lib: bool
+    /// While the types around a function are read after its body's names: what they do not see.
+    pub facing: Option<Facing> = .None
+}
+
+/// A problem in the program, at a node.
+pub struct Diag {
+    pub node: u32
+    /// TypeScript's number for it, `syntax.RBXTS` or `syntax.OWN`.
+    pub code: u32
+    pub text: str
+    /// The bytes to point at, when that is not where `node` is.
+    pub span: Option<(u32, u32)> = .None
+}
+
+/// A problem with its place in the source.
+pub fn Diag.locate(d: Diag, a: syntax.Ast) -> syntax.Problem {
+    let place = d.span ?? (if d.code == syntax.RBXTS || d.code == syntax.OWN { (a.nodes[d.node].start, a.nodes[d.node].end) } else { a.error_span(d.node) })
+    syntax.Problem { file: a.file_of(d.node), start: place.0, end: place.1, code: d.code, text: d.text.clone() }
+}
+
+pub struct Scope {
+    pub values: Map<str, u32>
+    pub types: Map<str, u32>
+    /// What can stand before the `.` of a type name.
+    pub spaces: Map<str, u32>
+    /// The namespace whose body this is, or `NO_SYM`. Its exports are in `Bound.members`.
+    pub owner: u32 = NO_SYM
+    /// Everything declared here is exported.
+    pub ambient: bool = false
+    /// Unless a list says what is.
+    pub lists: bool = false
+    /// The names that another body of the namespace exports, but this one keeps for itself.
+    pub own: Set<str> = Set.new()
+}
+
+/// Whether `name` is a type the checker knows without a declaration. By the first letter: every type name in the
+/// program and its packages is asked about, and most begin with a capital.
+pub fn is_intrinsic(name: str) -> bool {
+    if name.len() == 0 { return false }
+    match name.byte(0) {
+        'a' => name == "any"
+        'b' => name == "boolean" || name == "bigint"
+        'd' => name == "defined"
+        'n' => name == "number" || name == "never"
+        'o' => name == "object"
+        's' => name == "string" || name == "symbol"
+        'u' => name == "undefined" || name == "unknown"
+        'v' => name == "void"
+        'N' => name == "NonNullable"
+        _ => false
+    }
+}
+
+/// Whether `name` is a type no declaration can replace.
+pub fn is_keyword_type(name: str) -> bool { is_intrinsic(name) && name != "defined" && name != "NonNullable" }
+
+/// Binds every file of `a`. All files declare their names before any is read, so a file
+/// can use what a later one declares.
+pub fn bind(a: syntax.Ast) -> Bound {
+    let b = Bound { syms: [], of: Vec.filled(a.nodes.len(), NO_SYM), diags: [], files: [], globals: Scope.new(), undefined: NO_SYM, global_this: NO_SYM, arguments: NO_SYM, user: a.nodes.len().to_u32(), past: 0, members: Map.new(), locals: Map.new(), aliases: Map.new(), scopes: [], lib: true }
+    for i in 0..a.files.len() {
+        let first = a.files[i].first
+        if a.files[i].origin == syntax.Origin.Module && first < b.user { b.user = first }
+        if a.files[i].origin == syntax.Origin.Module { b.past = a.files[i].root + 1 }
+        if a.files[i].origin == syntax.Origin.Package { let _ = b.declares_only.insert(i.to_u32()) }
+    }
+    b.push()
+    b.builtins(a)
+    b.number_ambient(a)
+    let order = a.in_program()
+    for _ in a.files { b.exports.push(Exports {}) }
+    // What every file sees comes first, whatever leads to it.
+    let first = [i for i in order if !has_own_names(a, i)]
+    for i in first { b.hoist_file(a, i) }
+    let modules = [i for i in order if has_own_names(a, i)]
+    for i in modules { b.hoist_file(a, i) }
+    // What modules add for every file comes after what such files say themselves.
+    for i in modules { b.hoist_globals(a, a.children(a.files[i].root)) }
+    b.fill_global_this()
+    b.declare_ambient(a)
+    b.augment(a)
+    b.declare_umd(a)
+    b.link(a)
+    b.open_augmented()
+    b.resolve_aliases(a)
+    b.check_alias_clashes()
+    b.settled = true
+    for i in 0..a.files.len() {
+        b.enter(a, i)
+        b.visit_all(a, a.children(a.files[i].root))
+        b.leave(a, i)
+    }
+    b.report_adrift(a)
+    b.use_roots(a)
+    b.note_twofold(a)
+    // Nothing is bound after this.
+    b.spare = []
+    b.locals = Map.new()
+    b
+}
+
+/// Forgets `files`, for a checker that is neither for `dts/` nor for `lint/`.
+pub fn Bound.forget_files(mut b: Bound) { b.files = [] }
+
+/// Declares the names of file `i`, and what it exports.
+priv fn Bound.hoist_file(mut b: Bound, a: syntax.Ast, i: u64) {
+    let stmts = a.children(a.files[i].root)
+    b.enter(a, i)
+    b.hoist(a, stmts)
+    if has_own_names(a, i) {
+        b.declare_imports(a, stmts)
+        b.note_lists(a, stmts)
+        // A declaration file that exports nothing by a list exports everything.
+        b.exports[i] = b.list_exports(a, stmts, a.files[i].origin is .Package && !lists_exports(a, stmts))
+        if a.files[i].origin == syntax.Origin.Module && !a.files[i].path.ends_with(".d.ts") { b.check_reserved(a, stmts) }
+    }
+    b.leave(a, i)
+}
+
+/// Notes the interfaces that share their name, now that every file has declared its own.
+priv fn Bound.note_twofold(mut b: Bound, a: syntax.Ast) {
+    let out: Set<u32> = Set.new()
+    for i in 0..a.files.len() {
+        for name in b.files[i].types.keys_view() {
+            let .Some(sym) = b.files[i].types.lookup(name) else { continue }
+            if !(b.syms[sym].kind is .Interface) || b.syms[sym].name != name || a.file_of(b.syms[sym].decls[0]) != i { continue }
+            if b.files[i].values.contains(name) || b.files[i].spaces.contains(name) { let _ = out.insert(sym) }
+        }
+    }
+    b.twofold = move out
+}
+
+/// Opens the scope of file `i`, with what it declared the last time.
+pub fn Bound.enter(mut b: Bound, a: syntax.Ast, i: u64) {
+    b.lib = !has_own_names(a, i)
+    if b.lib { return }
+    b.scopes.push(if i < b.files.len() { std.mem.replace(mut b.files[i], Scope.new()) } else { Scope.new() })
+}
+
+/// Closes the scope of file `i` and keeps it in `files`.
+pub fn Bound.leave(mut b: Bound, a: syntax.Ast, i: u64) {
+    while b.files.len() <= i { b.files.push(Scope.new()) }
+    if !has_own_names(a, i) { return }
+    b.files[i] = b.close()
+}
+
+pub fn Scope.new() -> Scope { Scope { values: Map.new(), types: Map.new(), spaces: Map.new() } }
+
+pub fn Bound.push(mut b: Bound) { b.scopes.push(b.spare.pop() ?? Scope.new()) }
+
+pub fn Bound.pop(mut b: Bound) {
+    let s = b.close()
+    // Most scopes hold a few names, so one that is done with serves again. A large one would
+    // take long to empty.
+    if s.values.len() + s.types.len() + s.spaces.len() > 8 { return }
+    s.values.clear()
+    s.types.clear()
+    s.spaces.clear()
+    s.owner = NO_SYM
+    s.ambient = false
+    s.lists = false
+    b.spare.push(move s)
+}
+
+/// Leaves the innermost scope and answers it.
+pub fn Bound.close(mut b: Bound) -> Scope { b.scopes.pop() ?? Scope.new() }
+
+/// The types declared in the innermost scope.
+pub fn Bound.innermost_types(b: Bound) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for name in b.scopes[b.scopes.len() - 1].types.keys_view() {
+        if b.scopes[b.scopes.len() - 1].types.lookup(name) is .Some(sym) { out.push(sym) }
+    }
+    out
+}
+
+pub fn Bound.report(mut b: Bound, node: u32, code: u32, move text: str) {
+    b.diags.push(Diag { node, code, text: move text })
+}
+
+/// Declares `name`, an identifier node, in the innermost scope.
+pub fn Bound.declare(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: SymKind, exported: bool) {
+    let .Ident(written) = a.nodes[name].data else { return }
+    // Those that are missing have the same name too, by which nothing can find them.
+    let text = if written == "" { NAMELESS } else { written.clone() }
+    let what: Meaning = if kind is .Interface | .Alias | .TypeParam { .Type } else { .Value }
+    if what == Meaning.Value && !(kind is .Class) { b.strict_name(a, name) }
+    if b.held(text, what) is .Some(sym) {
+        let merges = b.syms[sym].kind == kind && kind is .Interface | .Func
+        if !merges && b.syms[sym].kind is .Class && kind is .Interface { merges = true }
+        if !merges && kind is .Interface | .Alias && b.syms[sym].kind is .Interface | .Alias | .Class {
+            b.clash(a, name, decl, sym)
+            return b.stand_alone(name, decl, text, kind)
+        }
+        if !merges && is_repeated_var(a, decl, b.syms[sym].decls[0]) { merges = true }
+        if kind is .TypeParam {
+            b.report(name, 2300, "Duplicate identifier '$text'.")
+        } else if !merges && !b.after_namespace(a, name, decl, sym) { b.clash(a, name, decl, sym) }
+        b.syms[sym].decls.push(decl)
+        if merges { b.syms[sym].exported = b.syms[sym].exported || exported }
+        b.of[name] = sym
+        return
+    }
+    let sym = b.symbol(text, kind, decl, exported)
+    b.put(text, what, sym)
+    b.of[name] = sym
+}
+
+/// Declares every name in a binding pattern.
+pub fn Bound.declare_binding(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: SymKind, exported: bool) {
+    match a.nodes[name].data {
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { name: inner, .. } { b.declare_binding(a, inner, i, kind, exported) }
+            }
+        }
+        _ => if !b.joins_param(a, name, decl) { b.declare(a, name, decl, kind, exported) }
+    }
+}
+
+/// Declares what `stmts` declare, before any of them is read. Functions come first, as
+/// in TypeScript: the order decides the order of a module's exports.
+pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    b.note_own(a, stmts)
+    for s in stmts {
+        if a.nodes[s].data is .Func { name: .Some(name), mods, .. } { b.declare(a, name, s, .Func, mods.exported) }
+    }
+    for s in stmts {
+        match a.nodes[s].data {
+            .Var { kind, decls, mods } => {
+                for d in decls {
+                    if a.nodes[d].data is .Decl { name, .. } {
+                        b.declare_binding(a, name, d, if kind == syntax.VarKind.Const { SymKind.Const } else { SymKind.Let }, mods.exported)
+                        if kind == syntax.VarKind.Var { b.clash_outside(a, name, d) }
+                    }
+                }
+            }
+            .Interface { name, mods, .. } => b.declare(a, name, s, .Interface, mods.exported)
+            .Alias { name, mods, .. } => b.declare(a, name, s, .Alias, mods.exported)
+            .Enum { .. } => b.declare_enum(a, s)
+            .Class { name: .Some(name), mods, .. } => b.declare_class(a, name, s, mods.exported)
+            // Only what a module holds itself gets one with its exports. Elsewhere the name is missing.
+            .Class { name: .None, .. } if !(a.nodes[a.parent(s)].data is .File(_)) => { let _ = b.unnamed(a, s, .Class) }
+            .Namespace { .. } => b.declare_namespace(a, s)
+            .ImportAlias { .. } => if !b.has_rival(a, s, stmts) { b.declare_alias(a, s) }
+            .ExportList { .. } => b.declare_list(a, s)
+            // What a branch or a loop declares without a block belongs to what is around it.
+            .If { yes, no, .. } => {
+                b.hoist(a, [yes])
+                if no is .Some(other) { b.hoist(a, [other]) }
+            }
+            .While { body, .. } | .Do { body, .. } => b.hoist(a, [body])
+            .Refused { why, kids } if why == rbxts.NO_LABELED_STATEMENT => b.hoist(a, kids)
+            _ => {}
+        }
+    }
+    // An alias only stands for what nothing else beside it does.
+    for s in stmts {
+        if a.nodes[s].data is .ImportAlias { .. } && b.has_rival(a, s, stmts) { b.declare_alias(a, s) }
+    }
+}
+
+pub fn Bound.find(b: Bound, name: str, what: Meaning) -> Option<u32> {
+    let .Some(found) = b.find_way(name, what) else { return .None }
+    .Some(found.sym)
+}
+
+/// As [[Bound.find]], with the declaration that leads there.
+pub fn Bound.find_way(b: Bound, name: str, what: Meaning) -> Option<Way> {
+    let is_nearest = true
+    let i = b.scopes.len()
+    while i > 0 {
+        i -= 1
+        let hit = b.scopes[i].look(name, what) ?? b.member_of(b.scopes[i].owner, name, what) ?? NO_SYM
+        if hit == NO_SYM { continue }
+        let is_passed = b.passes(hit, what) || b.is_listed_only(hit)
+        if !is_passed && b.facing is .Some(f) { is_passed = b.is_behind(f, i, hit, what) }
+        if is_passed {
+            is_nearest = false
+            continue
+        }
+        // An alias keeps its own name as a value, and stands aside for what it is not.
+        if b.through(hit, what) is .Some(sym) { return .Some(Way { sym: if what == Meaning.Value { hit } else { sym }, hit, is_nearest }) }
+        if b.is_adrift(hit) { return .Some(Way { sym: hit, hit, is_nearest: false }) }
+        is_nearest = false
+    }
+    .None
+}
+
+/// Marks the variables an assignment to `target` writes.
+pub fn Bound.write(mut b: Bound, a: syntax.Ast, target: u32) {
+    if is_cast_place(a, target) { return }
+    let id = a.skip_down(target)
+    match a.nodes[id].data {
+        .Ident(_) => {
+            let sym = b.of[id]
+            if sym == b.arguments { return }
+            if b.uses.lookup(id) is .Some(from) {
+                b.report(id, 2632, "Cannot assign to '${b.syms[from].name}' because it is an import.")
+                return
+            }
+            if sym == NO_SYM { return }
+            b.syms[sym].assigned = true
+            if sym == b.global_this {
+                b.report(id, 2631, "Cannot assign to 'globalThis' because it is a namespace.")
+            } else if sym == b.undefined {
+                b.report(id, 2539, "Cannot assign to 'undefined' because it is not a variable.")
+            } else if b.syms[sym].kind is .Const {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2588, "Cannot assign to '$name' because it is a constant.")
+            } else if b.syms[sym].kind is .Func {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2630, "Cannot assign to '$name' because it is a function.")
+            } else if b.syms[sym].kind is .Enum | .ConstEnum {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2628, "Cannot assign to '$name' because it is an enum.")
+            } else if b.syms[sym].kind is .Class {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2629, "Cannot assign to '$name' because it is a class.")
+            } else if b.syms[sym].kind is .Namespace {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2631, "Cannot assign to '$name' because it is a namespace.")
+            } else if b.syms[sym].kind is .ImportAlias {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2632, "Cannot assign to '$name' because it is an import.")
+            }
+        }
+        .Array(items) => {
+            for i in items { b.write(a, i) }
+        }
+        .Object(props) => {
+            for p in props {
+                match a.nodes[p].data {
+                    .Prop { value, .. } => b.write(a, value)
+                    .Short(name) | .ShortInit { name, .. } | .Spread(name) => b.write(a, name)
+                    _ => {}
+                }
+            }
+        }
+        .Assign { left, .. } => b.write(a, left)
+        .Spread(inner) => b.write(a, inner)
+        .Member { .. } => b.write_member(a, id)
+        _ => {}
+    }
+}
+
+/// Resolves the children of a binding pattern that are read: defaults and computed keys.
+pub fn Bound.visit_binding(mut b: Bound, a: syntax.Ast, name: u32) {
+    match a.nodes[name].data {
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { key, name: inner, init, .. } {
+                    if key is .Some(k) && a.nodes[k].data is .Computed(e) { b.visit(a, e) }
+                    b.visit_binding(a, inner)
+                    if init is .Some(e) { b.visit(a, e) }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn Bound.visit_opt(mut b: Bound, a: syntax.Ast, id: Option<u32>) {
+    if id is .Some(v) { b.visit(a, v) }
+}
+
+pub fn Bound.visit_key(mut b: Bound, a: syntax.Ast, key: u32) {
+    b.check_key(a, key)
+    if a.nodes[key].data is .Computed(e) {
+        b.keys += 1
+        b.visit(a, e)
+        b.keys -= 1
+    }
+}
+
+pub fn Bound.visit_all(mut b: Bound, a: syntax.Ast, ids: [u32]) {
+    for id in ids { b.visit(a, id) }
+}
+
+pub fn Bound.name_params(mut b: Bound, a: syntax.Ast, ids: [u32]) {
+    for id in ids {
+        if a.nodes[id].data is .TypeParam { name, .. } { b.declare(a, name, id, .TypeParam, false) }
+    }
+}
+
+/// Declares type parameters in the scope just pushed, then reads their bounds.
+pub fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: [u32]) {
+    b.name_params(a, ids)
+    for id in ids {
+        if a.nodes[id].data is .TypeParam { bound, fallback, .. } {
+            b.visit_opt(a, bound)
+            b.visit_opt(a, fallback)
+        }
+    }
+}
+
+pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Ident(name) => {
+            // One that is missing has been told of.
+            if name == "" { return }
+            if name.byte(0) == '#' { return b.check_private(a, id) }
+            let found = b.find(name, .Value)
+            if sets_fields(a, id) && b.check_moved(a, id, name, found ?? NO_SYM) { return }
+            if found is .Some(sym) {
+                b.of[id] = b.follow(a, id, sym, .Value)
+            } else {
+                b.unknown(a, id, name, false)
+            }
+        }
+        .TName { name, args } => {
+            b.visit_all(a, args)
+            if name == "intrinsic" && b.visit_own_alias(a, id) { return }
+            if is_keyword_type(name) || is_const_word(a, id) { return }
+            if b.find_way(name, .Type) is .Some(found) {
+                let sym = found.sym
+                if b.withheld(a, id, sym) is .Some(why) { return b.diags.push(Diag { node: id, code: why.0, text: why.1.clone(), span: bare_name(a, id, name) }) }
+                b.of[id] = b.follow(a, id, sym, .Type)
+                b.note_through(id, name, found)
+            } else if !is_intrinsic(name) {
+                b.unknown(a, id, name, true)
+            }
+        }
+        .Global(body) => b.visit_all(a, a.children(body))
+        .Prop { key, value } => {
+            b.visit_key(a, key)
+            b.visit(a, value)
+        }
+        .MethodDef { key, func } => {
+            b.visit_key(a, key)
+            b.visit(a, func)
+        }
+        .MField { key, ty, .. } => {
+            b.untyped_field(a, id)
+            b.check_mapping(a, id, key)
+            if !is_mapping(a, key) { b.visit_key(a, key) }
+            b.visit_opt(a, ty)
+        }
+        .MMethod { key, func, .. } => {
+            if !is_mapping(a, key) { b.visit_key(a, key) }
+            b.visit(a, func)
+        }
+        .Func { kind, name: own, type_params, params, ret, body, .. } => {
+            for p in params {
+                if a.nodes[p].data is .Param { decorators, is_prop, .. } {
+                    if decorators.len() > 0 {
+                        if takes_decorators(a, id, p) { b.visit_all(a, decorators) } else {
+                            let at = a.at_sign(decorators[0])
+                            b.diags.push(Diag { node: decorators[0], code: 1206, text: "Decorators are not valid here.", span: .Some((at, at + 1)) })
+                        }
+                    }
+                    if is_prop && !(kind is .Ctor && body is .Some(whole) && !a.is_absent(whole)) { b.report(p, 2369, "A parameter property is only allowed in a constructor implementation.") }
+                }
+            }
+            b.check_this_twice(a, params)
+            b.push()
+            if kind is .Expr && own is .Some(named) {
+                // A parameter may have the name of its function.
+                b.declare(a, named, id, .Func, false)
+                b.push()
+            }
+            let waits = sees_body(a, id)
+            if waits { b.name_params(a, a.list(type_params)) } else { b.type_params(a, a.list(type_params)) }
+            b.untyped_function(a, id)
+            for p in params {
+                if a.nodes[p].data is .Param { name, .. } { b.declare_binding(a, name, p, .Param, false) }
+            }
+            for p in params {
+                if a.nodes[p].data is .Param { name, ty, init, .. } {
+                    b.visit_opt(a, ty)
+                    b.visit_binding(a, name)
+                    b.visit_opt(a, init)
+                }
+            }
+            if !waits { b.visit_opt(a, ret) }
+            b.visit_opt(a, body)
+            b.pop()
+            if kind is .Expr && own is .Some(_) { b.pop() }
+        }
+        .Var { decls, .. } => {
+            for d in decls {
+                if a.nodes[d].data is .Decl { name, ty, init, .. } {
+                    b.untyped_variable(a, d)
+                    b.visit_opt(a, ty)
+                    b.visit_binding(a, name)
+                    b.visit_opt(a, init)
+                }
+            }
+        }
+        .Block(stmts) => {
+            b.push()
+            b.hoist(a, stmts)
+            if a.nodes[a.parent(id)].data is .Func { .. } {
+                b.clash_params(a)
+                b.late_types(a, a.parent(id))
+            }
+            b.visit_all(a, stmts)
+            b.pop()
+        }
+        .Switch { expr, cases } => {
+            b.visit(a, expr)
+            b.push()
+            for c in cases {
+                if a.nodes[c].data is .Case { stmts, .. } { b.hoist(a, stmts) }
+            }
+            for c in cases {
+                if a.nodes[c].data is .Case { cond, stmts } {
+                    b.visit_opt(a, cond)
+                    b.visit_all(a, stmts)
+                }
+            }
+            b.pop()
+        }
+        .For { init, cond, update, body } => {
+            b.push()
+            if init is .Some(i) { b.hoist(a, [i]) }
+            b.hoist(a, [body])
+            b.visit_opt(a, init)
+            b.visit_opt(a, cond)
+            b.visit_opt(a, update)
+            b.visit(a, body)
+            b.pop()
+        }
+        .ForOf { init, expr, body } => {
+            // What it goes over sees the names of the loop, though it may not use them yet.
+            b.push()
+            b.hoist(a, [init, body])
+            if keyed_object(a, id) is .Some(object) { b.visit(a, object) }
+            b.visit(a, expr)
+            b.visit(a, init)
+            if !(a.nodes[init].data is .Var { .. }) { b.write(a, init) }
+            b.visit(a, body)
+            b.pop()
+        }
+        // The loop itself looks at the object, which sees its names.
+        .Refused { why, kids } if why == rbxts.NO_FOR_IN_STATEMENT => b.visit(a, kids[1])
+        .Catch { .. } => b.catch_clause(a, id)
+        .Interface { name, type_params, bases, members, .. } => {
+            b.push()
+            b.shared_params(a, b.of[name], id, a.list(type_params))
+            b.visit_all(a, plain_names(a, a.list(bases)))
+            b.visit_all(a, members)
+            b.pop()
+        }
+        .Alias { type_params, ty, .. } => {
+            b.push()
+            b.type_params(a, a.list(type_params))
+            b.visit(a, ty)
+            b.pop()
+        }
+        .Enum { .. } => b.visit_enum(a, id)
+        .Namespace { .. } => b.visit_namespace(a, id)
+        .ImportAlias { .. } => b.visit_alias(a, id)
+        .TQualified { .. } => b.visit_qualified(a, id)
+        .TImport { .. } => b.visit_import_type(a, id)
+        .Assign { left, right, .. } => {
+            b.visit(a, left)
+            b.note_expando(a, id)
+            b.note_moved_spaces(a, id)
+            b.visit(a, right)
+            b.strict_name(a, a.skip_down(left))
+            b.write(a, left)
+        }
+        .Step { expr, .. } => {
+            b.visit(a, expr)
+            b.strict_name(a, a.skip_down(expr))
+            b.write(a, expr)
+        }
+        .ShortInit { name, init } => {
+            // Of a value TypeScript only reads what is behind the `=`, which is an error there.
+            if target_kind(a, name) != 0 { b.visit(a, name) }
+            b.visit(a, init)
+        }
+        .TCond { check, bound, yes, no } => b.visit_conditional(a, check, bound, yes, no)
+        .TMapped { param, renamed, ty, .. } => {
+            if ty is .None { b.report(id, 7039, "Mapped object type implicitly has an 'any' template type.") }
+            b.visit_mapped(a, param, renamed, ty)
+        }
+        .TInfer(param) => b.visit_infer(a, param)
+        // Its namespace is not resolved yet.
+        .Class { .. } | .CField { .. } | .CMethod { .. } | .Accessor { .. } => b.visit_class(a, id)
+        .MAccessor { key, func, .. } => {
+            b.visit_key(a, key)
+            b.visit(a, func)
+        }
+        .Jsx { .. } | .JsxFragment(_) => b.visit_jsx(a, id)
+        .Import { .. } | .ImportRequire { .. } | .ImportCall(_) | .ExportAll { .. } | .ExportList { .. } | .ExportDefault(_) | .ExportEquals(_) | .ExportAs(_) => b.visit_module(a, id)
+        _ => b.visit_kids(a, id)
+    }
+}
+
+/// Visits what `id` holds, in order.
+priv fn Bound.visit_kids(mut b: Bound, a: syntax.Ast, id: u32) {
+    match a.kids(id) {
+        .None => {}
+        .One(x) => b.visit(a, x)
+        .Two(x, y) => {
+            b.visit(a, x)
+            b.visit(a, y)
+        }
+        .Three(x, y, z) => {
+            b.visit(a, x)
+            b.visit(a, y)
+            b.visit(a, z)
+        }
+        .List(items) => b.visit_all(a, items)
+        .Led(x, items) => {
+            b.visit(a, x)
+            b.visit_all(a, items)
+        }
+        .Listed => b.visit_all(a, a.children(id))
+    }
+}
+
+test "names resolve through scopes, hoisting and shadowing" {
+    let src = "const a = g(); function g() { const a = 1; return a; } { let b = a; b = 2; }"
+    let ast = syntax.parse_file(syntax.Ast.new(), "t", src)?
+    let b = bind(ast)
+    assert b.diags.len() == 0
+    assert b.syms.len() == 7
+    // Functions are declared first, after `undefined`, `globalThis` and `arguments`.
+    assert b.syms[3].name == "g" && b.syms[4].name == "a"
+    assert b.syms[6].name == "b" && b.syms[6].assigned
+    assert !b.syms[4].assigned
+}
+
+test "unknown names and writes to constants are reported" {
+    let ast = syntax.parse_file(syntax.Ast.new(), "t", "const a = b; a = 1;")?
+    let b = bind(ast)
+    assert b.diags.len() == 2
+    assert b.diags[0].code == 2304 && b.diags[1].code == 2588
+}

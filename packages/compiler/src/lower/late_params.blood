@@ -1,0 +1,74 @@
+namespace lower
+
+// `(read = () => damage, { damage })`: the function in the default finds what the parameters hold after it. In Luau a pattern and a
+// `...rest` are taken apart in the body, one after the other, and a function made before that would look for a global. roblox-ts's does.
+
+/// A default among the parameters, or the key of an item in brackets, that makes a function, and the parameter or item it is of.
+@derive(Copy)
+priv struct Early {
+    value: u32
+    owner: u32
+}
+
+/// Declares at the top of `body` those variables of `params` that a function in a default can read before they are declared.
+pub fn Lower.declare_late_params(mut l: Lower, a: syntax.Ast, params: Vec<u32>, mut body: Vec<luau.Stmt>) {
+    let early: Vec<Early> = []
+    let late: Vec<u32> = []
+    for p in params {
+        gather_early(a, p, mut early)
+        gather_late(a, p, mut late)
+    }
+    if early.len() == 0 { return }
+    let names: Vec<luau.Expr> = []
+    for name in late {
+        let sym = l.c.b.of[name]
+        for e in early {
+            if !runs_before(a, e, name) || l.uses(a, sym, e.value).len() == 0 { continue }
+            if l.hoisted.insert(sym) { names.push(l.declared(a, name)) }
+            break
+        }
+    }
+    if names.len() > 0 { body.push(.Local { names: move names, values: [] }) }
+}
+
+/// Whether `e` runs before the variable `name` gets its value. The default of a pattern does so before all that the pattern holds.
+priv fn runs_before(a: syntax.Ast, e: Early, name: u32) -> bool {
+    let whole = match a.nodes[e.owner].data {
+        .Param { name: held, .. } | .PatItem { name: held, .. } => held
+        _ => { return false }
+    }
+    whole != name && (a.within(name, whole) || a.nodes[e.value].start < a.nodes[name].start)
+}
+
+priv fn gather_early(a: syntax.Ast, id: u32, mut out: Vec<Early>) {
+    let key: Option<u32> = if a.nodes[id].data is .PatItem { key: k, .. } { k } else { .None }
+    let (name, init) = match a.nodes[id].data {
+        .Param { name, init, .. } | .PatItem { name, init, .. } => (name, init)
+        _ => { return }
+    }
+    if key is .Some(k) && a.nodes[k].data is .Computed(_) && makes_function(a, k) { out.push(Early { value: k, owner: id }) }
+    if init is .Some(e) && makes_function(a, e) { out.push(Early { value: e, owner: id }) }
+    match a.nodes[name].data {
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items { gather_early(a, i, mut out) }
+        }
+        _ => {}
+    }
+}
+
+priv fn makes_function(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Func { .. } || a.children(id).any({ kid => makes_function(a, kid) }) }
+
+/// Pushes the names of the parameter `p` that are no parameters in Luau.
+priv fn gather_late(a: syntax.Ast, p: u32, mut out: Vec<u32>) {
+    let .Param { name, rest, .. } = a.nodes[p].data else { return }
+    match a.nodes[name].data {
+        .Ident(_) => if rest { out.push(name) }
+        .ArrPat(items) if rest && check.before_rest(a, items) == items.len() => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { name: inner, .. } && !(a.nodes[inner].data is .Ident(_)) { out.append_move(declared_names(a, inner)) }
+            }
+        }
+        .ObjPat(_) | .ArrPat(_) => out.append_move(declared_names(a, name))
+        _ => {}
+    }
+}

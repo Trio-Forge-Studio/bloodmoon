@@ -44,9 +44,10 @@ export function outputs(dir) {
 /**
  * Counts of files that are identical, different, missing (only the reference has them) and extra.
  * With the texts of both builds and the kinds of divergence a compiler documents, each different
- * file is either put down to those kinds (`documented`) or left `unexplained`.
+ * file is either put down to those kinds (`documented`) or left `unexplained`. `own` names the files of `want` that are not the
+ * reference's (lib/own.mjs); those that are identical are counted.
  */
-export function compare(got, want, { gotTexts, wantTexts, divergences = {} } = {}) {
+export function compare(got, want, { gotTexts, wantTexts, divergences = {}, own = [] } = {}) {
 	const result = { identical: 0, different: 0, missing: 0, extra: 0, differentFiles: [], missingFiles: [], extraFiles: [] };
 	for (const [file, hash] of Object.entries(want)) {
 		if (!(file in got)) {
@@ -73,6 +74,7 @@ export function compare(got, want, { gotTexts, wantTexts, divergences = {} } = {
 		else result.unexplainedFiles.push(file);
 	}
 	result.unexplained = result.unexplainedFiles.length;
+	if (own.length > 0) result.own = own.filter(file => got[file] === want[file]).length;
 	return result;
 }
 
