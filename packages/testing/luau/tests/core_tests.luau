@@ -26,7 +26,7 @@ local function run(declare: (any, any, any) -> (), options: any): (string, strin
 	host.expect = make_expect(host)
 	host.chain = make_chain(host)
 	local core = make_core(host)
-	world.on_error = core.thrown_aside
+	world.on_error, world.whose, host.owner = core.thrown_aside, core.running, world.owner
 	env.coroutine = make_coroutine(core.thrown_aside)
 	env.pcall, env.expect = pcall, host.chain.expect
 	for name, value in core.testez do
@@ -523,6 +523,57 @@ tests["an error in a thread that nobody waits for is of the test that runs"] = f
 	help.same(results[2].failures[1].expected, "2")
 	has(results[3].failures, 1, "thrown: \{…}")
 	has(core.failures, 1, "outside")
+end
+
+tests["what an earlier test has started says so when it throws"] = function()
+	local FROM = 'It was thrown by code that an earlier test started: "all > a".'
+	local lines, _, results = run(function(jest, env)
+		local bus = env.Instance.new("BindableEvent")
+		local task = env.task
+		-- Of the file, which no test has started.
+		task.spawn(function()
+			task.wait(1)
+			task.wait(4.5)
+			error("of the file")
+		end)
+		jest.describe("all", function()
+			jest.it("a", function()
+				bus.Event:Connect(function(what) error(what) end)
+				task.delay(1, error, "delayed")
+				task.spawn(env.coroutine.wrap(function()
+					task.wait(3)
+					task.spawn(function()
+						task.defer(error, "deep")
+					end)
+				end))
+			end)
+			jest.it("b", function() task.wait(2) end)
+			jest.it("c", function() task.wait(2) end)
+			jest.it("d", function() bus:Fire("fired") end)
+			jest.it("e", function() task.wait(3) end)
+			jest.it("f", function()
+				task.delay(1, error, "its own")
+				task.wait(2)
+			end)
+		end)
+	end)
+	same(lines, {
+		"all > a: passed",
+		"all > b: failed",
+		"all > c: failed",
+		"all > d: failed",
+		"all > e: failed",
+		"all > f: failed",
+	})
+	for at, what in { [2] = "delayed", [3] = "deep", [4] = "fired" } do
+		help.same(#results[at].failures, 1)
+		has(results[at].failures, 1, what)
+		has(results[at].failures, 1, FROM)
+	end
+	for at, what in { [5] = "of the file", [6] = "its own" } do
+		has(results[at].failures, 1, what)
+		help.same(string.find(results[at].failures[1].message, "earlier test"), nil)
+	end
 end
 
 tests["a test cannot declare another"] = function()
