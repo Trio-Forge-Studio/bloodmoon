@@ -4,8 +4,13 @@
 export const SHOWN = "src/shown.ts";
 const PASSES = "src/passes_shown.ts";
 const ASKS = "src/asks_shown.ts";
+/** A project has the library when it has this file. */
+export const LIBRARY = "node_modules/bloodmoon/package.json";
 
 const passes = 'import { shown } from "./shown";\nexport const passes = () => shown(1);\n';
+// No function of the first file hands these on, whose type would tell another file what changed.
+const hands = 'import { shown } from "./shown";\nexport const passes = () => shown;\n';
+const untyped = text => text.replaceAll("): void {", ") {").replaceAll("): void =>", ") =>");
 const asks = 'import { passes } from "./passes_shown";\nconst it = passes();\nexport const asked = it ? 1 : 2;\n';
 const bodies = (from, all) => all.map(body => from.replace("BODY", () => body));
 
@@ -135,6 +140,64 @@ const kinds = {
 			"held?: number; get() { return this.held; }",
 		].map(members => `class Box { ${members} }\nexport function shown(n: number) { return new Box(); }\n`),
 	},
+	// After an edit of the first, `y` stands where `x` stood, at its top or in a body, and the second may hand on that one.
+	...Object.fromEntries(
+		[
+			["at the top", (pad, [x, y]) => `const padding = "${pad}";\nexport ${x}export ${y}`, name => name],
+			["in a body", (pad, [x, y]) => `export const shown = () => { const padding = "${pad}"; ${x}${y}return { x, y }; };\n`, name => `shown().${name}`],
+		].map(([where, first, gives]) => {
+			const lines = ["const x: { v: number } = { v: 0 };\n", 'const y: { v: string } = { v: "" };\n'];
+			const moved = lines[0].length + (where === "at the top" ? "export ".length : 0);
+			return [
+				`what moves in another file, ${where}`,
+				{
+					asks: 'import { passes } from "./passes_shown";\nconst it = passes();\nexport const asked = it.v ? 1 : 2;\n',
+					texts: ["", "x".repeat(moved)].flatMap(pad =>
+						["", "print(1); "].flatMap(before =>
+							["x", "y"].map(name => [first(pad, lines), `import { ${where === "at the top" ? "x, y" : "shown"} } from "./shown";\nexport function passes() { ${before}return ${gives(name)}; }\n`]),
+						),
+					),
+				},
+			];
+		}),
+	),
+	// A setter in a body, and what of it a spread keeps.
+	"a setter that a spread copies": {
+		passes,
+		asks: 'import { passes } from "./passes_shown";\npasses().p = "";\n',
+		texts: ["number", "number | string", "number | string | boolean"].flatMap(type =>
+			["", "print(1); "].flatMap(before => [
+				`export function shown(n: number) { ${before}return { ...({ p: 0 } as { get p(): number; set p(v: ${type}); }) }; }\n`,
+				`export function shown(n: number) { ${before}return { p: 0 } as { get p(): number; set p(v: ${type}); }; }\n`,
+			]),
+		),
+	},
+	// One of several interfaces with one name comes to stand where another one stood.
+	"what moves in another file, in an interface": {
+		asks: 'import { passes } from "./passes_shown";\nconst it = passes();\nexport const asked = it.v ? 1 : 2;\n',
+		texts: ["", "x".repeat("export interface I { x: { v: number } }\n".length)].flatMap(pad =>
+			["", "print(1); "].flatMap(before =>
+				["x", "y"].map(name => [
+					`const padding = "${pad}";\nexport interface I { x: { v: number } }\nexport interface I { y: { v: string } }\nexport const shown: I = { x: { v: 0 }, y: { v: "" } };\n`,
+					`import { shown } from "./shown";\nexport function passes() { ${before}return shown.${name}; }\n`,
+				]),
+			),
+		),
+	},
+	// Which of the two is typed first tells which of them a circle leaves without a type.
+	"two that call each other": {
+		passes,
+		asks,
+		texts: [false, true].flatMap(isFirst =>
+			["return n;", "return other(n - 1);", 'return n > 1 ? other(n - 1) : "";', "if (n > 1) other(n - 1); return n;", "const it = other(n); return it;"].flatMap(body =>
+				["return shown(n - 1);", "shown(n - 1); return n;", 'return n > 1 ? shown(n - 1) : "";'].map(last => {
+					const shown = `export function shown(n: number) { ${body} }\n`;
+					const other = `function other(n: number) { ${last} }\n`;
+					return isFirst ? other + shown : shown + other;
+				}),
+			),
+		),
+	},
 	// What the first hands on comes from the second, and the third sees it through that one again.
 	"a circle": {
 		asks,
@@ -167,7 +230,7 @@ const PLACES = [
 ];
 const effects = Object.entries(EFFECTS).map(([value, all]) => ({
 	title: `an effect in what nobody uses, before ${value}`,
-	passes: 'import { shown } from "./shown";\nexport const passes = () => shown;\n',
+	passes: hands,
 	asks,
 	texts: ["", ...PLACES.flatMap(place => all.map(place))].map(
 		line =>
@@ -178,20 +241,20 @@ const effects = Object.entries(EFFECTS).map(([value, all]) => ({
 // A body assigns a variable of its own, or the one around it that has the same name.
 const DECLARED = ["", "let x = 0;", "let [x] = [0];", "{ let x = 0; print(x); }", "for (let x of [1]) print(x);", "const own = (x: number): void => print(x); own(1);", "const own = (z: number): void => { let x = z; print(x); }; own(1);"];
 const WRITTEN = ["x = 1;", "[x] = [1];", "({ x } = { x: 1 });", "for (x of [1]) print(1);", "x += 1;", "print(x);"];
-const names = [
+const names = [true, false].flatMap(isWritten => [
 	body => `export function set(): void { ${body} }`,
 	body => `function set(): void { ${body} }`,
 	body => `export class Box { set(): void { ${body} } }`,
 	body => `export const box = { set: (): void => { ${body} } };`,
 	body => `export function set(x: number): void { const own = (): void => { ${body} }; own(); }`,
 ].map((from, n) => ({
-	title: `a name inside and outside, way ${n}`,
-	passes,
+	title: `a name inside and outside, way ${n}${isWritten ? "" : ", without a type"}`,
+	passes: hands,
 	asks: `${asks}export const known: number = it;\n`,
 	texts: DECLARED.flatMap(own => WRITTEN.flatMap(write => [`${own} ${write}`, `{ ${own} ${write} }`, `{ ${own} } ${write}`])).map(
-		body => `let x = 1 as number | undefined;\nconst ok = x !== undefined;\nconst y = ok ? x : 0;\nexport const shown = (n: number) => y;\n${from(body)}\n`,
+		body => `let x = 1 as number | undefined;\nconst ok = x !== undefined;\nconst y = ok ? x : 0;\nexport const shown = y;\n${isWritten ? from(body) : untyped(from(body))}\n`,
 	),
-}));
+})));
 
 // Another function assigns something with the name of the variable all the time, and hides from who goes by names that this one is assigned.
 const MASKS = [
@@ -203,21 +266,101 @@ const MASKS = [
 	["function mask(): void { const own = (x: number): void => {", "x = 1; }; own(1); }"],
 ];
 const SETS = ["", "print(x);", "x = 1;", "[x] = [1];", "for (x of [1]) print(1);", "let x = 0; x = 1;"];
-const masked = [
+const masked = [true, false].flatMap(isWritten => [
 	["let x = 1 as number | undefined;\nconst ok = x !== undefined;\nconst y = ok ? x : 0;", "export const known: number = it;\n"],
 	['let x = "" as string | number;\nconst ok = typeIs(x, "string");\nset();\nconst y = ok ? x : "";', ""],
 ].flatMap(([tests, known], n) =>
 	MASKS.map(([start, end], m) => ({
-		title: `a name that another function assigns, way ${n}.${m}`,
-		passes,
+		title: `a name that another function assigns, way ${n}.${m}${isWritten ? "" : ", without a type"}`,
+		passes: hands,
 		asks: `${asks}${known}`,
 		texts: [`${start} ${end}`, `${start} ${end.replace("x = 1;", "print(x);")}`].flatMap(mask =>
 			SETS.flatMap(body => [`export function set(): void { ${body} }\nexport ${mask}`, `export ${mask}\nexport function set(): void { ${body} }`, `export function set(): void { own(); }\nfunction own(): void { ${body} }\n${mask}`]).map(
-				all => `${tests}\nexport const shown = (n: number) => y;\n${all}\n`,
+				all => `${tests}\nexport const shown = y;\n${isWritten ? all : untyped(all)}\n`,
 			),
 		),
 	})),
-);
+));
+
+// What a body gives tells more of a variable with a written type, and only what is made of that one shows it: no function gives it on.
+const between = [
+	["what a variable begins with", "const x: number | string | boolean = own();\nconst y = x;"],
+	["what a list begins with", "const x: number | string | boolean = [0].map(own)[0];\nconst y = x;"],
+	["a guard with a type from a body", "declare function is<T>(x: unknown, it: () => T): x is T;\ndeclare const x: number | string | boolean;\nconst ok = is(x, own);\nconst y = ok ? x : undefined;"],
+	["the type of a value", "const x = own();\ndeclare const y: typeof x;"],
+	["a value in a namespace", "namespace N { export const x = own(); }\nconst y = N.x;"],
+	["a class it extends", "declare function base<T>(it: T): new () => { it: T };\nclass Box extends base(own()) {}\nconst y = new Box().it;"],
+	["what a function returns that is written", "const y = ((): ReturnType<typeof own> => own())();"],
+].map(([title, line]) => ({
+	title: `between two statements, ${title}`,
+	passes: hands,
+	asks,
+	texts: ["return 1;", "return 0;", 'return "";', "return true;"].flatMap(body =>
+		["", "print(1); "].flatMap(before => {
+			const block = `{ ${before}${body} }`;
+			const within = line.replace(/\bown\(\)/, `(() => ${block})()`).replace(/(?<!typeof )\bown\b/, `() => ${block}`);
+			const all = [`function own() ${block}\n${line}`, `const own = () => ${block};\n${line}`, ...(/\bown\b/.test(within) ? [] : [within])];
+			return all.map(one => `${one}\nexport const shown = y;\n`);
+		}),
+	),
+}));
+
+// What a file takes of Bloodmoon's own library is written beside the runtime library, also when nothing made that file anew.
+const library = {
+	title: "what a file takes from the library",
+	library: true,
+	texts: ["return n;", "print(1); return n;", "print(2); return n;", "const it = n; return it;", 'return "";'].flatMap(body =>
+		["", "dice.integer(1, 6);\n", "dice.shuffle([1, 2]);\n"].flatMap(line =>
+			[passes, `import { stream } from "bloodmoon/maths/random";\n${passes}export const drawn = stream(1).integer(1, 2);\n`].map(second => [
+				`export function shown(n: number) { ${body} }\n`,
+				second,
+				`import { stream } from "bloodmoon/maths/random";\n${asks}export const dice = stream(asked);\n${line}`,
+			]),
+		),
+	),
+};
+
+// What the type of a method hangs on is asked of its declaration too, and which of two unions of such methods come first tells it.
+const LAST =
+	"type All<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;\ntype Last<U> = All<U extends unknown ? () => U : never> extends () => infer L ? L : never;\n";
+const makers = [
+	["an arrow", "shown", it => `export const shown = <T, U>() ${it}`],
+	["an arrow that another one returns", "shown()", it => `export const shown = () => <T, U>() ${it}`],
+	["an arrow of an object", "shown.of", it => `export const shown = { of: <T, U>() ${it} };`],
+	["a field that is an arrow", "new shown().of", it => `export class shown { of = <T, U>() ${it}; }`],
+].map(([title, made, from]) => ({
+	title: `a method that ${title} makes`,
+	passes: "export {};\n",
+	asks: `import { shown } from "./shown";\n${LAST}const b = ${made}<boolean, string>();\nconst a = ${made}<string, number>();\nconst it = undefined! as ReturnType<Last<typeof a.m | typeof b.m>>;\nexport const asked = it ? 1 : 2;\n`,
+	texts: ["=> ({ m(v: U): U { return v; } })", "=> { return ({ m(v: U): U { return v; } }); }", "=> { return { m(v: U): U { return v; } }; }", "=> { print(1); return ({ m(v: U): U { return v; } }); }", "=> ({ m(v: U) { return v; } })", "=> { return ({ m(v: U) { return v; } }); }"].map(
+		it => `${from(it)}\n`,
+	),
+}));
+
+// A type that is written out names one of the body around it.
+const inner = [
+	["what an arrow returns", "return <T>(): Drop<H<T>> => 1;", "shown()<true>()"],
+	["what a method returns", "return { m<T>(): Drop<H<T>> { return 1; } };", "shown().m<true>()"],
+].map(([title, body, asked]) => ({
+	title: `a type of the body in ${title}`,
+	passes: "export {};\n",
+	asks: `import { shown } from "./shown";\nexport const asked = ${asked} ? 1 : 2;\n`,
+	texts: ["number", "T extends true ? LuaTuple<[number]> : number", "T extends true ? string : number", "LuaTuple<[number]>"].flatMap(type =>
+		["", "print(1); "].map(before => `type Drop<X> = number;\nexport function shown() { type H<T> = ${type}; ${before}${body} }\n`),
+	),
+}));
+
+// The first try takes the file for one that shows the same, and sees what this one shows by a test that another file's function ends.
+const again = [
+	{
+		title: "a face of a try that was given up",
+		passes: "export {};\ndeclare global {\n\tlet level: number | string;\n}\n",
+		asks: 'import { shown } from "./shown";\nexport function reset() { shown(() => { level = 0; }); }\nexport const asked: ReturnType<typeof shown> = 1;\n',
+		texts: ["it", '""', "0"].flatMap(gives =>
+			[0, 1, 2].map(n => `export function shown(change: () => void) {\n\tconst ok = typeIs(level, "string");\n\tchange();\n\tconst it = ok ? level : "";\n\tprint(${n});\n\treturn ${gives};\n}\n`),
+		),
+	},
+];
 
 // A function assigns a variable that another file has for all of them. In the second kind it hands that to a function of this other file,
 // which is made anew alone.
@@ -297,6 +440,29 @@ const places = HOLDERS.map(([holder, asked]) => ({
 	texts: TYPED.map(body => `${HELPERS}${holder.replace("BODY", () => body)}\n`),
 }));
 
+// A body hands something on, and another file asks more of it than its type: which object declares a property, whether it was
+// typed under a type, and what is added to a function.
+const asked = [
+	{
+		title: "which object declares a property",
+		passes: "export {};\n",
+		asks: 'import { shown } from "./shown";\nconst x = shown();\nconst { a, ...y } = x;\ntype Chain<T, U, V> = { [K in keyof T as "v"]: U extends object ? Chain<U, V, undefined> : number };\ninterface Endless<T> { v: Endless<T[]> }\ndeclare const chain: Chain<typeof x, typeof y, typeof y>;\ndeclare function pick(x: Endless<string>): string;\ndeclare function pick(x: unknown): number;\nconst result = pick(chain);\nexport const known = result ? 1 : 2;\n',
+		texts: ["{ a: 1, b: 2 }", "{ a: 0, b: 2 }", "{ a: 0, ...{ b: 2 } }", "{ a: 1, ...{ b: 2 } }", "{ a: 0 }, b: 2"].map(all => `export function shown() { return { ...${all} }; }\n`),
+	},
+	{
+		title: "a type that a body holds its object against",
+		passes: "export {};\n",
+		asks: 'import { shown } from "./shown";\nconst x: { run: (n: number) => number } = shown();\nexport const known = x.run(1) ? 1 : 2;\n',
+		texts: ["n + 1", "n"].flatMap(gives => [" satisfies { run(n: number): number }", ""].map(held => `export function shown() { const it = ({ run(n: number) { return ${gives}; } })${held}; return it; }\n`)),
+	},
+	{
+		title: "a property that a body adds to a function",
+		passes: "export {};\n",
+		asks: 'import { shown } from "./shown";\nconst o = shown();\nif (!typeIs(o.x, "function")) print(o.x());\nexport const known = 1;\n',
+		texts: ["print(0);", "print(1);", "h.x = undefined as never;"].map(body => `export function shown() {\n\tconst h = () => 0;\n\th.x = () => 1;\n\t${body}\n\treturn h;\n}\n`),
+	},
+];
+
 // Private members that only other files read, one of them or both.
 const MEMBERS = [
 	["private p = 1;", 'held["p"]'],
@@ -322,6 +488,7 @@ const privates = MEMBERS.flatMap((one, n) => MEMBERS.slice(n + 1).map(other => [
 const filesOf = kind => ({
 	title: kind.title,
 	needs: kind.needs === true,
+	library: kind.library === true,
 	texts: kind.texts.map(text => {
 		const [first, second, third] = typeof text === "string" ? [text, kind.passes] : text;
 		return new Map([
@@ -332,7 +499,7 @@ const filesOf = kind => ({
 	}),
 });
 /** The kinds, by family. One with several kinds comes up to four times as often. */
-const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, forAll, places, privates].map(all => all.map(filesOf));
+const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, forAll, between, makers, inner, again, asked, [library], places, privates].map(all => all.map(filesOf));
 
 /**
  * Another text of the kind that `all` has, or one of any kind: what it is, and its files. What private members hang on is asked
@@ -342,7 +509,7 @@ export function another(all, pick, isNew) {
 	const stands = text => [...text].every(([f, t]) => all.get(f) === t);
 	const now = isNew ? undefined : families.flat().find(one => one.texts.some(stands));
 	const isAsked = /"noUnusedLocals"\s*:\s*true/.test(all.get("tsconfig.json") ?? "");
-	const often = families.filter(one => !one[0].needs).flatMap(one => Array(Math.min(one.length, 4)).fill(one));
+	const often = families.filter(one => !one[0].needs && (!one[0].library || all.has(LIBRARY))).flatMap(one => Array(Math.min(one.length, 4)).fill(one));
 	const kind = now ?? pick(pick(isAsked ? often.concat(Array(often.length).fill(families.at(-1))) : often));
 	const text = pick(kind.texts.filter(one => !stands(one)));
 	const files = [...text].filter(([f, t]) => all.get(f) !== t);

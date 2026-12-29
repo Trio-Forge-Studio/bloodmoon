@@ -14,69 +14,178 @@ priv struct Piece {
     is_shown: bool
 }
 
-/// Tells what file `i` shows from anything else it might. Two shapes may differ although the
-/// files show the same, but never the other way round. `jsx_makers` has to come before it.
-pub fn shape(a: syntax.Ast, i: u64) -> str {
-    let text = a.files[i].text.clone()
-    // An escape can hide a name.
-    if text.contains("\\u") { return known_digest(text) }
-    let pieces: Vec<Piece> = []
+/// The statements of a file, and which of them show.
+priv struct Outline {
+    pieces: Vec<Piece> = []
+    /// By name: the pieces that declare it.
+    by: Map<str, Vec<u64>> = Map.new()
+    /// Those that show whatever names them.
+    first: Vec<u64> = []
+    /// What says what its elements are, for a `.tsx` file.
+    makers: str = ""
+}
+
+/// What of an [[Outline]] shows.
+priv struct Cutout {
+    /// By piece that shows: its text, without what is cut out of it.
+    shown: Vec<Option<str>> = []
+    /// By piece: the bodies cut out of it.
+    cuts: Vec<Vec<(u32, u32)>> = []
+}
+
+/// The outline of file `i`. `jsx_makers` has to come before it.
+priv fn outline(a: syntax.Ast, i: u64) -> Outline {
+    let o = Outline {}
     let first = a.files[i].first
     for s in a.children(a.files[i].root) {
-        pieces.push(piece(a, first, s))
+        o.pieces.push(piece(a, first, s))
         first = s + 1
     }
-    // By name: the pieces that declare it.
-    let by: Map<str, Vec<u64>> = Map.new()
-    let next: Vec<u64> = []
-    for n in 0..pieces.len() {
-        for name in pieces[n].names {
-            let all = by.lookup(name) ?? []
+    for n in 0..o.pieces.len() {
+        for name in o.pieces[n].names {
+            let all = o.by.lookup(name) ?? []
             all.push(n)
-            by.insert(name.clone(), move all)
+            o.by.insert(name.clone(), move all)
         }
-        if pieces[n].is_shown { next.push(n) }
+        if o.pieces[n].is_shown { o.first.push(n) }
     }
-    let h = std.hash.Xxh64.new(0)
     // No element says what makes it, and that gives it its type.
     if a.files[i].path.ends_with(".tsx") {
-        h.update(std.bytes.of_str("${a.files[i].jsx_module}\n"))
+        o.makers.push("${a.files[i].jsx_module}\n")
         for path in [a.files[i].jsx_factory.clone(), a.files[i].jsx_fragment.clone(), a.files[i].jsx_space.clone()] {
             let name = path[0..path.find(".") ?? path.len()].clone()
-            h.update(std.bytes.of_str("$path\n"))
-            for n in by.lookup(name) ?? [] {
-                if brought(a, pieces[n].root, name) is .Some(from) { h.update(std.bytes.of_str("$from\n")) } else { next.push(n) }
+            o.makers.push("$path\n")
+            for n in o.by.lookup(name) ?? [] {
+                if brought(a, o.pieces[n].root, name) is .Some(from) { o.makers.push("$from\n") } else { o.first.push(n) }
             }
         }
     }
-    let shown: Vec<Option<str>> = [.None for _ in pieces]
-    let cuts: Vec<Vec<(u32, u32)>> = [[] for _ in pieces]
+    o
+}
+
+/// What shows of file `i`, whose outline is `o`, and of the pieces `also`. With `opens`, the bodies that give a function its type
+/// do not show either.
+priv fn cutout(o: Outline, a: syntax.Ast, i: u64, opens: bool, also: Vec<u64>) -> Cutout {
+    let out = Cutout { shown: [.None for _ in o.pieces], cuts: [[] for _ in o.pieces] }
+    let next = o.first.clone()
+    next.append_copy(also)
     while next.len() > 0 {
         let n = next.pop() ?? 0
-        if shown[n] is .Some(_) { continue }
-        cuts[n] = hidden_in(a, pieces[n].first, pieces[n].root)
-        let seen = visible(a, text, cuts[n], pieces[n].root)
-        add_named(seen, by, mut next)
-        shown[n] = .Some(move seen)
+        if out.shown[n] is .Some(_) { continue }
+        out.cuts[n] = hidden_in(a, o.pieces[n].first, o.pieces[n].root, opens && can_open(a, o.pieces[n].root))
+        let seen = visible(a, a.files[i].text, out.cuts[n], o.pieces[n].root)
+        add_named(seen, o.by, mut next)
+        out.shown[n] = .Some(move seen)
     }
-    for one in shown {
+    out
+}
+
+/// Tells `v` from what else could show of file `i`.
+priv fn digest_of(o: Outline, a: syntax.Ast, i: u64, v: Cutout) -> str {
+    let h = std.hash.Xxh64.new(0)
+    h.update(std.bytes.of_str(o.makers))
+    for one in v.shown {
         let .Some(seen) = one else { continue }
         h.update(std.bytes.of_str("${seen.len()}\n"))
         h.update(std.bytes.of_str(seen))
     }
     let hidden: Vec<(u32, u32)> = []
     let bodies: Vec<(u32, u32)> = []
-    for n in 0..pieces.len() {
-        let s = pieces[n].root
-        if shown[n] is .Some(_) {
-            hidden.append_copy(cuts[n])
-            bodies.append_copy(cuts[n])
+    for n in 0..o.pieces.len() {
+        let s = o.pieces[n].root
+        if v.shown[n] is .Some(_) {
+            hidden.append_copy(v.cuts[n])
+            bodies.append_copy(v.cuts[n])
         } else { hidden.push((a.nodes[s].full, a.nodes[s].end)) }
     }
     for name in assigned_in(a, i, hidden, bodies) { h.update(std.bytes.of_str("$name\n")) }
     for at in asking(a, i, bodies) { h.update(std.bytes.of_str("$at asks\n")) }
     "${h.finish()}"
 }
+
+/// Tells what file `i` shows from anything else it might. Two shapes may differ although the
+/// files show the same, but never the other way round. `jsx_makers` has to come before it.
+pub fn shape(a: syntax.Ast, i: u64) -> str {
+    // An escape can hide a name.
+    if a.files[i].text.contains("\\u") { return known_digest(a.files[i].text) }
+    let o = outline(a, i)
+    let v = cutout(o, a, i, false, [])
+    digest_of(o, a, i, v)
+}
+
+/// What is left of the [[shape]] of file `i` without the bodies that functions have their types from. While that stays, only such a
+/// type can tell what the file shows from what it showed: see [[face]]. "" when it has none of these bodies, or when not all that
+/// another file can ask of them is known to be among the types that [[face]] writes.
+priv fn rim(a: syntax.Ast, i: u64) -> str {
+    if a.files[i].text.contains("\\u") { return "" }
+    // What it adds to the declarations of others is not looked through.
+    if a.children(a.files[i].root).any({ s => adds_to_others(a, s) }) { return "" }
+    let o = outline(a, i)
+    if !o.pieces.any({ p => can_open(a, p.root) && hidden_in(a, p.first, p.root, true).len() > 0 }) { return "" }
+    if o.pieces.any({ p => can_open(a, p.root) && opens_more(a, p.first, p.root) }) { return "" }
+    let v = cutout(o, a, i, true, [])
+    // A body in braces puts a block between what stands in it and the type parameters around it, one after `=>` alone does not,
+    // and both `check.Checker.always_depends` and `lower.Lower.says` ask for that. So which of the two it is shows.
+    let forms = ""
+    for cuts in v.cuts {
+        for c in cuts { forms.push(if a.files[i].text.byte(c.0.to_u64()) == '{' { "{" } else { "=" }) }
+    }
+    "${digest_of(o, a, i, v)}$forms"
+}
+
+/// Whether the statement `s` is a `declare global` or a `declare module`.
+priv fn adds_to_others(a: syntax.Ast, s: u32) -> bool {
+    match a.nodes[s].data {
+        .Global(_) => true
+        .Namespace { name, .. } => a.nodes[name].data is .Str(_)
+        _ => false
+    }
+}
+
+/// Whether a body that only [[face]] leaves out, in the statement `s`, holds more than the types written there tell: a type of its
+/// own, whose members are not written, or a function with type parameters around it, by which another file can put the parts of
+/// a union in order. None of its nodes comes before `first`.
+priv fn opens_more(a: syntax.Ast, first: u32, s: u32) -> bool {
+    let cuts = hidden_in(a, first, s, true)
+    for id in first..=s {
+        let .Func { ret: .None, body: .Some(body), .. } = a.nodes[id].data else { continue }
+        let at = a.nodes[body].start
+        if cuts.any({ c => c.0 == at }) && holds_more(a, body, is_generic(a, id)) { return true }
+    }
+    false
+}
+
+/// [[opens_more]] of the tree `id`; `generic` says whether type parameters stand around it.
+priv fn holds_more(a: syntax.Ast, id: u32, generic: bool) -> bool {
+    if a.nodes[id].data is .Alias { .. } | .Interface { .. } | .Class { .. } | .Enum { .. } { return true }
+    if generic && a.nodes[id].data is .Func { body: .Some(_), .. } { return true }
+    let inside = generic || takes_types(a, id)
+    a.children(id).any({ k => holds_more(a, k, inside) })
+}
+
+/// Whether `id` is a function or a class with type parameters.
+priv fn takes_types(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { type_params, .. } => type_params.len() > 0
+        .Class { type_params, .. } => type_params.len() > 0
+        _ => false
+    }
+}
+
+/// Whether `id`, or something around it, has type parameters.
+priv fn is_generic(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        if takes_types(a, at) { return true }
+        let up = a.parent(at)
+        if up == at { return false }
+        at = up
+    }
+}
+
+/// Whether the types of all that the statement `s` declares can be told, those of functions, variables and classes, and all it does to
+/// others is in them.
+priv fn can_open(a: syntax.Ast, s: u32) -> bool { a.nodes[s].data is .Func { .. } | .Var { .. } | .Class { .. } && !changes(a, s, false) }
 
 /// The variables that something in `hidden`, places of the file at `i` in order, assigns, and that are declared
 /// outside of these. What the checker makes of the rest hangs on it wherever that stands: see `check.Graph.last_write`. One that is
@@ -242,7 +351,7 @@ priv fn piece(a: syntax.Ast, first: u32, s: u32) -> Piece {
         _ => true
     }
     // What runs can change the type of a variable that something else shows.
-    Piece { names: move names, root: s, first, is_shown: is_shown || changes(a, s) }
+    Piece { names: move names, root: s, first, is_shown: is_shown || changes(a, s, true) }
 }
 
 /// Every name in a pattern, those of properties too.
@@ -265,13 +374,14 @@ priv fn visible(a: syntax.Ast, text: str, cuts: Vec<(u32, u32)>, s: u32) -> str 
 }
 
 /// Where the bodies in the statement `s` that do not show start and end, in order. None of its nodes
-/// comes before `first`.
-pub fn hidden_in(a: syntax.Ast, first: u32, s: u32) -> Vec<(u32, u32)> {
+/// comes before `first`. With `opens`, also those of functions that say nothing of what they return, of the kinds in [[declares_itself]].
+pub fn hidden_in(a: syntax.Ast, first: u32, s: u32, opens: bool) -> Vec<(u32, u32)> {
     let all: Vec<(u32, u32)> = []
     // Nodes stand behind their children, so a statement and all in it follow each other.
     for id in first..=s {
         // A constructor can give the fields their types, and a function that is called where it is written runs with what is around it.
-        let .Func { kind, ret: .Some(_), body: .Some(body), .. } = a.nodes[id].data else { continue }
+        let .Func { kind, ret, body: .Some(body), .. } = a.nodes[id].data else { continue }
+        if ret is .None && !(opens && declares_itself(a, id, s)) { continue }
         if kind != syntax.FuncKind.Ctor && !check.called_at_once(a, id) && stands_in(a, id, s) { all.push((a.nodes[body].start, a.nodes[body].end)) }
     }
     all.sort_by { x, y => x.0.cmp(y.0) }
@@ -282,6 +392,30 @@ pub fn hidden_in(a: syntax.Ast, first: u32, s: u32) -> Vec<(u32, u32)> {
         out.push(one)
     }
     out
+}
+
+/// Whether the function `id` is itself what the statement `s` declares: `function f`, a method of a class with that body alone, or
+/// `const f = () =>` with nothing around it. Then all that its body shows is in its own signature. One that is given to a call, or stands
+/// in an object, can show in other types.
+priv fn declares_itself(a: syntax.Ast, id: u32, s: u32) -> bool {
+    if id == s { return true }
+    let up = a.parent(id)
+    if a.parent(up) != s { return false }
+    match a.nodes[up].data {
+        .Decl { name, ty: .None, .. } => a.nodes[name].data is .Ident(_)
+        .CMethod { .. } => !is_overloaded(a, up)
+        _ => false
+    }
+}
+
+/// Whether the method `m` has signatures without a body. These are all that shows of it.
+priv fn is_overloaded(a: syntax.Ast, m: u32) -> bool {
+    a.children(a.parent(m)).any { other =>
+        match a.nodes[other].data {
+            .CMethod { func, .. } => a.nodes[func].data is .Func { body: .None, .. } && check.same_member(a, other, m)
+            _ => false
+        }
+    }
 }
 
 /// Whether `id` is in the tree of `s`, and nothing the parser gave up on, but not in what a parameter is without an
@@ -297,8 +431,9 @@ priv fn stands_in(a: syntax.Ast, id: u32, s: u32) -> bool {
     at == s
 }
 
-/// Whether something in `id` can change what is known of a variable when the module runs.
-priv fn changes(a: syntax.Ast, id: u32) -> bool {
+/// Whether something in `id` can change what is known of a variable when the module runs. With `deep`, also in a function that
+/// another one gets.
+priv fn changes(a: syntax.Ast, id: u32, deep: bool) -> bool {
     if check.changes_known(a, id) { return true }
     match a.nodes[id].data {
         // It runs with the module, and has statements.
@@ -306,11 +441,11 @@ priv fn changes(a: syntax.Ast, id: u32) -> bool {
         .Func { .. } => {
             // One that is called where it is written runs with the module, and a test in it can hold after it.
             if check.called_at_once(a, id) { return true }
-            if !(a.nodes[a.parent(id)].data is .Paren(_) | .Call { .. }) { return false }
+            if !deep || !(a.nodes[a.parent(id)].data is .Paren(_) | .Call { .. }) { return false }
         }
         _ => {}
     }
-    a.children(id).any { k => changes(a, k) }
+    a.children(id).any { k => changes(a, k, deep) }
 }
 
 /// Adds to `out` what `by` has for everything in `text` that could be a name.

@@ -298,6 +298,24 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
     }
 }
 
+/// Parses the files at `paths` that `ahead` has no tree of yet, side by side.
+priv fn read_rest(paths: Vec<str>, mut ahead: Trees, hands: u64) needs { std.sys.Fs, std.tasks.Tasks } {
+    let own = Ahead.new([f.clone() for f in paths if !ahead.read.contains(f)], std.mem.replace(mut ahead.kept, Map.new()))
+    let found = scope {
+        let rest = fork { own.work_beside(hands) }
+        let mine = own.work()
+        let found = std.tasks.Task.join_ok(move rest)
+        found.push(move mine)
+        move found
+    }
+    let trees = own.trees(move found)
+    ahead.kept = std.mem.replace(mut trees.kept, Map.new())
+    for path in [p.clone() for p in trees.read.keys_view()] {
+        let tree = trees.read.remove(path)
+        if move tree is .Some(one) { ahead.read.insert(path.clone(), move one) }
+    }
+}
+
 /// The text of every file a build writes, and what it removes besides old output.
 priv struct Made {
     files: Vec<(str, str)> = []
@@ -310,7 +328,7 @@ priv struct Made {
 priv fn past_beside(site: Site, p: Program, router: Router, order: Vec<u64>, w: Stopwatch) -> (Past, Option<Grouped>) needs { std.tasks.Tasks, std.sys.Clock } {
     scope {
         let rest = fork { past_of(site, router, p) }
-        let out = in_groups(p, router, order, site.options, w)
+        let out = in_groups(p, router, order, [], site.options, w)
         (std.tasks.Task.join_ok(move rest), move out)
     }
 }
@@ -318,6 +336,12 @@ priv fn past_beside(site: Site, p: Program, router: Router, order: Vec<u64>, w: 
 /// Makes the Luau of every file. No problem shows what the environment has.
 priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let secrets: Vec<str> = []
+    held.is_careful = false
+    held.needs_full = false
+    held.faces = Map.new()
+    held.asked = []
+    held.faceless = []
+    held.alike = []
     let made = try { compile_openly(site, behind, unwritten, translator, mut held, mut o, mut notes, mut secrets)? } catch {
         Refused { text, files, problems, notes: more } => {
             let shown = Refused { text: move text, files: move files, problems: move problems, notes: move more }
@@ -358,9 +382,12 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
             held.steps.lines.truncate(steps)
         }
         round += 1
-        leaving = if more.len() == 0 || round == 4 { Leaving {} } else { std.mem.replace(mut p.leaving, Leaving {}) }
+        let is_whole = more.len() == 0 || round == 4
+        leaving = if is_whole { Leaving {} } else { std.mem.replace(mut p.leaving, Leaving {}) }
         leaving.need(move more)
         ahead = Trees { read: trees_after(mut p.ast, given, Map.new()), kept: std.mem.replace(mut p.kept, Map.new()) }
+        // As after a save that is wrong: most of the program is still to be parsed.
+        if is_whole { read_rest([f.clone() for f in c.files if !unwritten.contains(f)], mut ahead, site.options.hands()) }
         known.0 = std.mem.replace(mut p.ast, syntax.Ast.new())
     }
     // A transformer has the program read again.
@@ -555,7 +582,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             let (past, out) = past_beside(site, p, router, order, w)
             now = .Some(move past)
             move out
-        } else { in_groups(p, router, order, site.options, w) }
+        } else { in_groups(p, router, order, held.asked, site.options, w) }
     }
     // What was not dealt proves nothing. One checker has to write declarations, and projects that others refer to do.
     if site.options.is_dealt() && grouped is .None && !c.declares() { fail stop("--deal needs two files, and each of them once") }
@@ -566,6 +593,9 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let checker = match move grouped {
         .Some(.Done(all)) => {
             let files = std.mem.take(mut all.files)
+            held.hear(p, all.told)
+            for why in held.faceless.clone() { held.steps.say(notes, "what its bodies show is not known: $why") }
+            for path in held.alike.clone() { held.steps.say(notes, "shows the types that it did: $path") }
             held.steps.files(notes, p, [f.file for f in files if f.stays is .None], site.here, w)
             for n in 0..files.len() {
                 let i = files[n].file

@@ -14,10 +14,11 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { random } from "./random.mjs";
-import { another, SHOWN } from "./shown.mjs";
+import { another, LIBRARY, SHOWN } from "./shown.mjs";
 
 const here = path.join(import.meta.dirname, "../fixtures/projects");
 const oracle = path.join(import.meta.dirname, "../reference/roblox-ts/node_modules");
+const library = path.join(import.meta.dirname, "../../packages/library/modules");
 const flamework = path.join(import.meta.dirname, "../reference/flamework/node_modules/rbxts-transformer-flamework");
 const args = process.argv.slice(2);
 const option = (name, otherwise) => {
@@ -32,6 +33,29 @@ const goesByCase = args.includes("--cases");
 if (goesByCase) args.splice(args.indexOf("--cases"), 1);
 const goesByPlan = args.includes("--planned");
 if (goesByPlan) args.splice(args.indexOf("--planned"), 1);
+// With --bodies, most edits put another statement into a body that says nothing of what it returns, often in the same file as the last one.
+const goesIntoBodies = args.includes("--bodies");
+if (goesIntoBodies) args.splice(args.indexOf("--bodies"), 1);
+// How often a build found that an edited file shows the types it did, which it says with --verbose.
+const counts = args.includes("--count");
+if (counts) args.splice(args.indexOf("--count"), 1);
+const hits = { same: 0, unknown: {} };
+const STEPS = /^(Building project: .*|compiling as .*|copy include files .*|writing compiled files .*|running transformers.*|nothing has changed since the last build|\s*\d+\/\d+ compile .*|what its bodies show is not known: .*|shows the types that it did: .*)$/;
+/** Counts what the steps of a build say. */
+function count(lines) {
+	for (const line of lines) {
+		if (line.startsWith("shows the types")) hits.same++;
+		const why = /^what its bodies show is not known: .*?: (.*)$/.exec(line)?.[1];
+		if (why !== undefined) hits.unknown[why] = (hits.unknown[why] ?? 0) + 1;
+	}
+}
+const withoutSteps = said => said.split("\n").filter(line => !STEPS.test(line)).join("\n");
+function runCounted(dir, words) {
+	if (!counts || words.includes("--json")) return run(dir, words);
+	const said = run(dir, [...words, "--verbose"]);
+	count(said.split("\n"));
+	return withoutSteps(said);
+}
 const goesByShown = args.includes("--shown");
 if (goesByShown) args.splice(args.indexOf("--shown"), 1);
 const steps = option("--steps", 60);
@@ -39,6 +63,7 @@ const seed = option("--seed", 1);
 const [given, ...only] = args;
 if (given === undefined) throw new Error("name the compiler to run");
 const exe = path.resolve(given);
+const version = goesByShown ? spawnSync(exe, ["--version"], { encoding: "utf8" }).stdout.split(" ")[0] : "";
 
 /**
  * Files that narrow by `isText`, which is a guard without saying so: one that imports it, and one that only imports the file that
@@ -136,7 +161,7 @@ function withoutMoved(said) {
 const plain = (dir, said) => slashes(withoutMoved(said).replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
 	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8", env: { ...process.env, ...variables } });
-	return `${done.status}\n${plain(dir, `${done.stdout}${done.stderr}`)}`;
+	return `${done.status ?? done.signal}\n${plain(dir, `${done.stdout}${done.stderr}`)}`;
 };
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
@@ -149,7 +174,7 @@ class Watcher {
 		this.path = log;
 		// One file for both streams keeps their order.
 		this.log = fs.openSync(log, "w+");
-		this.process = spawn(exe, [...words, "-w", ...(polls ? ["--usePolling"] : [])], { cwd: dir, stdio: ["ignore", this.log, this.log], env: { ...process.env, ...variables } });
+		this.process = spawn(exe, [...words, ...(counts ? ["--verbose"] : []), "-w", ...(polls ? ["--usePolling"] : [])], { cwd: dir, stdio: ["ignore", this.log, this.log], env: { ...process.env, ...variables } });
 	}
 	#read() {
 		const [, ...parts] = fs.readFileSync(this.path, "utf8").split(/^\[[\d:]+ [AP]M\] /m);
@@ -159,18 +184,28 @@ class Watcher {
 		this.found = Number(/^Found (\d+)/.exec(parts.at(-1))?.[1]);
 		this.#said = last < 0 ? "" : parts[last].slice(parts[last].indexOf("\n\n") + 2);
 	}
+	get isOver() {
+		return this.process.exitCode !== null || this.process.signalCode !== null;
+	}
+	/** How it ended, when it did by itself, and the last it wrote, also where no build said anything. */
+	get ending() {
+		if (!this.isOver) return undefined;
+		return `the program ended by itself, with ${this.process.signalCode ?? this.process.exitCode}. The last it wrote:\n${fs.readFileSync(this.path, "utf8").slice(-2000)}`;
+	}
 	/** What it says once it has had the time to see a change, and has built. */
 	async rest() {
-		for (let quiet = 0; quiet < 60 && this.process.exitCode === null; quiet++) {
+		for (let quiet = 0; quiet < 60 && !this.isOver; quiet++) {
 			this.#read();
 			if (this.isBusy) quiet = 0;
 			await pause(10);
 		}
-		if (this.process.exitCode !== null) return `ended with ${this.process.exitCode}\n${this.#said}`;
-		return `${this.found === 0 ? 0 : 1}\n${plain(this.dir, this.#said)}`;
+		if (this.isOver) return `ended with ${this.process.signalCode ?? this.process.exitCode}\n${this.#said}`;
+		const said = plain(this.dir, this.#said);
+		return `${this.found === 0 ? 0 : 1}\n${counts ? withoutSteps(said) : said}`;
 	}
 	async end() {
-		if (this.process.exitCode !== null) return fs.closeSync(this.log);
+		if (counts) count(fs.readFileSync(this.path, "utf8").split(/\r?\n/));
+		if (this.isOver) return fs.closeSync(this.log);
 		const ended = new Promise(done => this.process.on("exit", done));
 		this.process.kill();
 		await ended;
@@ -389,11 +424,25 @@ function edit(dir, first, cases, n, isWrong, given) {
 			put("src/asks_held.ts", 'import { g } from "./held";\nexport const it = g() ? 1 : 2;\n')(side);
 		}];
 	};
+	/** Another statement at the start of a body whose type nobody wrote, which leaves that type alone. */
+	const within = () => {
+		const marked = code.filter(f => /print\("in \d+"\); */.test(all.get(f)));
+		if (marked.length > 0 && below(4) !== 0) {
+			const f = pick(marked);
+			return [`the statement in a body of ${f}`, put(f, all.get(f).replace(/print\("in \d+"\); */, `print("in ${n}");${" ".repeat(below(3) * 14)}`))];
+		}
+		const start = /(?:\bfunction\b[^(){}\n]*\([^(){}\n]*\)|\([^(){}\n]*\)\s*=>|^\s*(?!if\b|for\b|while\b|switch\b|catch\b|constructor\b)[\w ]+\([^(){}\n]*\))\s*\{/gm;
+		const places = code.filter(f => !f.endsWith(".d.ts")).flatMap(f => [...all.get(f).matchAll(start)].map(m => [f, m.index + m[0].length]));
+		if (places.length === 0) return ["nothing", () => {}];
+		const [f, at] = pick(places);
+		return [`a statement in the body at ${at} of ${f}`, put(f, `${all.get(f).slice(0, at)} print("in ${n}");${all.get(f).slice(at)}`)];
+	};
 	/** Other bodies, or the first of them, where the types that others see come from a body. */
 	const shows = isNew => {
 		const [title, made] = another(all, pick, isNew);
 		return [title, side => made.forEach(([f, t]) => put(f, t)(side))];
 	};
+	if (goesIntoBodies && n % 6 !== 0) return within();
 	if (goesByShown) return shows(!all.has(SHOWN) || below(8) === 0);
 	if (!goesByCase && n % 7 !== 0 && (all.has(HELD) || all.has(SHOWN)) && below(2) === 0) return all.has(HELD) && (!all.has(SHOWN) || below(2) === 0) ? assigns() : shows(false);
 	const the = one => [`the case ${one.title}`, side => one.files.forEach(([f, t]) => (f === "env.txt" ? (variables = watches ? variables : inLines(t)) : put(f, t)(side)))];
@@ -540,6 +589,11 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 		if (fs.existsSync(path.join(side, "packages"))) fs.renameSync(path.join(side, "packages"), path.join(side, "node_modules"));
 		for (const f of ["git", "env"]) if (fs.existsSync(path.join(side, `dot-${f}`))) fs.renameSync(path.join(side, `dot-${f}`), path.join(side, `.${f}`));
 		for (const p of ["types", "compiler-types"]) fs.cpSync(path.join(oracle, "@rbxts", p), path.join(side, "node_modules/@rbxts", p), { recursive: true });
+		if (goesByShown) {
+			const put = path.join(side, LIBRARY);
+			fs.cpSync(library, path.dirname(put), { recursive: true, filter: f => fs.statSync(f).isDirectory() || f.endsWith(".d.ts") });
+			fs.writeFileSync(put, JSON.stringify({ name: "bloodmoon", version }));
+		}
 		// Bloodmoon does the transformer's work itself, but asks for its version.
 		if (fs.existsSync(flamework)) fs.cpSync(path.join(flamework, "package.json"), path.join(side, "node_modules/rbxts-transformer-flamework/package.json"));
 	};
@@ -605,7 +659,7 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 		const stamps = () => (fs.existsSync(kept) ? fs.readdirSync(kept).map(f => (fs.readFileSync(path.join(kept, f), "utf8") === "building\n" ? "" : fs.statSync(path.join(kept, f)).mtimeMs)).join() : "");
 		const before = stamps();
 		const builds = watcher?.builds;
-		const said = watches ? [await watcher.rest(), runClean(fresh, words)] : [run(again, words), runClean(fresh, words)];
+		const said = watches ? [await watcher.rest(), runClean(fresh, words)] : [runCounted(again, words), runClean(fresh, words)];
 		const compare = () => {
 			const [a, b] = sides.map(files);
 			if (name === "flamework") [a, b].forEach((side, n) => learn(n, side));
@@ -625,6 +679,7 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 		wrong++;
 		console.log(`${name}, step ${n} of seed ${seed}: ${differs.join(", ")}\n  ${past.slice(-6).join("\n  ")}`);
 		if (said[0] !== said[1]) console.log(`leaning on the last build: ${said[0].slice(0, 600)}\nin full: ${said[1].slice(0, 600)}`);
+		if (watcher?.ending) console.log(watcher.ending);
 		if (!goesByShown || watches) break;
 		// A series goes on from the full build, to see what else goes wrong.
 		fs.rmSync(again, { recursive: true, force: true });
@@ -641,5 +696,6 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 		console.log(`${name}: no step was right, so this says nothing`);
 	}
 }
+if (counts) console.log(`${hits.same} edited files showed the types they did; not known: ${JSON.stringify(hits.unknown)}`);
 fs.rmSync(temp, { recursive: true, force: true });
 process.exitCode = wrong === 0 ? 0 : 1;

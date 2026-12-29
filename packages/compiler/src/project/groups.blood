@@ -22,6 +22,8 @@ pub struct Worked {
     pub files: Vec<Lowered> = []
     /// What all of them noted, and what is still known of files that stay.
     pub pairs: Set<(str, str)> = Set.new()
+    /// What the files show that were asked for.
+    pub told: Vec<Told> = []
     /// How many pairs of types the checkers remember together, for each relation.
     remembered: Vec<i64> = [0, 0, 0, 0, 0]
 }
@@ -29,6 +31,7 @@ pub struct Worked {
 priv fn Worked.join(mut w: Worked, move more: Worked) {
     w.files.append_move(std.mem.take(mut more.files))
     join_pairs(mut w.pairs, more.pairs)
+    w.told.append_cloned(more.told)
     for i in 0..w.remembered.len() { w.remembered[i] += more.remembered[i] }
 }
 
@@ -80,6 +83,8 @@ priv struct Job {
     groups: Vec<Vec<u64>>
     /// The files to lower, in order.
     order: Vec<u64>
+    /// Those of them to write the types of that they show.
+    asked: Vec<u64>
     options: Options
 }
 
@@ -131,7 +136,7 @@ priv fn shares(sizes: Vec<u64>, count: u64) -> Vec<Vec<u64>> {
 priv fn size_of(a: syntax.Ast, i: u64) -> u64 { (a.files[i].root - a.files[i].first + 1).to_u64() }
 
 /// Checks `p` in groups, and lowers the files in `order`. `None` when it is not to be split.
-pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
+pub fn in_groups(p: Program, router: Router, order: Vec<u64>, asked: Vec<u64>, options: Options, w: Stopwatch) -> Option<Grouped> needs { std.tasks.Tasks, std.sys.Clock } {
     // A file with syntax errors is wrong already, and dealing shows as much there as elsewhere.
     let width = std.tasks.Tasks.width()
     if width == 1 || p.ast.problems.len() > 0 && !options.is_dealt() { return .None }
@@ -147,7 +152,7 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, 
     // Every group would have a copy.
     c.b.forget_files()
     let s = Signals { is_wrong: std.sync.Atomic.new(p.ast.problems.len() > 0), others: std.sync.Latch.new(groups.len() - 1) }
-    let job = Job { router: router.clone(), groups: move groups, order: order.clone(), options: options.clone() }
+    let job = Job { router: router.clone(), groups: move groups, order: order.clone(), asked: asked.clone(), options: options.clone() }
     let out = first_of(p, job, move c, s, w)
     .Some(move out)
 }
@@ -179,7 +184,7 @@ priv fn in_order(job: Job, move made: Worked, move more: Worked) -> Grouped {
         let .Some(n) = at.lookup(i) else { return .Anew }
         out.push(std.mem.replace(mut made.files[n], Lowered { file: i, text: "", diags: [], warnings: [] }))
     }
-    .Done(Worked { files: move out, pairs: std.mem.replace(mut made.pairs, Set.new()), remembered: made.remembered })
+    .Done(Worked { files: move out, pairs: std.mem.replace(mut made.pairs, Set.new()), told: std.mem.take(mut made.told), remembered: made.remembered })
 }
 
 /// Checks and lowers the first group, or checks everything once something is wrong.
@@ -268,7 +273,14 @@ priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signa
         w.stop(i, from)
         out.push(Lowered { file: i, text: done.code.clone(), takes: .Some(done.takes.clone()), diags: done.diags.clone(), warnings: done.warnings.clone() })
     }
-    Worked { files: move out, pairs: pairs_of(l.c, p.ast), remembered: l.c.remembered() }
+    let pairs = pairs_of(l.c, p.ast)
+    // Before the faces are written, so that writing them is not what sends a build back to one checker.
+    let remembered = l.c.remembered()
+    let told: Vec<Told> = []
+    for i in job.asked {
+        if own.contains(i) && told_of(mut l.c, p, i) is .Some(one) { told.push(one.clone()) }
+    }
+    Worked { files: move out, pairs: move pairs, told: move told, remembered: move remembered }
 }
 
 /// Whether `c` found an error so far that no comment silences.
