@@ -71,21 +71,31 @@ test "types with one name are told apart by their files" {
 }
 
 test "a hidden error gives no Luau that Luau cannot read" {
+    // Each source, and what its build has to say.
+    let cases: Vec<(str, str)> = []
     for text in ["// @ts-ignore\nbreak;", "// @ts-ignore\ncontinue;", "for (;;) {\n    const f = () => {\n        // @ts-expect-error\n        break;\n    };\n}"] {
-        assert compile(syntax.Ast.new(), "t.ts", text) is .Err(why) && why.contains("TS110") && !why.contains("TS2578")
+        cases.push((text.clone(), "TS110"))
     }
     for text in ["// @ts-ignore\n5 = 1;", "// @ts-ignore\n--5;", "// @ts-ignore\nfor (5 of [1]) {}", "// @ts-ignore\n[5] = [1];", "// @ts-ignore\nundefined = 1;"] {
-        assert compile(syntax.Ast.new(), "t.ts", text) is .Err(why) && why.contains("TS2") && !why.contains("TS2578")
+        cases.push((text.clone(), "TS2"))
     }
-    assert compile(syntax.Ast.new(), "t.ts", "// @ts-ignore\ntrue++;") is .Err(why) && why.contains("Only a variable or a property can be written to")
+    cases.push(("// @ts-ignore\ntrue++;", "Only a variable or a property can be written to"))
     for text in ["export const z = 1;\n// @ts-ignore\nreturn;", "// @ts-ignore\nreturn;\nexport const z = 1;"] {
-        assert compile(syntax.Ast.new(), "t.ts", text) is .Err(why) && why.contains("cannot `return` outside a function")
+        cases.push((text.clone(), "cannot `return` outside a function"))
     }
     for name in ["end", "until", "$$a"] {
-        let text = "declare function f(a: unknown): void;\n// @ts-ignore\nf($name);"
-        assert compile(syntax.Ast.new(), "t.ts", text) is .Err(why) && why.contains("Cannot use the name `$name`")
-        let imported = "declare function f(a: unknown): void;\n// @ts-ignore\nimport { $name } from \"./nowhere\";\nf($name);"
-        assert compile(syntax.Ast.new(), "t.ts", imported) is .Err(why) && why.contains("Cannot use the name `$name`")
+        let used = "export {};\n// @ts-ignore\nprint($name);"
+        let imported = "// @ts-ignore\nimport { $name } from \"./nowhere\";\nprint($name);"
+        for text in [used, imported] { cases.push((text.clone(), "Cannot use the name `$name`")) }
+    }
+    // With the real library: without one a list has no type to go over.
+    let made = compile_apart(installed()?, [Source { path: "$i.ts", text: cases[i].0.clone() } for i in 0..cases.len()])
+    for i in 0..cases.len() {
+        let why = match made[i] {
+            .Ok(_) => "it built"
+            .Err(refusal) => report.plain(refusal.files, refusal.problems)
+        }
+        assert why.contains(cases[i].1) && !why.contains("TS2578")
     }
 }
 
