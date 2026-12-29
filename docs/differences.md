@@ -68,8 +68,6 @@ Without an error in the game:
 | `list-with-fields` | A list with a named field, `number[] & { tag?: number }`: `for … of` goes through that field too, and `forEach`, `map`, `filter` and their like stop with an error at it | `miscompiled_list_with_fields` |
 | `list-grows` | `forEach`, `map`, `filter`, `some`, `every`, `find` and their like go on to what their function puts at the end of the list | `miscompiled_list_grows` |
 | `own-then` | `await` of an object with a `then` of its own gives the object, and does not wait for what its `then` gives. So does `Promise.all` | `miscompiled_own_then` |
-| `settled-of-grown-list` | `Promise.allSettled` of a list that gets longer afterwards never ends | `miscompiled_promise_library` |
-| `settled-warns` | `Promise.allSettled` takes the failure of a promise, and the library warns of it all the same, `Unhandled Promise rejection` | `differs_promises_cancelled` |
 | `any-of-none` | `Promise.any([])` gives `undefined`, and does not fail | `miscompiled_promise_library` |
 | `race-hook-throws` | `Promise.race` and `Promise.all` never end where one fails and the `onCancel` of another one throws | `miscompiled_promise_hook` |
 
