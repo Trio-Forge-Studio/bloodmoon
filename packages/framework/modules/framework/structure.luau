@@ -595,7 +595,7 @@ local function close(session: any, closer: any)
 	end)
 end
 
-local function piece(handler: any, record: any)
+local function beginFor(handler: any, record: any)
 	core.scopeIn(handler.scope, record.node, function()
 		core.current().player = record.player
 		if handler.isProgram then
@@ -616,7 +616,7 @@ local function arrive(session: any, player: Player)
 	session.players[player] = record
 	table.insert(session.records, record)
 	for _, handler in table.clone(session.handlers) do
-		piece(handler, record)
+		beginFor(handler, record)
 	end
 end
 
@@ -678,7 +678,7 @@ local function onPlayer(run: any, isProgram: boolean?)
 		watchPlayers(session)
 		table.insert(session.handlers, handler)
 		for _, record in table.clone(session.records) do
-			piece(handler, record)
+			beginFor(handler, record)
 		end
 	end)
 end
