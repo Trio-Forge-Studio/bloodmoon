@@ -14,8 +14,7 @@ pub enum Grouped {
     /// Something is wrong: what the groups said, some of it twice, and at least the files before the
     /// first wrong one, lowered.
     Wrong(Vec<check.Diag>, Vec<Lowered>)
-    /// Only one checker can tell what is to be said.
-    Anew
+    Anew(str)
 }
 
 /// What some of the groups made.
@@ -59,10 +58,24 @@ priv struct Signals {
     once: std.sync.Atomic<u64>
     /// Only one checker can tell what is to be said.
     is_anew: std.sync.Atomic<bool>
+    why: std.sync.Atomic<u64>
 }
 
 /// No file is wrong.
 const NEVER: u64 = 1 << 60
+
+priv fn reasons(n: u64) -> str {
+    let out = ""
+    if n % 100 > 0 { out.push("swayed ") }
+    if n / 100 % 100 > 0 { out.push("ahead ") }
+    if n >= 10000 { out.push("once") }
+    out
+}
+
+priv fn Signals.tell(s: Signals, why: u64) {
+    let _ = s.why.fetch_add(why, .AcqRel)
+    s.is_anew.store(true, .Release)
+}
 
 priv fn Signals.note_wrong(s: Signals, at: u64) {
     let known = s.first.load(.Acquire)
@@ -135,7 +148,7 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, 
     let c = check.start(p.ast)
     // Every group would have a copy.
     c.b.forget_files()
-    let s = Signals { first: std.sync.Atomic.new(NEVER), once: std.sync.Atomic.new(0), is_anew: std.sync.Atomic.new(false) }
+    let s = Signals { first: std.sync.Atomic.new(NEVER), once: std.sync.Atomic.new(0), is_anew: std.sync.Atomic.new(false), why: std.sync.Atomic.new(0) }
     let job = Job { router: router.clone(), groups: move groups, order: order.clone(), options: options.clone() }
     let out = first_of(p, job, move c, s, w)
     .Some(move out)
@@ -145,14 +158,14 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, options: Options, 
 priv fn first_of(p: Program, job: Job, move c: check.Checker, s: Signals, w: Stopwatch) -> Grouped needs { std.tasks.Tasks, std.sys.Clock } {
     let all = follow_all(p, job, 0, move c, s, w)
     // Also when no error is left: one checker may say a thing where no comment silences it.
-    if s.is_anew.load(.Acquire) { return .Anew }
+    if s.is_anew.load(.Acquire) { return .Anew(reasons(s.why.load(.Acquire))) }
     let first = s.first.load(.Acquire)
     if first == NEVER { return in_order(job, move all.files) }
     // An error that one group found can be what a comment in a file of another waits for.
-    if first_wrong(p, job, all.said) != first { return .Anew }
+    if first_wrong(p, job, all.said) != first { return .Anew("place") }
     let made: Set<u64> = Set.new()
     for f in all.files { let _ = made.insert(f.file) }
-    if job.order[..std.num.min(first, job.order.len())].any({ i => !made.contains(i) }) { return .Anew }
+    if job.order[..std.num.min(first, job.order.len())].any({ i => !made.contains(i) }) { return .Anew("missing") }
     .Wrong(move all.said, move all.files)
 }
 
@@ -173,7 +186,7 @@ priv fn in_order(job: Job, move files: Vec<Lowered>) -> Grouped {
     for n in 0..files.len() { at.insert(files[n].file, n) }
     let out: Vec<Lowered> = []
     for i in job.order {
-        let .Some(n) = at.lookup(i) else { return .Anew }
+        let .Some(n) = at.lookup(i) else { return .Anew("missing right") }
         out.push(std.mem.replace(mut files[n], Lowered { file: i, text: "", diags: [], warnings: [] }))
     }
     .Done(move out)
@@ -209,11 +222,13 @@ priv fn follow(p: Program, job: Job, at: u64, move c: check.Checker, s: Signals,
         let from = w.now()
         c.check_file(p.ast, i)
         w.stop(i, from)
-        if c.is_swayed() { s.is_anew.store(true, .Release) }
+        if c.is_swayed() { s.tell(1) }
         if s.is_anew.load(.Acquire) { return Worked {} }
     }
     c.complete(p.ast, job.groups[at])
-    if c.is_swayed() || c.speaks_ahead(p.ast, own) || c.speaks_once() && s.once.fetch_add(1, .AcqRel) > 0 { s.is_anew.store(true, .Release) }
+    if c.is_swayed() { s.tell(1) }
+    if c.speaks_ahead(p.ast, own) { s.tell(100) }
+    if c.speaks_once() && s.once.fetch_add(1, .AcqRel) > 0 { s.tell(10000) }
     note_first(p, job, c, at, own, s)
     let said = c.diags.clone()
     Worked { files: lower_all(p, job, own, move c, s, w), said: move said }
