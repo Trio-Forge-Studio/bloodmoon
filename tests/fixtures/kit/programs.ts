@@ -169,6 +169,42 @@ assert(heard() === "paid of 200, at 1, paid of 150, at 2, at 3");
 assert(ran(looped(60)) === "NoCoins 40");
 assert(heard() === "paid of 60, at 1, at 2");
 
+// In a loop over an iterator that has a `return`: the same gets out, and the iterator is closed
+class Turns {
+	at = 0;
+	next(): IteratorResult<number, undefined> {
+		this.at += 1;
+		return this.at > 3 ? { done: true, value: undefined } : { done: false, value: this.at };
+	}
+	return(): IteratorResult<number, undefined> {
+		say("closed");
+		return { done: true, value: undefined };
+	}
+	[Symbol.iterator]() {
+		return this;
+	}
+}
+const turned = Effect.fn(function* (coins: number, how: string) {
+	for (const at of new Turns()) {
+		if (how === "value") return `value ${at}`;
+		if (how === "of another") return `left ${yield* pay(coins)}`;
+		if (how === "directly") return yield* pay(coins);
+		if (how === "break") break;
+		coins = yield* pay(coins);
+	}
+	return `end ${coins}`;
+});
+assert(ran(turned(80, "value")) === "gave value 1");
+assert(ran(turned(80, "of another")) === "gave left 30");
+assert(ran(turned(80, "directly")) === "gave 30");
+assert(ran(turned(80, "break")) === "gave end 80");
+assert(ran(turned(200, "on")) === "gave end 50");
+assert(ran(turned(60, "on")) === "NoCoins 40");
+assert(
+	heard() ===
+		"closed, paid of 80, closed, paid of 80, closed, closed, paid of 200, paid of 150, paid of 100, paid of 60, closed",
+);
+
 // A program in a program, and one that gives nothing
 Effect.run(
 	Effect.gen(function* () {

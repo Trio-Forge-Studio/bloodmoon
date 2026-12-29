@@ -21,6 +21,15 @@ pub fn Known.saved(k: Known) -> str {
     out
 }
 
+/// Whether a text begins as what [[Known.saved]] writes, of whatever version. `bloodmoon fmt` leaves such a file as it is.
+pub fn is_saved(text: str) -> bool {
+    let start = "{\"version\":"
+    if !text.starts_with(start) { return false }
+    let at = start.len()
+    while at < text.len() && std.text.is_ascii_digit(text.byte(at)) { at += 1 }
+    at > start.len() && text.matches_at(at, ",\"is_model\":")
+}
+
 /// What [[Known.saved]] wrote, or nothing when `text` is something else.
 pub fn read_saved(text: str) -> Option<Known> {
     let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => { return .None } }
@@ -62,6 +71,8 @@ test "the lines of a version are read as they were saved" {
     assert text == "{\"version\":1,\"is_model\":true,\"shared\":[\"C\"],\"scripts\":{\n\"A\":{\"path\":\"src/a.ts\",\"from\":[]},\n\"B.\\\"b\\\"\":{\"path\":\"src/b.ts\",\"from\":[3,1,41,0,42,7]}\n}}\n"
     let .Some(again) = read_saved(text) else { fail std.Malformed { at: 0 } }
     assert again.saved() == text
+    assert is_saved(text) && is_saved(text.replace(":1,", ":12,"))
+    for other in ["", "{\"version\":1}", "{\"version\":,\"is_model\":true}", "{ \"version\": 1, \"is_model\": true }"] { assert !is_saved(other) }
     for wrong in ["", "[]", "{}", "{\"version\":2,\"scripts\":{}}", "{\"version\":1,\"scripts\":{\"A\":{\"path\":\"a\",\"from\":[1]}}}", "{\"version\":1,\"scripts\":{\"A\":{\"path\":\"a\",\"from\":[1,-1]}}}"] {
         assert read_saved(wrong) is .None
     }

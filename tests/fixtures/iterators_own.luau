@@ -1,5 +1,6 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
+local left = 5
 local It
 do
 	It = setmetatable({}, {
@@ -15,12 +16,13 @@ do
 	function It:constructor()
 	end
 	function It:next()
+		left -= 1
 		return {
-			value = "",
-			done = false,
+			value = `{left}`,
+			done = left < 0,
 		}
 	end
-	It[Symbol.iterator] = function(self)
+	It["@@iterator"] = function(self)
 		return self
 	end
 end
@@ -59,19 +61,24 @@ do
 			done = false,
 		}
 	end
-	FooIt[Symbol.iterator] = function(self)
+	FooIt["@@iterator"] = function(self)
 		return self
 	end
 end
 do
 	local _binding = It.new()
-	local _next = _binding.next
-	local _result = _next()
+	local _own = _binding["@@iterator"]
+	local _iterator = _binding
+	if _own then
+		_iterator = _own(_binding)
+	end
+	local _next = _iterator.next
+	local _result = if _own then _next(_iterator) else _next()
 	local _done = _result.done
 	local a = if _done then nil else _result.value
 	local _value
 	if not _done then
-		local _result_1 = _next()
+		local _result_1 = if _own then _next(_iterator) else _next()
 		_done = _result_1.done
 		_value = if _done then nil else _result_1.value
 	end
@@ -81,10 +88,16 @@ end
 do
 	local function g()
 		return TS.generator(function()
-			local _next = It.new().next
+			local _iterable = It.new()
+			local _own = _iterable["@@iterator"]
+			local _iterator = _iterable
+			if _own then
+				_iterator = _own(_iterable)
+			end
+			local _next = _iterator.next
 			local _currentInput
 			while true do
-				local _result = _next(_currentInput)
+				local _result = if _own then _next(_iterator, _currentInput) else _next(_currentInput)
 				if _result.done then
 					break
 				end

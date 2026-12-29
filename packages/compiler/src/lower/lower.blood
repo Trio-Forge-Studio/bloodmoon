@@ -44,6 +44,8 @@ pub struct Lower {
     pub exports_whole: bool = false
     /// By `try`: what is known of it.
     pub tries: Map<u32, Tried> = Map.new()
+    /// The loops that are functions, so that their iterators can be closed.
+    pub closing: Set<u32> = Set.new()
     /// By class: the variable that holds it inside itself.
     pub class_ids: Map<u32, luau.Expr>
     /// Where the file uses each variable. Not there until something asks.
@@ -145,6 +147,7 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.exports_early = false
     l.exports_whole = false
     l.tries = Map.new()
+    l.closing = Set.new()
     l.class_ids = Map.new()
     l.uses_of = .None
     l.mixed_seen = Set.new()
@@ -781,6 +784,7 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
         .Member { .. } | .Index { .. } | .Call { .. } => {
             if l.effect_call(a, mut out, id) is .Some(value) { return value }
             if l.inlined(a, id) is .Some(value) { return value }
+            if l.known_symbol(a, id) is .Some(key) { return key }
             l.chain(a, mut out, id)
         }
         .Func { .. } => l.function(a, id)
@@ -819,7 +823,10 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
             let x = luau.take(mut sides[0])
             let y = luau.take(mut sides[1])
             if op is .InstanceOf { return l.instance_test(a, id, right, move x, move y) }
-            if op == syntax.Op.In { return l.is_in(mut out, move x, l.type_of(a, left), move y, l.type_of(a, right)) }
+            if op == syntax.Op.In {
+                if l.refuse_hidden_iterator(a, id, left, l.type_of(a, left), l.type_of(a, right)) { return .None }
+                return l.is_in(mut out, move x, l.type_of(a, left), move y, l.type_of(a, right))
+            }
             l.operator(mut out, move x, l.type_of(a, left), op, move y, l.type_of(a, right))
         }
         .Assign { op, left, right } => {

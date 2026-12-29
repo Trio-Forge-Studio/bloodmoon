@@ -11,13 +11,9 @@ end
 local o = {
 	[Ks.k] = 1,
 }
-local iter = {
-	[Symbol.iterator] = 1,
-}
 return {
 	x = x,
 	Ks = Ks,
 	o = o,
-	iter = iter,
 	Other = Ks,
 }

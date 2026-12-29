@@ -26,7 +26,7 @@ When a choice is left open by these, read [docs/deciding.md](docs/deciding.md): 
 | | Faults planted on purpose are noticed | No number yet |
 | No crash, and no build without an end | `node tests/scripts/typescript.mjs` and `node tests/scripts/public.mjs` | None in 9,223 tests of TypeScript and 125 public projects |
 | | `node tests/scripts/broken.mjs EXE` breaks programs at random | No number kept |
-| A newcomer gets from an empty folder to a published game with our tool alone | Somebody walks it before each version, and counts where another tool or a guess is needed | No number yet |
+| A newcomer gets from an empty folder to a published game with our tool alone | Somebody walks it before each version, and counts where another tool or a guess is needed | Two agents walked it with `main`, but for the steps in Studio: 20 places. 15 are repaired in the pages since. Open: Rojo for the sync to Studio, and 4 places in the program |
 | An agent gets a task right the first time | Blind trials | No number yet |
 | Builds as fast as today or faster, with no more memory | `node benchmark/run.mjs`, results in `benchmark/results/`. Nothing measures it before a change is on `main` yet | 0.1.0-alpha.9, a full build of the medium game: 0.34 s, 137 MiB |
 | A whole game made and brought out with the toolchain | It is out | Not yet |

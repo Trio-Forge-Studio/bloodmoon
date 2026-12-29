@@ -1266,7 +1266,11 @@ build. `node apps/site/check-rules.mjs PROGRAM` lints the examples, and `node pa
    of its group: `packages/lint/src/roblox_rules.blood`, `packages/lint/src/written_types.blood`, `packages/lint/src/names.blood`, `packages/lint/src/style.blood`,
    `packages/lint/src/conditions.blood`, `packages/lint/src/statements.blood`, `packages/lint/src/promises.blood`, `packages/lint/src/values.blood`, `packages/lint/src/written.blood`,
    `packages/lint/src/own_names.blood`.
-   `packages/lint/src/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
+   `packages/lint/src/rules.blood` lists the groups and says what is known of a rule. Its `kinds` are the kinds of nodes that the
+   function looks at, `kinds: [.Call, .New]`, by the names of `packages/lint/src/kinds.blood`: the rule is asked at no others. Have the
+   function look at the kind first, before it asks for anything else. `blood test packages/lint/src/kinds_tests.blood` then finds a
+   kind that you forgot. It does not for a rule that leaves quietly without types or a tree of the game: such a rule needs its own test
+   for each kind. A rule without `kinds` is asked at every node, which makes each run slower. Its usual level comes from the
    presets. `packages/lint/src/found.blood` has what it reports with, `packages/lint/src/types.blood` what it can ask of types,
    `packages/lint/src/asked.blood` what the place of an expression asks for, `packages/lint/src/what_waits.blood` what is a promise,
    `packages/lint/src/same_code.blood` whether two expressions are the same, and `Look.learn_names` who declares, reads and
