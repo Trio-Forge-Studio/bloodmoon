@@ -1413,6 +1413,24 @@ show("several values through a `try`", function()
 	local first, _, last = run()
 	return `{first} {last}`
 end)
+show("asked whether it can be gone over", function()
+	local count = Count.new(1)
+	local either = count
+	local other = {
+		n = 1,
+	}
+	local _exp = { count["@@iterator"] ~= nil, count["@@iterator"] ~= nil, either["@@iterator"] ~= nil, other["@@iterator"] ~= nil }
+	local _arg0 = function(v)
+		return `{v}`
+	end
+	-- ▼ ReadonlyArray.map ▼
+	local _newValue = table.create(#_exp)
+	for _k, _v in _exp do
+		_newValue[_k] = _arg0(_v, _k - 1, _exp)
+	end
+	-- ▲ ReadonlyArray.map ▲
+	return table.concat(_newValue, ",")
+end)
 show("functions that keep the value", function()
 	local kept = {}
 	do

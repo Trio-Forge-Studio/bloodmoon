@@ -26,10 +26,10 @@ pub fn Lower.known_symbol(l: Lower, a: syntax.Ast, id: u32) -> Option<luau.Expr>
 
 const HIDDEN_ITERATOR: str = "Luau has no `[Symbol.iterator]` on a list, a set, a map, a string or a generator, so asking for it would not answer as in JavaScript.\nSuggestion: Call it, `x[Symbol.iterator]()`, or ask only a class or an object of your own for it."
 
-/// Reports at `node` that a key of type `key` asks a value of type `ty` for its `[Symbol.iterator]`, when the value may be one of the
-/// library's. Answers whether it did. A call of it is written in another way: see `library_iterator`.
-pub fn Lower.refuse_hidden_iterator(mut l: Lower, a: syntax.Ast, node: u32, key: u32, ty: u32) -> bool {
-    if !l.may_be_iterator_key(key) || !l.may_hide_library_iterator(a, ty) { return false }
+/// Reports at `node` that the key `by`, of type `key`, asks a value of type `ty` for its `[Symbol.iterator]`, when the value may be
+/// one of the library's. Answers whether it did. A call of it is written in another way: see `library_iterator`.
+pub fn Lower.refuse_hidden_iterator(mut l: Lower, a: syntax.Ast, node: u32, by: u32, key: u32, ty: u32) -> bool {
+    if !(l.may_be_iterator_key(key) || l.names_iterator_key(a, by)) || !l.may_hide_library_iterator(a, ty) { return false }
     l.report(node, HIDDEN_ITERATOR)
     true
 }
@@ -37,6 +37,20 @@ pub fn Lower.refuse_hidden_iterator(mut l: Lower, a: syntax.Ast, node: u32, key:
 priv fn Lower.may_be_iterator_key(l: Lower, key: u32) -> bool {
     for part in l.c.t.parts(key) {
         if l.c.t.kinds[part] is .UniqueSym { name, .. } && name == "iterator" && l.c.t.well_known.contains(part) { return true }
+    }
+    false
+}
+
+/// Whether `by` is a name that was declared as `Symbol.iterator`: the type of such a name says only `symbol`.
+priv fn Lower.names_iterator_key(mut l: Lower, a: syntax.Ast, by: u32) -> bool {
+    let at = a.skip_down(by)
+    // One name for another, as far as anybody would write it.
+    for _ in 0..8 {
+        if !(a.nodes[at].data is .Ident(_)) { return false }
+        let .Some(sym) = l.c.b.uses.lookup(at) else { return false }
+        let .Decl { init: .Some(init), .. } = a.nodes[l.c.b.syms[sym].decls[0]].data else { return false }
+        at = a.skip_down(init)
+        if l.may_be_iterator_key(l.type_of(a, at)) { return true }
     }
     false
 }

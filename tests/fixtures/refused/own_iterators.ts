@@ -73,3 +73,4 @@ declare const o: object; print(Symbol.iterator in o); // missed: roblox-ts takes
 function has<T extends object>(x: T) { return Symbol.iterator in x; } print(has([1])); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
 declare const list: number[]; const key = Symbol.iterator; print(key in list); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
 declare const list: number[]; const { [Symbol.iterator]: each } = list; print(each); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
+declare const list: number[]; const first = Symbol.iterator; const key = first; print(key in list); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
