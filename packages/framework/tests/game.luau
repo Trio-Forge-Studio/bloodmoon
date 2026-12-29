@@ -119,32 +119,20 @@ function help.new(options: { [string]: any }?): any
 			return isOver
 		end
 	end
-	-- Closes the server, as Roblox does: what `BindToClose` was given runs.
-	local onClose: { () -> () } = {}
-	game.close = function()
-		for _, run in onClose do
-			env.task.spawn(function()
-				run()
-				game.note("closed")
-			end)
-		end
+	-- Ends what `start` began, as when the server closes.
+	local start, session = it.start, nil
+	it.start = function(services)
+		session = start(services)
 	end
-	local real = env.game
-	local stand = setmetatable({}, {
-		__index = function(_, key)
-			if key == "BindToClose" then
-				return function(_, run)
-					table.insert(onClose, run)
-				end
-			elseif key == "GetService" then
-				return function(_, name)
-					return real:GetService(name)
-				end
+	game.close = function()
+		env.task.spawn(function()
+			it.endSession(session)
+			game.note("closed")
+			if game.onClosed then
+				game.onClosed()
 			end
-			return real[key]
-		end,
-	})
-	env.game = stand
+		end)
+	end
 	return game
 end
 

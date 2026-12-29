@@ -14,7 +14,7 @@ local function service(game: any, name: string, needs: { any }?, body: ((any) ->
 			game.note(`-{name}`)
 		end)
 		return nil, if body then body(game) else { name = name }
-	end)
+	end, true)
 end
 
 tests["a service starts after those it needs, once, and ends before them"] = function()
@@ -137,25 +137,31 @@ tests["a service that throws stops with those that need it, and the others run"]
 	reported(game, "Late: no answer\nShop was not started: it needs Late, which did not start")
 end
 
-tests["a failure that nobody answered is an error, and a plain function gives its value"] = function()
+tests["a program that fails is an error, and what a plain function gives is its value whatever it looks like"] = function()
 	local game = help.new()
 	local NoMap = game.effect.TaggedError("NoMap")
 	local bad = game.it.Service("Bad", nil, function()
 		return NoMap.new({})
-	end)
+	end, true)
 	local plain = game.it.Service("Plain", nil, function()
-		return { say = "hello" }
+		return { _tag = "Lobby" }
 	end)
-	local seen
-	local user = game.it.Service("User", function()
-		return { plain }
-	end, function()
-		local failure, value = plain.run()
+	local program = game.it.Service("Program", nil, function()
+		return nil, NoMap.new({})
+	end, true)
+	local function look(service)
+		local failure, value = service.run()
 		same(failure, nil)
-		seen = value.say
+		game.note(value._tag)
+	end
+	local user = game.it.Service("User", function()
+		return { plain, program }
+	end, function()
+		look(plain)
+		look(program)
 	end)
 	game.it.start({ bad, user })
-	same(seen, "hello")
+	log(game, "Lobby, NoMap")
 	reported(game, "Bad: failed with NoMap, and nobody answered it")
 end
 
@@ -206,6 +212,39 @@ tests["when the server closes, services end after those that need them, also whe
 	game.pass(3)
 	log(game, "1 s, -Pets, 2 s, -Shop, 0.25 s, -Saves, closed")
 	reported(game, "")
+end
+
+tests["the server gives its close to the game, and a client has none"] = function()
+	for _, isServer in { true, false } do
+		local game = help.new({ is_server = isServer })
+		local real, onClose = game.env.game, nil
+		-- The world of the tests never closes.
+		game.env.game = {
+			GetService = function(_, name)
+				return real:GetService(name)
+			end,
+			BindToClose = function(_, run)
+				same(onClose, nil)
+				onClose = run
+			end,
+		}
+		local shop = service(game, "Shop", nil, function()
+			game.it.cleanup(function()
+				game.task.wait(1)
+			end)
+		end)
+		game.it.start({ shop })
+		game.it.start({ service(game, "Late") })
+		same(onClose ~= nil, isServer)
+		if onClose then
+			game.env.task.spawn(function()
+				onClose()
+				game.note("closed")
+			end)
+			game.pass(2)
+			log(game, "+Shop, +Late, -Late, -Shop, closed")
+		end
+	end
 end
 
 tests["a service that never ends holds up the others for five seconds"] = function()
