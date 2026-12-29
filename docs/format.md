@@ -80,7 +80,8 @@ Some files that Prettier formats are an error with a place here, and stay as the
   come on top. `.editorconfig` stands behind all of it.
 - Refused, with the name of the file, and then nothing at all is written: config files that are code
   or TOML, a config from a package, `plugins`, a `parser` other than `typescript`, a wrong value. For
-  a `.json`, `plugins` and an unknown `parser` are only a warning. An
+  a `.json`, `plugins` and an unknown `parser` are only a warning. A config file that
+  cannot be used and counts for `.json` files alone is a warning too, and those files stay as they are. An
   unknown option is only a warning, and one for another language says nothing.
 - `yaml.blood` reads what config files hold: maps, lists, both also in brackets, texts on one line,
   comments. Anchors, tags, texts over several lines and the like are an error with a place. So are

@@ -102,3 +102,20 @@ test "JSON files are formatted with the others" {
         assert run_command("/p/data.json5").2.contains("Bloodmoon formats .ts, .tsx and .json files only, not \"/p/data.json5\".")
     }
 }
+
+test "a config file that only JSON files need does not stop the others" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        put_source("/p/src/a.ts", "a")?
+        put_source("/p/other/.prettierrc.js", "")?
+        put_source("/p/other/b.json", "{ }")?
+        let ran = run_command("/p")
+        assert ran.0 == 0
+        assert ran.1 == "/p/src/a.ts\n"
+        assert ran.2.starts_with("/p/other/.prettierrc.js: warning: ") && ran.2.contains("are left alone.\n")
+        assert std.sys.Fs.read_text("/p/other/b.json")? == "{ }"
+        // Nothing else is there to format.
+        let alone = run_command("/p/other")
+        assert alone.0 == 2
+        assert alone.2.starts_with("/p/other/.prettierrc.js: error: ")
+    }
+}

@@ -116,13 +116,30 @@ priv fn format_files(folder: str, request: Request, mut settings: Settings, mut 
     settings.plain = found.plain.clone()
     // Every option first, so that nothing is written when a config file is wrong.
     let jobs: Vec<Job> = []
+    // What is wrong with the config files of JSON files. A folder may hold nothing else, and does not keep
+    // the TypeScript of the project from being formatted.
+    let unread: Vec<str> = []
+    let has_code = false
     for path in found.files {
         if ignored.has(path, false) { continue }
         let options = settings.options_for(path) catch { BadSettings { text } => {
+            if is_json_file(path) {
+                if !unread.contains(text) { unread.push(text.clone()) }
+                continue
+            }
             std.sys.Stdio.eprintln(text)
             return 2
         } }
+        if !is_json_file(path) { has_code = true }
         jobs.push(Job { path: path.clone(), shown: rojo.relative(folder, path), options })
+    }
+    if unread.len() > 0 && !has_code {
+        std.sys.Stdio.eprintln(unread[0])
+        return 2
+    }
+    for text in unread {
+        let end = if text.ends_with(".") { "" } else { "." }
+        std.sys.Stdio.eprintln("${text.replace(": error: ", ": warning: ")}$end The JSON files it counts for are left alone.")
     }
     say_warnings(settings)
     let changed: u64 = 0
