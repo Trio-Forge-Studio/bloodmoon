@@ -200,11 +200,11 @@ async function hold(p) {
 	let bad = 0;
 	const prints = path.join(p.dir, "src/prints.txt");
 	if (fs.existsSync(prints)) {
-		const { stdout, stderr, error } = spawnSync(lune(), ["run", path.join(golden, "run/several.luau"), path.join(p.dir, "out")], { encoding: "utf8", timeout: 60_000, env: interpreted });
+		const { stdout, stderr, error } = spawnSync(lune(), ["run", path.join(import.meta.dirname, "run/several.luau"), path.join(p.dir, "out")], { encoding: "utf8", timeout: 60_000, env: interpreted });
 		const printed = `${stdout ?? ""}${stderr ?? ""}${error ?? ""}`.replaceAll("\r", "");
 		if (printed !== fs.readFileSync(prints, "utf8").replaceAll("\r", "")) {
 			different++;
-			console.log(`${p.name}: does not print what golden/${p.name}/prints.txt says, but\n${printed.slice(0, 1200)}`);
+			console.log(`${p.name}: does not print what tests/fixtures/${p.name}/prints.txt says, but\n${printed.slice(0, 1200)}`);
 		}
 	}
 	for (let n = seed; n < seed + rounds; n++) {
