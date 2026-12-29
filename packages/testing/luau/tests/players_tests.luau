@@ -349,7 +349,7 @@ tests["wrong arguments, and Studio"] = function()
 			["asPlayer: the second argument must be a function"] = function()
 				testing.asPlayer(anna)
 			end,
-			["removePlayer: this runs as Anna. Call it outside `asPlayer`"] = function()
+			["removePlayer: Anna cannot leave while the test runs as them"] = function()
 				testing.asPlayer(anna, function()
 					testing.removePlayer(anna)
 				end)

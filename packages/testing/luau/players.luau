@@ -43,7 +43,7 @@ local function make(host: any)
 	function testing.removePlayer(player: any)
 		check_player(player, "removePlayer")
 		if player == host.env.game:GetService("Players").LocalPlayer then
-			error(`removePlayer: this runs as {player.Name}. Call it outside \`asPlayer\``, 0)
+			error(`removePlayer: {player.Name} cannot leave while the test runs as them`, 0)
 		end
 		visits.remove(player)
 	end

@@ -1,4 +1,3 @@
-
 /**
  * Lets a player join, and gives them back. `PlayerAdded` fires, and the player gets a character unless `CharacterAutoLoads` is
  * off. The same name always gets the same `UserId`, so a player who comes back finds what was saved.
