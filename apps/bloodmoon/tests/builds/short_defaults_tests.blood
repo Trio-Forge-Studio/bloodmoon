@@ -1,0 +1,26 @@
+namespace bloodmoon
+
+test "the default of a name in a pattern that is assigned can come from another file" {
+    let from = "export let b = 2;\nexport function turn() {\n\tb = 3;\n}\n"
+    let to = "import { b, turn } from \"./a\";\nexport let a = 1;\nlet c = 1;\nturn();\n({ a = b } = {} as { a?: number });\n({ c = b } = {} as { c?: number });\nprint(a, c, b);\n"
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let files = [
+            ("package.json", "{ \"name\": \"game\" }"),
+            ("tsconfig.json", "{ \"compilerOptions\": { $OPTIONS } }"),
+            ("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }"),
+            ("node_modules/@rbxts/types/index.d.ts", ""),
+            ("node_modules/@rbxts/compiler-types/index.d.ts", ""),
+            ("src/a.ts", from.clone()),
+            ("src/b.ts", to.clone())
+        ]
+        for f in files {
+            std.sys.Fs.make_dir_all(rojo.parent("/work/defaults/${f.0}"))?
+            std.sys.write_text("/work/defaults/${f.0}", f.1)?
+        }
+        let said = project.build_again(["-p", "/work/defaults"], "/work", .Plain, .Some("me"), .Some(shared.clone()))
+        assert said.is_ok
+        let b = std.sys.Fs.read_text("/work/defaults/out/b.luau")?
+        assert b.contains("\texports.a = b\n") && b.contains("\tc = b\n") && b.contains("print(exports.a, c, b)\n")
+    }
+}

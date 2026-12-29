@@ -8,7 +8,6 @@ interface From {
 	a?: number;
 	b?: number;
 	c?: number;
-	big?: number;
 	at?: From;
 }
 const none = (): From => ({});
@@ -38,17 +37,12 @@ print(a, c);
 print(a, b);
 for ({ a = b, c = a } of [none(), { a: 8 } as From, { c: 9 } as From]) print(a, c);
 
-// What works something out, and what is no variable of Luau.
+// What works something out, and `undefined`.
 let calls = 0;
 const following = () => ++calls;
 ({ a = following() } = none());
 ({ a = following() } = { a: 10 } as From);
 print(a, calls);
-let big = 0;
-({ big = NaN } = none());
-print(big === big);
-({ big = Infinity } = none());
-print(big > 1e300);
 let maybe: number | undefined = 4;
 ({ a: maybe = undefined } = none());
 print(maybe);

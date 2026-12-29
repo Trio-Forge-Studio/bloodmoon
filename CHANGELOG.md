@@ -82,7 +82,7 @@
 #### Names
 
 - **The default in `({ a = b } = from)` was lost where `a` or `b` is an exported `let`.** `a` then stayed `undefined`, without an error and as with
-  roblox-ts, and `({ a = NaN } = from)` gave `undefined` too. Now `a` gets what `b` holds.
+  roblox-ts. Now `a` gets what `b` holds.
 - **Two enums in two files that name each other failed when the game ran, or were refused**, by the order of the files and the number of cores:
   `enum A { X = 1, Y = B.X }` in one, `enum B { X = A.X }` in the other. `A.Y` was read from a `B` that nothing imported, and with `const enum`
   the build could stop with TS2474. `A.Y` is `1` now, always. Your editor can still show TS2474 there; it doesn't when both are a plain `enum`.
