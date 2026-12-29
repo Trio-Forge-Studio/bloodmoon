@@ -63,3 +63,13 @@ class N { next() { return { value: 1, done: false }; } return(): any { return {}
 class N { next() { throw "none"; } [Symbol.iterator]() { return this; } } for (const s of new N()) print(s);
 class N<D extends boolean> { constructor(readonly d: D) {} next() { return { value: 1, done: this.d }; } [Symbol.iterator]() { return this; } } for (const s of new N(true)) print(s); // missed: roblox-ts goes over no iterator of one's own
 class N { next() { return { value: 1, done: false }; } return(): IteratorResult<number> | undefined { return; } [Symbol.iterator]() { return this; } } for (const s of new N()) break; // differs: Bloodmoon says what is wrong with `return`
+declare const list: number[]; print(Symbol.iterator in list); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
+declare const list: number[]; print(list[Symbol.iterator] !== undefined); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
+declare const x: Iterable<number> | { n: number }; print(Symbol.iterator in x); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
+declare const s: Set<string>; print(Symbol.iterator in s); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
+declare const m: Map<string, number>; print(m[Symbol.iterator] !== undefined); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
+declare const g: Generator<number>; print(Symbol.iterator in g); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
+declare const o: object; print(Symbol.iterator in o); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
+function has<T extends object>(x: T) { return Symbol.iterator in x; } print(has([1])); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
+declare const list: number[]; const key = Symbol.iterator; print(key in list); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript
+declare const list: number[]; const { [Symbol.iterator]: each } = list; print(each); // missed: roblox-ts takes it, and the answer at run time is not the one of JavaScript

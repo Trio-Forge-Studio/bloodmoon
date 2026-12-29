@@ -21,3 +21,39 @@ pub fn Lower.known_symbol(l: Lower, a: syntax.Ast, id: u32) -> Option<luau.Expr>
         _ => .None
     }
 }
+
+// ---- Asking for it without a call ----
+
+const HIDDEN_ITERATOR: str = "Luau has no `[Symbol.iterator]` on a list, a set, a map, a string or a generator, so asking for it would not answer as in JavaScript.\nSuggestion: Call it, `x[Symbol.iterator]()`, or ask only a class or an object of your own for it."
+
+/// Reports at `node` that a key of type `key` asks a value of type `ty` for its `[Symbol.iterator]`, when the value may be one of the
+/// library's. Answers whether it did. A call of it is written in another way: see `library_iterator`.
+pub fn Lower.refuse_hidden_iterator(mut l: Lower, a: syntax.Ast, node: u32, key: u32, ty: u32) -> bool {
+    if !l.may_be_iterator_key(key) || !l.may_hide_library_iterator(a, ty) { return false }
+    l.report(node, HIDDEN_ITERATOR)
+    true
+}
+
+priv fn Lower.may_be_iterator_key(l: Lower, key: u32) -> bool {
+    for part in l.c.t.parts(key) {
+        if l.c.t.kinds[part] is .UniqueSym { name, .. } && name == "iterator" && l.c.t.well_known.contains(part) { return true }
+    }
+    false
+}
+
+/// Whether a list, a set, a map, a string, an `IterableFunction` or a generator may stand behind `ty`. A class or an object literal is
+/// what its type says.
+priv fn Lower.may_hide_library_iterator(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    if l.c.t.is_any(ty) || ty == check.UNKNOWN { return true }
+    for part in l.bounded_parts(l.c.non_null(ty)) {
+        if part == check.ANY || part == check.UNKNOWN || l.c.t.kinds[part] is .Param { .. } { return true }
+        if l.known_source(part) is .Some(_) || l.has_library_iterator(a, part) { return true }
+        if l.is_made(a, part) { continue }
+        if l.iterator_giver(a, part) is .Some(_) || l.c.takes_generator(a, part, false) { return true }
+        let list = l.c.array_of(check.ANY)
+        let set = l.c.t.reference(l.c.b.lib_type("Set"), "Set", [check.ANY])
+        let map = l.c.t.reference(l.c.b.lib_type("Map"), "Map", [check.ANY, check.ANY])
+        if l.c.assignable(a, list, part) || l.c.assignable(a, set, part) || l.c.assignable(a, map, part) { return true }
+    }
+    false
+}

@@ -186,6 +186,12 @@ show("several values through a `try`", () => {
 	const [first, , last] = run();
 	return `${first} ${last}`;
 });
+show("asked whether it can be gone over", () => {
+	const count = new Count(1);
+	const either: Count | { n: number } = count;
+	const other: Count | { n: number } = { n: 1 };
+	return [Symbol.iterator in count, count[Symbol.iterator] !== undefined, Symbol.iterator in either, Symbol.iterator in other].map(v => `${v}`).join(",");
+});
 show("functions that keep the value", () => {
 	const kept = new Array<() => number>();
 	for (const n of new Closes("a", 3)) kept.push(() => n);
