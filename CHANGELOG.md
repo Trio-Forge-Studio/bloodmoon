@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-<!-- Put a line under the heading it belongs to. Before the release, take out the headings with nothing under them, and this. -->
+<!-- Write nothing new here: it goes into a file of its own, release/changes/NAME.md. Only pull requests from before that folder still have a line here. -->
 
 ### New
 
@@ -16,6 +16,11 @@
   became a field of the object, where JavaScript gives none of them. The same goes for `<Frame {...props} />`. The type alone decides, also
   where the value never is a map. If it can also be a plain object, test which one it is before you spread it. If you know that it is one, say
   so with a cast: `{ ...(value as Options) }`.
+- **`bloodmoon test` runs a test file on the side it belongs to**: as the server in `ServerScriptService` and `ServerStorage`, as a player in
+  `StarterPlayer`, `StarterGui` and `ReplicatedFirst`. All ran as both at once. A passing test of the player's code can fail now, for example when that
+  code uses a data store or reads `ServerStorage`. That is right: it passed here and failed in the game. A test of a player also has
+  `Players.LocalPlayer` now. Remotes still work in both directions, and tests in `ReplicatedStorage` run as before. To choose the side yourself, write
+  `// @test-side client`, `server` or `both` in the first line. [What each side has](https://bloodmoon-rbx.dev/docs/integrations/tests/#server-or-player).
 
 ### Fixed
 
@@ -23,8 +28,12 @@
 
 #### Functions and classes
 
+- `super.method()` in a static field or a `static` block, as in `class B extends A { static start = super.read(); }`, gives the method the class as its
+  `this`. It got nothing, and stopped with `attempt to index nil` where it uses `this`, as with roblox-ts.
 - **A function in the default of a parameter finds the parameters after it, also those of a pattern or a `...rest`**, as in
   `function hit(read = () => damage, { damage } = { damage: 7 })`. There `read()` gave `undefined`, without an error and as with roblox-ts.
+- A function that gives an interface built on `LuaTuple` returns all its values, also when that interface comes from a package or is
+  only named as the type that the function gives. `[...f]` of a function that goes over such rows keeps all of each row.
 
 #### `try`, promises and generators
 
@@ -40,8 +49,11 @@
 - **`[...pairs(map)]` gives the pairs of the map.** It stopped the game with an error, as with roblox-ts, and so did a loop into a variable of before,
   `for (pair of pairs(map))`. It still does for `const each = pairs(map)` and then `[...each]`: write `pairs(map)` where you go over it.
   A function that a call of yours gives now gets the arguments of the `for` in a spread too, as it did in `for (const x of make())`.
-- **A JSX string with a space after the `=`**, as in `<Frame Text= "C:\new" />`, has no escapes. It was `C:`, a new line and `ew`, as with roblox-ts;
-  it is `C:\new` now, as without the space.
+- **`list.sort(before)` keeps the order of equal items, as in JavaScript, so a saved ranking or a prize by place can come out in another order once.**
+  Sort players by name and then by points, and those with the same points stay in order of their names. They came out in any order, as with roblox-ts.
+  A function that contradicts itself no longer stops the game, and the function may wait. It is also faster: 1,000 objects by a field take 0.28 ms
+  instead of 0.53. That was measured in Lune, not in Roblox. `sort()` without a function is as it was. So is every `sort` in `ReplicatedFirst`, in a
+  package in a game with an older runtime library, and in a project whose Rojo file has no place for `include/`.
 - Whether `{ ...value }` was refused for a value that is an object or a `Map`, `Options | Map<string, number>`, could depend on how many cores the
   build used. It is always refused now.
 
@@ -59,6 +71,9 @@
 
 #### Types and errors
 
+- A class that extends itself through its constructor, `declare const M: new <S>() => S & { z: 1 }` with `class D extends M<D> {}`, no longer ends the
+  compiler with a stack overflow. It is an error at the class, TS2310, as in TypeScript. In the `.d.ts` file of a package nobody sees that error,
+  and the project builds now.
 - An interface that extends its own type parameter and gets itself there, `interface C<S extends object> extends S {}` with `interface D extends C<D>`, no
   longer ends the compiler with a stack overflow. In your own files TypeScript refuses the first line; in the `.d.ts` file of a package nobody
   sees it, and the project builds now. All versions so far have this fault.
@@ -66,6 +81,8 @@
   of each function is declared. Ours could differ where these types share a signature, through a common base or an alias as in
   `Fn & { kind: "walk" }`, in error messages, in `.d.ts` files and in what Flamework writes. A guard accepts the same as before. If your game
   packs data of such a type, that list can move, and the build warns of it. The error TS2635 also names the member that TypeScript names.
+- `yield*`, `for…of` and `[...x]` over an instance of a subclass give the subclass where the iterator of its base class gives `this`:
+  with `*[Symbol.iterator](): Generator<this, void, undefined>` in `Team`, `yield* red` gives a `Red`, not a `Team`, so that `m.color` is no error.
 - A variable that `declare global` declares in one file and another file assigns no longer keeps your program from building: `const known = level !== undefined`
   still tells what `level` is, as in TypeScript, which looks for what assigns it in the file that declares it. A build after an edit now says the same as a
   whole one there. The value can be another by then: see `not-its-type` in `docs/differences.md`.
@@ -210,11 +227,6 @@ such code wrote to, its values can stand one place too low: look at an old save.
 
 ### Changed
 
-- **`bloodmoon test` runs a test file on the side it belongs to**: as the server in `ServerScriptService` and `ServerStorage`, as a player in
-  `StarterPlayer`, `StarterGui` and `ReplicatedFirst`. All ran as both at once. A passing test of the player's code can fail now, for example when that
-  code uses a data store or reads `ServerStorage`. That is right: it passed here and failed in the game. A test of a player also has
-  `Players.LocalPlayer` now. Remotes still work in both directions, and tests in `ReplicatedStorage` run as before. To choose the side yourself, write
-  `// @test-side client`, `server` or `both` in the first line. [What each side has](https://bloodmoon-rbx.dev/docs/integrations/tests/#server-or-player).
 - **A file with too many local variables is an error at the build.** Luau allows 200 at once in a function, and in a file outside its
   functions. With more, the file was built without a word and did not load in the game: `Out of local registers`. Now the error stands at the
   variable that is one too many. Move a part of the code into a function, a block `{ }` or another file. A file that loads builds as before.

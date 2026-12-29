@@ -1,0 +1,494 @@
+namespace lower
+
+// The functions that pack and read the values of a type, which `toBuffer`, `fromBuffer` and the messages of
+// `bloodmoon/networking` call. They stand at the top of the file, each once: `sizeSave`, `writeSave`, `readSave`.
+
+/// What the file has of a shape already.
+pub struct BufferFns {
+    of: u32
+    most: u64
+    size: luau.Expr = .None
+    write: luau.Expr = .None
+    read: luau.Expr = .None
+}
+
+/// All that the file has for buffers.
+pub struct KitBuffers {
+    /// The functions, which go below the imports.
+    pub fns: Vec<luau.Stmt> = []
+    made: Vec<BufferFns> = []
+    /// The functions that are being written.
+    busy: Vec<str> = []
+    /// Those that are declared before all others: `local writeA, writeB`, and later `function writeA(…)`. See [[Lower.ahead]].
+    early: Vec<luau.Expr> = []
+    /// By the text of a choice: the table of its values, and the one of their numbers.
+    choices: Map<str, (luau.Expr, luau.Expr)> = Map.new()
+    /// The names at the top of the file, and all others in the functions: no name is both.
+    tops: Set<str> = Set.new()
+    inner: Set<str> = Set.new()
+}
+
+/// What a list may have that has no limit. 0 is one, as in `Max<string, 0>`.
+pub const NO_LIMIT: u64 = 0xFFFF_FFFF_FFFF
+
+/// What the author of a call has said about it.
+pub struct BufferAsk {
+    pub node: u32
+    /// The module of the functions that are the same for every type.
+    pub module: KitModule
+    /// The entries that a list or a string without a `Max` may have.
+    pub most: u64 = NO_LIMIT
+}
+
+/// A function being written.
+pub struct Scribe {
+    ask: BufferAsk
+    /// The shape that the function is for.
+    root: u32
+    /// What stands before the path in an error.
+    title: str = ""
+    out: Vec<luau.Stmt> = []
+    /// How far the next byte is from `at`.
+    shift: u64 = 0
+    /// The variables there are now. Luau has room for 200 in a function.
+    names: Vec<str> = []
+    is_large: bool = false
+    /// `len` is needed.
+    has_len: bool = false
+    /// `level` is needed, by what tells the size.
+    has_level: bool = false
+    /// Something is added to `size`.
+    has_size: bool = false
+}
+
+const MOST_LOCALS: u64 = 170
+
+/// The names that the functions use for something else.
+pub const BUFFER_NAMES: [str; 25] = [
+    "buffer", "error", "math", "bit32", "table", "type", "typeof", "out", "at", "level", "data", "depth", "len", "size", "beside",
+    "bloodmoon", "Enum", "CFrame", "Color3", "NumberRange", "UDim", "UDim2", "Vector2", "Vector3", "TS"
+]
+
+// ---- Names ----
+
+pub fn capital(name: str) -> str {
+    let c = name.byte(0)
+    if !(c >= 'a' && c <= 'z') { return name.clone() }
+    let first: Vec<u8> = [c - 32]
+    "${std.text.from_utf8(first) ?? ""}${name[1..]}"
+}
+
+pub fn uncapital(name: str) -> str {
+    let c = name.byte(0)
+    if !(c >= 'A' && c <= 'Z') { return name.clone() }
+    let first: Vec<u8> = [c + 32]
+    "${std.text.from_utf8(first) ?? ""}${name[1..]}"
+}
+
+/// A new variable, `want`, or `petKind` for a `kind` of a `pet` when there is one already.
+pub fn Lower.scribe_name(mut l: Lower, mut s: Scribe, want: str, parent: str) -> luau.Expr {
+    let base = if luau.is_name(want) { want.clone() } else { "value" }
+    let name = base.clone()
+    if !l.is_free(s, name) && parent != "" { name = "$parent${capital(base)}" }
+    let n: u64 = 2
+    while !l.is_free(s, name) {
+        name = "$base$n"
+        n += 1
+    }
+    s.names.push(name.clone())
+    let _ = l.kit.buffers.inner.insert(name.clone())
+    if s.names.len() > MOST_LOCALS { s.is_large = true }
+    luau.name(name)
+}
+
+pub fn Lower.is_free(l: Lower, s: Scribe, name: str) -> bool {
+    luau.is_name(name) && !s.names.contains(name) && !l.kit.buffers.tops.contains(name) && !BUFFER_NAMES.any({ n => n == name }) && !name.starts_with("_library")
+}
+
+/// A new place at the top of the file, which no variable of a function that was written already hides.
+pub fn Lower.top_place(mut l: Lower, want: str) -> luau.Expr {
+    let name = want.clone()
+    let n: u64 = 2
+    while l.kit.buffers.tops.contains(name) || l.kit.buffers.inner.contains(name) || BUFFER_NAMES.any({ b => b == name }) {
+        name = "$want$n"
+        n += 1
+    }
+    let place = l.kit_place(name)
+    let _ = l.kit.buffers.tops.insert(move name)
+    let _ = l.kit.buffers.tops.insert(text_of(place))
+    place
+}
+
+/// The table `values` at `place`.
+priv fn table_at(place: luau.Expr, move values: luau.Expr) -> luau.Stmt {
+    if is_local_place(place) { return .Local { names: [place.clone()], values: [move values] } }
+    .Assign { target: place.clone(), op: "=", value: move values }
+}
+
+/// What a value of the shape is called when nothing around it says so.
+pub fn Lower.value_name(l: Lower, of: u32) -> str {
+    let name = l.shapes.names[of].clone()
+    if luau.is_name(name) { uncapital(name) } else { "value" }
+}
+
+/// The name of one of `list`: `item` for `items`.
+pub fn Lower.entry_name(l: Lower, of: u32, list: str) -> str {
+    let own = l.value_name(of)
+    if own != "value" { return own }
+    if list.len() > 4 && list.ends_with("ies") { return "${list[0..list.len() - 3]}y" }
+    if list.len() > 2 && list.ends_with("s") && !list.ends_with("ss") { return list[0..list.len() - 1].clone() }
+    "entry"
+}
+
+// ---- Pieces of Luau ----
+
+pub fn number_from(n: u64) -> luau.Expr { luau.number(n.to_i64()) }
+
+pub fn is_not(x: luau.Expr, value: luau.Expr) -> luau.Expr { luau.binary(x.clone(), "~=", value.clone()) }
+
+pub fn either_of(move all: Vec<luau.Expr>) -> luau.Expr { luau.chain(move all, "or") }
+
+pub fn if_else(move cond: luau.Expr, move yes: luau.Expr, move no: luau.Expr) -> luau.Expr {
+    .If { cond: Box.new(move cond), yes: Box.new(move yes), no: Box.new(move no) }
+}
+
+pub fn length_of(x: luau.Expr) -> luau.Expr { luau.unary("#", x.clone()) }
+
+/// `x.X`.
+pub fn member_of(x: luau.Expr, name: str) -> luau.Expr { luau.prop(x.clone(), name) }
+
+/// A `if … elseif … else … end` of the branches, each with its condition.
+pub fn branches(move all: Vec<(luau.Expr, Vec<luau.Stmt>)>, move otherwise: Vec<luau.Stmt>) -> luau.Stmt {
+    let no = move otherwise
+    let left = move all
+    let first = true
+    while (try left.pop()).ok() is .Some(one) {
+        let next = luau.Stmt.If { cond: one.0.clone(), yes: one.1.clone(), no: move no, chained: !first }
+        // The last one's `else` is no `elseif`.
+        first = false
+        no = [move next]
+    }
+    no[0].clone()
+}
+
+/// Puts `stmt` before the one at `at`.
+pub fn put_at(mut body: Vec<luau.Stmt>, at: u64, move stmt: luau.Stmt) {
+    let after = body.slice(at, body.len())
+    body.truncate(at)
+    body.push(move stmt)
+    body.append_move(move after)
+}
+
+/// `at + shift + by`.
+pub fn Scribe.place(s: Scribe, by: u64) -> luau.Expr { luau.offset(luau.name("at"), (s.shift + by).to_i64()) }
+
+pub fn Scribe.push(mut s: Scribe, move stmt: luau.Stmt) { s.out.push(move stmt) }
+
+pub fn Scribe.local(mut s: Scribe, name: luau.Expr, move value: luau.Expr) { s.out.push(.Local { names: [name.clone()], values: [move value] }) }
+
+/// Lets `at` say again where the next byte is.
+pub fn Scribe.flush(mut s: Scribe) {
+    if s.shift > 0 { s.out.push(.Assign { target: luau.name("at"), op: "+=", value: number_from(s.shift) }) }
+    s.shift = 0
+}
+
+/// `at = value`.
+pub fn Scribe.go_to(mut s: Scribe, move value: luau.Expr) {
+    s.out.push(.Assign { target: luau.name("at"), op: "=", value: move value })
+    s.shift = 0
+}
+
+pub fn Lower.tool(mut l: Lower, a: syntax.Ast, s: Scribe, name: str, move args: Vec<luau.Expr>) -> luau.Expr {
+    luau.call(l.kit_function(a, s.ask.node, s.ask.module, name), move args)
+}
+
+/// How many entries a shape may have.
+pub fn Scribe.most(s: Scribe, own: Option<u64>) -> u64 { own ?? s.ask.most }
+
+/// `if #x < 255 then 1 else 5`: what a count takes.
+pub fn count_size(count: luau.Expr, most: u64) -> luau.Expr {
+    if most < 255 { return luau.number(1) }
+    luau.paren(if_else(luau.binary(count.clone(), "<", luau.number(255)), luau.number(1), luau.number(5)))
+}
+
+/// The function of a type of Luau that says what `x` is: `type(x) == "string"`.
+pub fn Lower.is_kind(l: Lower, x: luau.Expr, of: u32) -> luau.Expr {
+    let kind = l.shapes.kind_of(of)
+    let asked = match kind {
+        "string" | "number" | "boolean" | "table" | "buffer" => "type"
+        _ => "typeof"
+    }
+    luau.binary(luau.call(luau.name(asked), [x.clone()]), "==", luau.string(kind))
+}
+
+/// `tag == "box"`, for each of the values of a case.
+pub fn is_one_of(x: luau.Expr, values: Vec<Literal>) -> luau.Expr {
+    let all: Vec<luau.Expr> = []
+    for v in values { all.push(luau.binary(x.clone(), "==", v.luau())) }
+    either_of(move all)
+}
+
+// ---- Numbers ----
+
+/// The largest `f32`, as its shape has it.
+const LARGEST_F32: str = "3.4028234663852886e+38"
+
+/// The smallest and the largest number of the kind, as its shape has them.
+pub fn NumberKind.limits(k: NumberKind) -> (str, str) {
+    match k {
+        .Plain => ("", "")
+        .U8 => ("0", "255")
+        .U16 => ("0", "65535")
+        .U32 => ("0", "4294967295")
+        .I8 => ("-128", "127")
+        .I16 => ("-32768", "32767")
+        .I32 => ("-2147483648", "2147483647")
+        .F32 => ("-$LARGEST_F32", LARGEST_F32.clone())
+    }
+}
+
+/// Whether its limits are those of its kind.
+pub fn NumberShape.has_own_limits(n: NumberShape) -> bool {
+    let own = n.kind.limits()
+    n.low == own.0 && n.high == own.1
+}
+
+/// What is wrong with the number `x`, if anything can be. `is_read` says that it comes from the bytes of its
+/// kind, so only closer limits count.
+pub fn NumberShape.fault(n: NumberShape, x: luau.Expr, is_read: bool) -> luau.Expr {
+    let low = n.low.clone()
+    let high = n.high.clone()
+    let (own_low, own_high) = n.kind.limits()
+    if n.kind.is_whole() {
+        let all: Vec<luau.Expr> = []
+        if !is_read { all.push(is_not(luau.binary(x.clone(), "%", luau.number(1)), luau.number(0))) }
+        if !is_read || low != own_low { all.push(luau.binary(x.clone(), "<", number_of(low))) }
+        if !is_read || high != own_high { all.push(luau.binary(x.clone(), ">", number_of(high))) }
+        return if all.len() == 0 { .None } else { either_of(move all) }
+    }
+    if n.has_own_limits() {
+        if n.any { return .None }
+        if n.kind is .Plain { return is_not(luau.binary(x.clone(), "-", x.clone()), luau.number(0)) }
+        // `NaN` is not less than anything.
+        return luau.unary("not", luau.binary(luau.lib_call("math", "abs", [x.clone()]), "<=", .Num(LARGEST_F32.clone())))
+    }
+    luau.unary("not", luau.binary(luau.binary(x.clone(), ">=", number_of(low)), "and", luau.binary(x.clone(), "<=", number_of(high))))
+}
+
+/// What an error says of a number that does not fit.
+pub fn NumberShape.wanted(n: NumberShape) -> str {
+    if !n.has_own_limits() { return "is not a ${n.kind.name()} from ${n.low} to ${n.high}" }
+    if n.kind is .Plain { "is not a finite number" } else { "does not fit in ${n.kind.name()}" }
+}
+
+/// The end of `buffer.writeu16`.
+pub fn NumberKind.lane(k: NumberKind) -> str { if k is .Plain { "f64" } else { k.name() } }
+
+/// The numbers a data type of Roblox is made of: how to get each, and how it is written.
+pub fn lanes_of(name: str) -> Vec<(str, str)> {
+    match name {
+        "Vector3" => [("X", "f32"), ("Y", "f32"), ("Z", "f32")]
+        "Vector2" => [("X", "f32"), ("Y", "f32")]
+        "Color3" => [("R", "f32"), ("G", "f32"), ("B", "f32")]
+        "NumberRange" => [("Min", "f32"), ("Max", "f32")]
+        "UDim" => [("Scale", "f32"), ("Offset", "i32")]
+        "UDim2" => [("X.Scale", "f32"), ("X.Offset", "i32"), ("Y.Scale", "f32"), ("Y.Offset", "i32")]
+        _ => []
+    }
+}
+
+/// `(x + y + z) * 0 ~= 0`, which holds when one of them is `NaN` or infinite.
+pub fn not_finite(move all: Vec<luau.Expr>) -> luau.Expr {
+    let sum = luau.chain(move all, "+")
+    let whole = if sum is .Bin { .. } { luau.paren(move sum) } else { move sum }
+    is_not(luau.binary(move whole, "*", luau.number(0)), luau.number(0))
+}
+
+/// The tables of a choice of more than four values.
+pub fn Lower.choice_tables(mut l: Lower, values: Vec<Literal>, name: str) -> (luau.Expr, luau.Expr) {
+    let line = std.text.join([v.line() for v in values], "|")
+    if l.kit.buffers.choices.lookup(line) is .Some(known) { return known }
+    let by_number = l.top_place("${name}Values")
+    let by_value = l.top_place("${name}Numbers")
+    let fields: Vec<luau.Field> = []
+    for i in 0..values.len() { fields.push(luau.Field { key: values[i].luau(), value: number_from(i + 1) }) }
+    l.kit.buffers.fns.push(table_at(by_number, .Array([v.luau() for v in values])))
+    l.kit.buffers.fns.push(table_at(by_value, .Table(move fields)))
+    l.kit.buffers.choices.insert(move line, (by_number.clone(), by_value.clone()))
+    (move by_number, move by_value)
+}
+
+/// The table of the names that an item may have.
+pub fn Lower.item_names(mut l: Lower, kind: str, names: Vec<str>) -> luau.Expr {
+    let line = "Enum.$kind ${std.text.join(names, " ")}"
+    if l.kit.buffers.choices.lookup(line) is .Some(known) { return known.0.clone() }
+    let table = l.top_place("${uncapital(kind)}Names")
+    l.kit.buffers.fns.push(table_at(table, .Set([luau.string(n) for n in names])))
+    l.kit.buffers.choices.insert(move line, (table.clone(), .None))
+    table
+}
+
+// ---- The functions ----
+
+/// The place in `made` of what the file has of `of`.
+pub fn Lower.buffer_fns(mut l: Lower, of: u32, most: u64) -> u64 {
+    let buffers = l.kit.buffers.made.len()
+    for i in 0..buffers {
+        if l.kit.buffers.made[i].of == of && l.kit.buffers.made[i].most == most { return i }
+    }
+    l.kit.buffers.made.push(BufferFns { of, most })
+    buffers
+}
+
+/// The place for the function that does `verb` with a value of the shape.
+priv fn Lower.fn_place(mut l: Lower, of: u32, verb: str) -> luau.Expr {
+    l.top_place("$verb${capital(l.value_name(of))}")
+}
+
+/// Declares the function `name` ahead, at the top of the file.
+///
+/// Do not tidy this away. Luau puts a small `local function` into its caller when it optimizes, as Studio does, also when it
+/// stands in a table of the same file. Then there is one function less between an error and the author, so `error(text, level)`
+/// names another line, or none. It never does that with a variable that gets its function later. So this has to be asked for
+/// each function with a `level` that this file calls itself or puts into a table. One that is only handed to a function of the
+/// library is not put anywhere.
+pub fn Lower.ahead(mut l: Lower, name: luau.Expr) {
+    // The others are fields of a table that is empty at first.
+    if !is_local_place(name) || l.kit.buffers.early.any({ e => text_of(e) == text_of(name) }) { return }
+    l.kit.buffers.early.push(name.clone())
+}
+
+/// Notes that the function which is being written calls `name`, if one is. `has_level` says that `name` gets a level.
+pub fn Lower.calls_fn(mut l: Lower, name: luau.Expr, has_level: bool) {
+    let text = text_of(name)
+    let last = l.kit.buffers.busy.len()
+    if text == "" || last == 0 || l.kit.buffers.busy[last - 1] == text { return }
+    // One that is not written yet has to be there for the one that calls it.
+    if has_level || l.kit.buffers.busy.contains(text) { l.ahead(name) }
+}
+
+/// All that the file has for buffers.
+pub fn Lower.buffer_code(l: Lower) -> Vec<luau.Stmt> {
+    let early = [text_of(e) for e in l.kit.buffers.early]
+    let out: Vec<luau.Stmt> = []
+    if early.len() > 0 { out.push(.Local { names: l.kit.buffers.early.clone(), values: [] }) }
+    for s in l.kit.buffers.fns {
+        if s is .Func { name, method, params, varargs, body, .. } && early.contains(text_of(name)) {
+            out.push(.Func { name: name.clone(), method: method.clone(), is_local: false, params: params.clone(), varargs, body: body.clone() })
+        } else {
+            out.push(s.clone())
+        }
+    }
+    out
+}
+
+/// Puts the function `name` at the top of the file.
+pub fn Lower.end_fn(mut l: Lower, move s: Scribe, name: luau.Expr, move params: Vec<str>) {
+    l.kit.buffers.busy.truncate(l.kit.buffers.busy.len() - 1)
+    if s.is_large { l.report(s.ask.node, "Bloodmoon does not support a type with so many fields in one object yet: give some of them an object in a field that may be `undefined`, or a list") }
+    l.kit.buffers.fns.push(.Func { name: name.clone(), method: .None, is_local: is_local_place(name), params: [luau.name(p) for p in params], varargs: false, body: std.mem.take(mut s.out) })
+}
+
+pub fn Lower.start_fn(mut l: Lower, ask: BufferAsk, of: u32, name: luau.Expr) -> Scribe {
+    l.kit.buffers.busy.push(text_of(name))
+    let title = if l.shapes.calls_itself(of) { capital(l.value_name(of)) } else { "" }
+    Scribe { ask: ask.clone(), root: of, title }
+}
+
+/// How deep the value of a shape that calls itself is, when the function being written calls its own: 1 for the first one inside a
+/// shape that does not.
+pub fn Lower.next_depth(l: Lower, s: Scribe) -> luau.Expr {
+    if l.shapes.calls_itself(s.root) { luau.offset(luau.name("depth"), 1) } else { luau.number(1) }
+}
+
+/// Whether an instance is somewhere in the shape.
+pub fn Lower.has_beside(l: Lower, of: u32) -> bool { l.shapes.reach(of).any({ i => l.shapes.all[i] is .Instance(_) }) }
+
+/// How many bytes a value of the shape takes: a number, or the function that tells.
+pub fn Lower.buffer_size(mut l: Lower, a: syntax.Ast, ask: BufferAsk, of: u32) -> luau.Expr {
+    let at = l.buffer_fns(of, ask.most)
+    if !(l.kit.buffers.made[at].size is .None) {
+        let known = l.kit.buffers.made[at].size.clone()
+        l.calls_fn(known, true)
+        return known
+    }
+    if !l.shapes.leads_back(of) && l.shapes.exact_bytes(of) is .Some(bytes) { return number_from(bytes) }
+    let name = l.fn_place(of, "size")
+    l.kit.buffers.made[at].size = name.clone()
+    let s = l.start_fn(ask, of, name)
+    let value = l.scribe_name(mut s, l.value_name(of), "")
+    if l.shapes.calls_itself(of) {
+        s.has_level = true
+        let text = "${s.title}: more than 1000 inside each other"
+        s.push(when(luau.binary(luau.name("depth"), ">", luau.number(1000)), [.Call(luau.call(luau.name("error"), [luau.string(text), luau.name("level")]))]))
+    }
+    l.size_body(a, mut s, of, value)
+    let params: Vec<str> = [text_of(value)]
+    if s.has_level { params.push("level") }
+    if l.shapes.calls_itself(of) { params.push("depth") }
+    l.end_fn(move s, name, move params)
+    let made = l.kit.buffers.made[at].size.clone()
+    // Only one that holds itself is called by another one, and it has a level.
+    l.calls_fn(made, true)
+    made
+}
+
+pub fn text_of(name: luau.Expr) -> str { if name is .Name { name: text, .. } { text.clone() } else { "" } }
+
+/// The function that writes a value of the shape.
+pub fn Lower.buffer_writer(mut l: Lower, a: syntax.Ast, ask: BufferAsk, of: u32) -> luau.Expr {
+    let at = l.buffer_fns(of, ask.most)
+    if !(l.kit.buffers.made[at].write is .None) {
+        let known = l.kit.buffers.made[at].write.clone()
+        l.calls_fn(known, true)
+        return known
+    }
+    let name = l.fn_place(of, "write")
+    l.kit.buffers.made[at].write = name.clone()
+    let s = l.start_fn(ask, of, name)
+    let value = l.scribe_name(mut s, l.value_name(of), "")
+    let title = s.title.clone()
+    let is_deep = l.shapes.calls_itself(of)
+    if is_deep {
+        let text = "$title: more than 1000 inside each other"
+        s.push(when(luau.binary(luau.name("depth"), ">", luau.number(1000)), [.Call(luau.call(luau.name("error"), [luau.string(text), luau.name("level")]))]))
+    }
+    l.write_block(a, mut s, of, "", true, value, if title == "" { [] } else { [luau.Part.Text(move title)] })
+    let end = s.place(0)
+    s.push(.Return([move end]))
+    let params: Vec<str> = ["out", "at", text_of(value), "level"]
+    let has_beside = l.has_beside(of)
+    if is_deep || has_beside { params.push("depth") }
+    if has_beside { params.push("beside") }
+    l.end_fn(move s, name, move params)
+    l.calls_fn(name, true)
+    name
+}
+
+/// The function that reads a value of the shape.
+pub fn Lower.buffer_reader(mut l: Lower, a: syntax.Ast, ask: BufferAsk, of: u32) -> luau.Expr {
+    let at = l.buffer_fns(of, ask.most)
+    if !(l.kit.buffers.made[at].read is .None) {
+        let known = l.kit.buffers.made[at].read.clone()
+        l.calls_fn(known, false)
+        return known
+    }
+    let name = l.fn_place(of, "read")
+    l.kit.buffers.made[at].read = name.clone()
+    let s = l.start_fn(ask, of, name)
+    let is_deep = l.shapes.calls_itself(of)
+    if is_deep { s.push(when(luau.binary(luau.name("depth"), ">", luau.number(1000)), [refused("${s.title}: too many inside each other")])) }
+    let value = l.read_whole(a, mut s, of, l.value_name(of))
+    let end = s.place(0)
+    s.push(.Return([move end, move value]))
+    if s.has_len { put_at(mut s.out, 0, .Local { names: [luau.name("len")], values: [luau.lib_call("buffer", "len", [luau.name("data")])] }) }
+    let params: Vec<str> = ["data", "at"]
+    let has_beside = l.has_beside(of)
+    if is_deep || has_beside { params.push("depth") }
+    if has_beside { params.push("beside") }
+    l.end_fn(move s, name, move params)
+    name
+}
+
+/// `return nil, why`.
+pub fn refused(why: str) -> luau.Stmt { .Return([.Nil, luau.string(quotable(why))]) }

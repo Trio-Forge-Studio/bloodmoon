@@ -165,6 +165,10 @@ Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8
   another type, and a value of type `any` is an error there.
 - `bloodmoon/maths/spline/catmull-rom`, `…/bezier` and `…/rounded`, and the curves they give, whole.
 
+On `main`, and held back from every release until a real save has been through a DataStore ([library.md](library.md) says how):
+
+- `toBuffer<T>(value)`, `fromBuffer<T>(data)` and `isBufferOf<T>(data)` of `bloodmoon`.
+
 ## Known differences
 
 Bloodmoon is not a fork, but much of it is translated into Blood from the projects that
