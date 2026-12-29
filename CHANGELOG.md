@@ -10,6 +10,10 @@
   `Workspace.Map.Shop.Counter` then has a type, and so has `Workspace.Map.WaitForChild("Shop")`. Commit the file, and run the command again when
   the map changes. `--check` tells your continuous integration when it is out of date, and `--place map.rbxl` adds what only a place file has.
   [What is in the file](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/rojo.md#types-of-the-instances-in-the-game).
+- `bloodmoon lint` has a new rule, 143 in all:
+  - `bloodmoon/no-server-only`, on as a warning: `ServerStorage` or `ServerScriptService` in a script of the player, which finds nothing in there.
+- `bloodmoon/no-miscompiled` also reports `list[0]` where `list` is an `ArrayLike`, and `list[i]` in a loop that begins at 0: in Luau the first element is
+  `list[1]`. A `ReadonlyArray` is right. It is quiet about `list[1]` and `list[i + 1]`, where you may count from 1 already.
 
 ### Changed
 
@@ -47,10 +51,10 @@
 
 - An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
   `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
-- **What `const { id, ...rest } = value` leaves of a union has the fixed order of TypeScript 7.1 too.** The order of `rest` could still hang on which
-  member of the union was read first, in error messages, in `.d.ts` files and in what Flamework writes for `typeof rest`. A guard accepts the same as
-  before. If your game packs data of such a type, read "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more, and
-  the first build with this version warns of it.
+- **What `{ ...value }`, `<Frame {...value} />` and `const { id, ...rest } = value` make of a union has the fixed order of TypeScript 7.1 too.**
+  Where the members of the union are objects, their order could still hang on which type was read first, in error messages, in `.d.ts` files and in
+  what Flamework writes for such a type. A guard accepts the same as before. If your game packs data of a type that you take from such a spread or
+  rest, as with `typeof`, read "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more, and the build warns of it.
 
 #### Builds, `--watch` and the command line
 
