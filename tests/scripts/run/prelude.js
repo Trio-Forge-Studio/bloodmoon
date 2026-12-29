@@ -185,7 +185,12 @@
 		error,
 		assert: (v, message) => (v === undefined || v === null || v === false || v === 0 || v === "" || Number.isNaN(v) ? error(message ?? "assertion failed!") : v),
 		typeOf,
-		typeIs: (v, type) => typeOf(v) === type,
+		// By `type` for the names that Luau itself has, as the macro is written out: a value of Roblox is "userdata" too.
+		typeIs: (v, name) => {
+			const type = typeOf(v);
+			if (name === "userdata") return !["nil", "number", "string", "boolean", "table", "function", "thread", "buffer", "Vector3"].includes(type);
+			return type === (name === "vector" ? "Vector3" : name);
+		},
 		tostring: v => (typeof v === "string" ? v : typeOf(v) === "nil" ? "nil" : String(v)),
 		tonumber: (v, base) => {
 			const n = base === undefined ? (String(v).trim() === "" ? NaN : Number(v)) : parseInt(v, base);

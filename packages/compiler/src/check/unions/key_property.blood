@@ -1,0 +1,89 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What tells the members of a large union apart: the name under which each has a literal of its own, as `Name`
+// does for the items of an enum. A type with one of these literals goes with one member and with no other, so that
+// it needs no comparison with all of them. This changes how much is compared and never what comes out: where a
+// member lacks the name, there is none (TypeScript 5.9.3 went on without that member, and so left it out).
+
+/// How many members a union has at least for this.
+const KEYED_LEAST: u64 = 10
+
+/// In `Operators.keyed`, a literal that several members have.
+const SEVERAL: u32 = 4294967295
+
+/// Whether `ty` counts for whether a union has such a name, and may give it.
+priv fn Checker.may_be_keyed(c: Checker, ty: u32) -> bool { c.t.is_object(ty) || c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } }
+
+/// The name under which the members of the union `ty` have a literal of their own: `getKeyPropertyName`.
+pub fn Checker.telling_name(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<str> {
+    let .Union(items) = c.t.kinds[ty] else { return .None }
+    if items.len() < KEYED_LEAST { return .None }
+    if c.ops.key_names.lookup(ty) is .Some(known) { return known }
+    let many: u64 = 0
+    for p in items {
+        if c.may_be_keyed(p) { many += 1 }
+    }
+    if many < KEYED_LEAST { return .None }
+    let before = c.stir()
+    let parts = c.sorted_parts(a, ty)
+    let name = c.first_telling(a, parts)
+    let found: Option<Map<u32, u32>> = if name is .Some(n) { c.members_by_key(a, parts, n) } else { .None }
+    // What was found while something was not known yet is not kept: all are compared then, which is always right.
+    if !c.is_calm(before) { return .None }
+    let out: Option<str> = .None
+    if found is .Some(members) {
+        for key in members.keys_view().to_vec() { c.ops.keyed.insert((ty, key), members.lookup(key) ?? SEVERAL) }
+        out = name
+    }
+    c.ops.key_names.insert(ty, out.clone())
+    out
+}
+
+/// The name of the first property of `parts` that holds one value.
+priv fn Checker.first_telling(mut c: Checker, a: syntax.Ast, parts: Vec<u32>) -> Option<str> {
+    for p in parts {
+        if !c.may_be_keyed(p) { continue }
+        for head in c.prop_names(a, p) {
+            let .Some(held) = c.prop(a, p, head.name) else { continue }
+            if head.name != "" && c.t.is_unit(c.read_type(held)) { return .Some(head.name.clone()) }
+        }
+    }
+    .None
+}
+
+/// The members of `parts` by the literal each object among them has under `name`: `mapTypesByKeyProperty` of TypeScript 7.
+priv fn Checker.members_by_key(mut c: Checker, a: syntax.Ast, parts: Vec<u32>, name: str) -> Option<Map<u32, u32>> {
+    let out: Map<u32, u32> = Map.new()
+    let count: u64 = 0
+    for p in parts {
+        if !c.may_be_keyed(p) && !(c.t.kinds[p] is .Inter(_)) { continue }
+        // One that lacks it might go with any of them, so there is no such name then.
+        let .Some(held) = c.function_prop(a, p, name) else { return .None }
+        let ty = c.read_type(held)
+        if !c.is_all_units(ty) { return .None }
+        // As in TypeScript, only the second member with a literal does not count, and the third does.
+        let twice = false
+        for one in c.t.parts(ty) {
+            let key = c.t.regular(one)
+            match out.lookup(key) {
+                .None => out.insert(key, p)
+                .Some(other) => if other != SEVERAL {
+                    out.insert(key, SEVERAL)
+                    twice = true
+                }
+            }
+        }
+        if !twice { count += 1 }
+    }
+    if count >= KEYED_LEAST && count * 2 >= parts.len() { .Some(out) } else { .None }
+}
+
+/// The only member of the union `ty` that has the literal under its key `name` that `other` has there:
+/// `getConstituentTypeForKeyType`.
+pub fn Checker.member_like(mut c: Checker, a: syntax.Ast, ty: u32, name: str, other: u32) -> Option<u32> {
+    let .Some(held) = c.function_prop(a, other, name) else { return .None }
+    let key = c.t.regular(c.read_type(held))
+    let .Some(found) = c.ops.keyed.lookup((ty, key)) else { return .None }
+    if found == SEVERAL { .None } else { .Some(found) }
+}

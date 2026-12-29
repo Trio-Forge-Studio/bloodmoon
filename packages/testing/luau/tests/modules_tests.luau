@@ -1,6 +1,7 @@
 -- `require` of a program under test. A module is here a table with its name and its code.
 local help = require("./roblox_world")
-local make = require("../modules").make
+local modules_of = require("../modules")
+local make = modules_of.make
 
 local function family(world: any, spec: any?): any
 	return make({
@@ -143,8 +144,8 @@ tests["jest.isolateModules loads anew, and only inside"] = function()
 	help.same(own.require(a)[1], "a1")
 end
 
-tests["jest.mock takes a path from the spec"] = function()
-	local world = help.world()
+-- A small tree: `spec` and `beside` in a folder, `above` beside the folder, and `own` in the spec.
+local function small_tree(): any
 	local function child(name: string, parent: any): any
 		local made = { Name = name, Parent = parent, children = {}, run = function() return "real " .. name end }
 		function made.FindFirstChild(_, wanted) return made.children[wanted] end
@@ -155,13 +156,62 @@ tests["jest.mock takes a path from the spec"] = function()
 		return made
 	end
 	local folder = child("folder", child("top", nil))
-	local spec, beside, above = child("spec", folder), child("beside", folder), child("above", folder.Parent)
-	local own = family(world, spec)
-	for path, wanted in { ["./beside"] = beside, ["../above"] = above, ["@self/own"] = child("own", spec) } do
+	local spec = child("spec", folder)
+	return {
+		folder = folder,
+		spec = spec,
+		beside = child("beside", folder),
+		above = child("above", folder.Parent),
+		own = child("own", spec),
+	}
+end
+
+tests["jest.mock takes a path from the spec"] = function()
+	local at = small_tree()
+	local own = family(help.world(), at.spec)
+	for path, wanted in { ["./beside"] = at.beside, ["../above"] = at.above, ["@self/own"] = at.own } do
 		own.jest.mock(path, function() return path end)
 		help.same(own.require(wanted), path)
 	end
 	help.raises(function() own.jest.mock("./gone", print) end, 'there is no "gone" of "./gone", seen from spec')
+end
+
+tests["require takes a path from the module that calls it"] = function()
+	local at, world = small_tree(), help.world()
+	world.env.game = { FindFirstChild = function(_, name) return if name == "top" then at.folder.Parent else nil end }
+	local own = family(world, at.above)
+	local from_own
+	function at.own.run(_, require)
+		from_own = require
+		return "own"
+	end
+	function at.spec.run(_, require)
+		local all = {}
+		for _, path in { "@self/own", "./beside", "./../folder/./beside", "../above", "../../top/above", "@game/top/above" } do
+			table.insert(all, require(path))
+		end
+		table.insert(all, require(at.beside))
+		help.raises(function() require("./gone") end, 'cannot require "./gone": there is no "gone", seen from spec')
+		help.raises(function() require("beside") end, 'cannot require "beside": a path begins with "./", "../", "@self/" or "@game/"')
+		help.raises(function() require(nil) end, "Attempted to call require with invalid argument(s).")
+		return all
+	end
+	at.folder.Parent.Parent = { FindFirstChild = function() return at.folder.Parent end }
+	local all = table.concat(own.require(at.spec), ", ")
+	help.same(all, "own, real beside, real beside, real above, real above, real above, real beside")
+	-- Not from the spec, nor from who loaded it.
+	help.raises(function() from_own("./beside") end, 'there is no "beside", seen from own')
+	own.jest.mock(at.beside, function() return "mocked" end)
+	help.same(from_own("../beside"), "mocked")
+	help.raises(function() own.require("./beside") end, "a path only works in `require`")
+end
+
+tests["a module with a path in it has a require of its own"] = function()
+	local opening = modules_of.opening
+	for _, text in { 'require("./a")', "require '../a'", 'require("@self/a")', "require(`@game/a`)", 'require("..")' } do
+		help.same(opening(text), "local script, require = ...; ")
+	end
+	help.same(opening('local a = require(script.Parent.a) .. "a/b"'), "local script = ...; ")
 end
 
 return tests

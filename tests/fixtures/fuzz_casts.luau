@@ -50,7 +50,6 @@ do
 end
 local taken = o.m
 local hidden = (o.m)
-local macro = o.xs.push
 local held = {
 	a = o.m,
 }
@@ -62,6 +61,5 @@ return {
 	Lower = Lower,
 	taken = taken,
 	hidden = hidden,
-	macro = macro,
 	held = held,
 }

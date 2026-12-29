@@ -16,6 +16,7 @@ local ALWAYS = {
 	"StarterPlayer",
 	"Teams",
 	"SoundService",
+	"CoreGui",
 }
 
 -- Services whose name is not that of their class.

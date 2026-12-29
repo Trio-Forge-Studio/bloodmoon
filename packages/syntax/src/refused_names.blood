@@ -1,0 +1,49 @@
+namespace rbxts
+
+// Where roblox-ts only says that a name can't be used, these also say which, why, and what to do. `tests/scripts/stock-words.mjs`
+// has the rule of `as_stock` too, for the scripts that compare with roblox-ts.
+
+/// Of a name that Luau does not read as one. Every name of TypeScript that has only the characters of one in Luau is a keyword there.
+pub fn invalid_name(name: str) -> str {
+    let plain = true
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') { plain = false }
+    }
+    if plain { return "Cannot use the name `$name`, which is a keyword in Luau. Give it another name." }
+    "Cannot use the name `$name`: a name in Luau has only the letters a to z and A to Z, digits and underscores. Give it another name."
+}
+
+/// Of a name that the compiled Luau has its own use for.
+pub fn reserved_name(name: str) -> str { "Cannot use the name `$name`, which the compiled Luau needs for itself. Give it another name." }
+
+/// The same of a member of a class.
+pub fn reserved_member(name: str) -> str { "Cannot use the name `$name` for a member of a class, which the compiled Luau needs for itself. Give it another name." }
+
+/// `said` with the texts of this file as roblox-ts has them, to compare with what it says and to know which refusal it is.
+pub fn as_stock(said: str) -> str {
+    let first = "Cannot use the name `"
+    let last = "Give it another name."
+    let out = ""
+    let at: u64 = 0
+    while at < said.len() {
+        let from = said.find_from(first, at) ?? said.len()
+        let end = said.find_from(last, from) ?? said.len()
+        if end == said.len() { break }
+        let ours = said[from..end]
+        out.push(said[at..from])
+        out.push(if ours.contains("` for a member of a class, ") { NO_RESERVED_CLASS_FIELDS } else if ours.contains("`, which the compiled Luau needs") { NO_RESERVED_IDENTIFIER } else { NO_INVALID_IDENTIFIER })
+        at = end + last.len()
+    }
+    out.push(said[at..said.len()])
+    out
+}
+
+test "a refused name is told by its name, and turns back into what roblox-ts says" {
+    assert reserved_name("next") == "Cannot use the name `next`, which the compiled Luau needs for itself. Give it another name."
+    assert invalid_name("end").contains("`end`, which is a keyword in Luau") && invalid_name("ünï").contains("only the letters") && invalid_name("$$x").contains("only the letters")
+    assert as_stock(reserved_name("next")) == NO_RESERVED_IDENTIFIER && as_stock(reserved_member("new")) == NO_RESERVED_CLASS_FIELDS
+    assert as_stock(invalid_name("end")) == NO_INVALID_IDENTIFIER && as_stock(invalid_name("ünï")) == NO_INVALID_IDENTIFIER
+    assert as_stock("a ${reserved_name("next")}\nb ${invalid_name("end")} c") == "a $NO_RESERVED_IDENTIFIER\nb $NO_INVALID_IDENTIFIER c"
+    assert as_stock(NO_VAR) == NO_VAR
+}

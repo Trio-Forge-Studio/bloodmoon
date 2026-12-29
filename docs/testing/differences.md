@@ -32,9 +32,23 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
   What a place that is open in Studio and not playing does with it was never asked. `FireClient` and `FireAllClients` reach nobody there, and a line says so.
 - A TestEZ test that gives a promise, as an `async` function does, is waited for, and fails when the promise is rejected.
   TestEZ does not look at it, and the test passes before it has ended.
+- An error in a hook of `@rbxts/lunit` fails the test. lunit only warns.
 - A test that nothing can wake any more fails at once, with what it waits for, instead of after its timeout.
 - A TestEZ test may take 300 seconds of the test's time. TestEZ has no limit.
 - A spec that declares no tests at all is an error, when it is not a TestEZ spec.
+
+## Other for `@rbxts/lunit`
+
+- The tests of a class run in the order of `@Order`, then in that of the file. lunit leaves open which of two comes first.
+- `@Tag("Lune")` runs, as this is not Roblox. In Studio it is skipped, as lunit does it. `@Tag("Roblox")` and `@Tag("Studio")` run in both.
+- `@Only` counts within its file.
+- A test may take 300 seconds of its time. lunit has no limit.
+- `@Retry` and `@Repeat` raise, and so does a class behind `export default`.
+
+## Paths in `require`
+
+`require("./x")`, `"../x"`, `"@self/x"` and `"@game/x"` begin where Roblox's documentation says. A path that is put together
+from parts only works in a file that has one such path written out. What is wrong with a path is said in our own words.
 
 ## The same on both, and surprising
 

@@ -1,0 +1,84 @@
+namespace bloodmoon
+
+/// A game with `text` for its file `a.ts`, which has the declarations of the library: what its build says, and its Luau.
+priv fn game_of(shared: syntax.Ast, declared: Vec<(str, str)>, text: str) -> (str, str) needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs } {
+        lay()?
+        write_at("$HOME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
+        for (path, types) in declared { write_at("$HOME/node_modules/bloodmoon/$path", types)? }
+        write_at("$HOME/src/a.ts", text)?
+        write_at("$HOME/src/b.ts", "export {};\n")?
+        let said = project.build_again(["-p", HOME.clone()], "/work", .Plain, .Some("me"), .Some(shared.clone())).text.replace("$HOME/", "")
+        let path = "$HOME/out/a.luau"
+        (move said, if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" })
+    }
+}
+
+/// What `number` and the like would have in the place of the types of `bloodmoon`.
+const PLAIN: str = "type u8 = number; type u16 = number; type f32 = number; type AnyNumber = number; type Between<N, A, B> = N; type Max<T, N> = T;"
+
+test "the number types and limits change nothing of the Luau" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("tests/fixtures/kit/numbers.ts")? }
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let with = game_of(shared, declared, text)?
+        let without = game_of(shared, declared, "export {};\n$PLAIN\n${text[text.find("\n")? + 1..]}")?
+        assert with.0 == "" && without.0 == ""
+        assert with.1 == without.1 && with.1.contains("print(")
+    }
+}
+
+test "`is` refuses what it cannot check, where it stands" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    let cases: Vec<(str, str)> = [
+        ("print(is(x));", "a.ts:3:7: error"), ("const f = is;", "can only be called"), ("print(pcall(is, x));", "can only be called"),
+        ("print(is<unknown>(x));", "`is` has nothing to check: every value is `unknown`"),
+        ("print(is<{ onUse: () => void }>(x));", "a.ts:3:10: error bloodmoon: `is` cannot check a function: `onUse`"),
+        ("function f<T>(v: unknown) { return is<T>(v); }\nf(x);", "`is` cannot check the type parameter `T`"),
+        ("type D = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;\nprint(is<Array<`$${D}$${D}$${D}`>>(x));", "a.ts:4:10: error bloodmoon: `is` can check a union of at most 500 types, and this one has 1000"),
+        ("print(is<{ a: any }>(x));", "`is` cannot check `any`, which could be anything: `a`. Write `unknown` if that is meant"), ("print(is<Array<Promise<string>>>(x));", "`is` cannot check a promise: `[]`")
+    ]
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        for (text, wanted) in cases {
+            let said = game_of(shared, declared, "import { is } from \"bloodmoon\";\ndeclare const x: unknown;\n$text\n")?.0
+            if !said.contains(wanted) { provide { std.sys.Host } { std.sys.Stdio.eprintln("$text\n$said") } }
+            assert said.contains(wanted)
+        }
+    }
+}
+
+test "a check follows a type of another file that changes" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
+        for (path, types) in declared { write_at("$HOME/node_modules/bloodmoon/$path", types)? }
+        // `a` names only `Save`, which has an `Item` of a third file.
+        write_at("$HOME/src/a.ts", "import { is } from \"bloodmoon\";\nimport type { Save } from \"./b\";\ndeclare const x: unknown;\nprint(is<Save>(x));\n")?
+        write_at("$HOME/src/b.ts", "import type { Item } from \"./c\";\nexport interface Save { items: Array<Item> }\n")?
+        write_at("$HOME/src/c.ts", "export interface Item { name: string }\n")?
+        assert again(shared).text == "" && out_of("a")?.contains("typeof(value.name) ~= \"string\"")
+        write_at("$HOME/src/c.ts", "export interface Item { name: boolean }\n")?
+        assert again(shared).text == "" && out_of("a")?.contains("typeof(value.name) ~= \"boolean\"")
+        assert stands(shared)?
+        write_at("$HOME/src/c.ts", "export interface Item { name: boolean; on: () => void }\n")?
+        assert again(shared).text.contains("`is` cannot check a function: `Save.items[].on`")
+    }
+}
+
+test "a file with many variables of its own keeps fewer functions as locals" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { kit_declarations("")? }
+    // Three may be of the import and one is `x`: a single local is left.
+    let own = std.text.join(["const v$i = $i;" for i in 0..175], "\n")
+    let text = "import { is } from \"bloodmoon\";\ndeclare const x: unknown;\n$own\nprint(is<Array<string>>(x), is<Array<boolean>>(x), v0);\n"
+    provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let (said, made) = game_of(shared, declared, text)?
+        assert said == ""
+        assert made.contains("local _library = {}\n") && made.contains("local function isList(value)") && made.contains("function _library.isList(value)")
+        assert made.contains("print(isList(x), _library.isList(x), v0)")
+    }
+}
