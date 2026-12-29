@@ -522,21 +522,21 @@ return function()
 				return self:constructor(...) or self
 			end
 			function Example:constructor(other)
-				if other == nil then
-					-- ▼ Array.pop ▼
-					local _length = #values
-					local _result = values[_length]
-					values[_length] = nil
-					-- ▲ Array.pop ▲
-					other = _result
-				end
-				self.other = other
 				-- ▼ Array.pop ▼
 				local _length = #values
 				local _result = values[_length]
 				values[_length] = nil
 				-- ▲ Array.pop ▲
 				self.value = _result
+				if other == nil then
+					-- ▼ Array.pop ▼
+					local _length_1 = #values
+					local _result_1 = values[_length_1]
+					values[_length_1] = nil
+					-- ▲ Array.pop ▲
+					other = _result_1
+				end
+				self.other = other
 			end
 		end
 		expect(#values).to.equal(3)
