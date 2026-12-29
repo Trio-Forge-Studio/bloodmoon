@@ -320,9 +320,9 @@ priv fn Count.stmt(mut c: Count, s: Stmt, block: u32) {
         }
         .Repeat { body, cond } => c.repeat(body, cond)
         .If { cond, yes, no, chained } => {
-            c.condition(cond)
+            let is_never = c.if_condition(cond)
             let known = c.known(cond)
-            c.branch(yes, known is .Falsy | .Some)
+            c.branch(yes, is_never || known is .Falsy | .Some)
             if no.len() > 0 {
                 let was_dead = c.is_dead
                 if known is .Truthy | .Number | .Text | .Some { c.is_dead = true }
@@ -433,14 +433,27 @@ priv fn Count.left_out(mut c: Count, e: Expr) {
     c.is_dead = was_dead
 }
 
-/// The condition of an `if` or a `while`. A table that is a constant decides it, as does `false` behind an `and`, and
-/// Luau reads no variable for that.
+/// The condition of an `if` or a `while`. A table that is a constant decides it, and Luau reads no variable for that.
 priv fn Count.condition(mut c: Count, e: Expr) {
-    let is_decided = c.known(e) == Known.Table || match e {
-        .Bin { op: "and", right, .. } => c.known(right.view()) == Known.Falsy
-        _ => false
+    if c.counts && c.known(e) == Known.Table { c.left_out(e) } else { c.expr(e) }
+}
+
+/// The condition of an `if`, and whether it has a `false` behind an `and`: then Luau leaves out the body, though the
+/// whole is no constant, and runs what is before the `and` only for what that does. A `while` has no such short way.
+priv fn Count.if_condition(mut c: Count, e: Expr) -> bool {
+    if c.counts && e is .Bin { op: "and", left, right, .. } && c.known(right.view()) is .Falsy | .Some {
+        // A name or a function does nothing by itself, so it is not run either.
+        c.side(left.view(), left.view() is .Name { .. } | .Temp { .. } | .Func { .. })
+        c.expr(right.view())
+        return true
     }
-    if c.counts && is_decided { c.left_out(e) } else { c.expr(e) }
+    c.condition(e)
+    false
+}
+
+/// Goes through `e`, which Luau leaves out if `is_never`.
+priv fn Count.side(mut c: Count, e: Expr, is_never: bool) {
+    if is_never { c.left_out(e) } else { c.expr(e) }
 }
 
 priv fn Count.read(mut c: Count, e: Expr) {
@@ -471,8 +484,10 @@ priv fn Count.read(mut c: Count, e: Expr) {
         .Un { expr, .. } => c.expr(expr.view())
         .If { cond, yes, no, .. } => {
             c.condition(cond.view())
-            c.expr(yes.view())
-            c.expr(no.view())
+            // With a constant for a condition, Luau compiles one side only.
+            let known = c.known(cond.view())
+            c.side(yes.view(), known is .Falsy | .Some)
+            c.side(no.view(), known is .Truthy | .Number | .Text | .Some)
         }
         .Interp(parts) => {
             for p in parts {
