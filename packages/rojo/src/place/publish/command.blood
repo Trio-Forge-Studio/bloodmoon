@@ -1,13 +1,12 @@
 namespace place.publish
 
-// `bloodmoon publish`. It checks and tells what would be sent. It sends nothing yet: whoever can, gives
-// [[publish]] the way to.
+// `bloodmoon publish --dry-run`. It checks the game and tells what would be sent, and sends nothing: that is for the function
+// that [[publish]] is given.
 
 pub const USAGE: str = "       bloodmoon publish [DIR] --dry-run\n\n  DIR          the folder of the project (default: .)\n  --dry-run    check everything and show what would be sent, and send nothing\n\n  bloodmoon.json says where to: { \"publish\": { \"universe\": 123, \"place\": 456 } }\n  BLOODMOON_KEY holds your Open Cloud API key\n"
 
-/// Runs the command that `args` begins with, and answers the exit status: 0 when a publish could go, 1 when a
-/// check fails, 2 for words that ask for nothing that is there. `version` is that of the program.
-pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+/// The folder that the words of the command are about, or why they mean nothing.
+pub fn folder_in(args: Vec<str>) -> Result<str, str> {
     let dir: Option<str> = .None
     let is_dry = false
     for i in 1..args.len() {
@@ -15,18 +14,24 @@ pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Fs, std.sys.Env, 
         if word == "--dry-run" {
             is_dry = true
         } else if word.starts_with("-") {
-            return misread("publish has no option $word")
+            return .Err("publish has no option $word")
         } else if dir is .Some(first) {
-            return misread("two folders: $first and $word")
+            return .Err("two folders: $first and $word")
         } else {
             dir = .Some(move word)
         }
     }
-    if !is_dry {
-        std.sys.Stdio.eprintln("error bloodmoon: publishing itself is not there yet: `bloodmoon publish --dry-run` shows what would be sent")
-        return 2
+    if is_dry { .Ok(dir ?? ".") } else { .Err("publish needs --dry-run: it checks the game and shows what would be sent") }
+}
+
+/// Runs the command that `args` begins with on a game that is built, and answers the exit status: 0 when a publish could go, 1 when a
+/// check fails, 2 for words that ask for nothing that is there.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let dir = match folder_in(args) {
+        .Ok(dir) => dir
+        .Err(why) => return misread(why)
     }
-    let checked = check(dir ?? ".")
+    let checked = check(dir)
     let out = ""
     if checked.target is .Some(to) { out.push("Publish to place ${to.place} of universe ${to.universe}.\n") }
     if checked.plan is .Some(plan) { out.push(plan.text()) }
@@ -37,7 +42,6 @@ pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Fs, std.sys.Env, 
 }
 
 /// Sends what was checked with `send`, and says what came of it. Nothing is sent while there is a problem.
-/// There is no `send` yet but that of the tests.
 pub fn publish(checked: Checked, send: (Target, Plan) -> Answer) -> Result<str, str> {
     if !checked.problems.is_empty() { return .Err(std.text.join([problem.clone() for problem in checked.problems], "\n")) }
     let .Some(to) = checked.target else { return .Err("there is nowhere to publish to") }
