@@ -1,11 +1,13 @@
-# Publishes a version of Bloodmoon on npm, and then the extension for VS Code in its Marketplace, and a release on GitHub. Only a person
-# starts it, on `main`:
+# Publishes a version of Bloodmoon on npm, and then a release on GitHub, and, if asked, the extension for VS Code in its Marketplace. Only
+# a person starts it, on `main`:
 #
-#   gh workflow run release.yml --ref main -f version=0.1.0-alpha.10
+#   gh workflow run release.yml --ref main -f version=0.1.0-alpha.11
+#
+# With `-f marketplace=true` the extension goes to the Marketplace too. Without it, that job is skipped, which is no fault.
 #
 # There is no token in it: npm and the Marketplace trust this file, by its name, with the environment `npm`.
 # When it stops halfway, run its failed job again ("Re-run failed jobs"): it goes on with the same
-# packages where it stopped. npm/README.md says what has to be in `main` before.
+# packages where it stopped. release/npm/README.md says what has to be in `main` before.
 name: Release
 
 on:
@@ -14,6 +16,10 @@ on:
       version:
         description: "The version to publish, as package.blood and CHANGELOG.md have it."
         required: true
+      marketplace:
+        description: "Send the extension for VS Code to the Marketplace too."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,7 +44,7 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: node npm/release.mjs check "$VERSION"
+      - run: node release/npm/release.mjs check "$VERSION"
         env:
           VERSION: ${{ inputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -56,7 +62,7 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - working-directory: vscode
+      - working-directory: apps/vscode
         run: |
           npm ci
           npm test
@@ -64,7 +70,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extension
-          path: vscode/bloodmoon-vscode.vsix
+          path: apps/vscode/bloodmoon-vscode.vsix
           retention-days: 30
           if-no-files-found: error
 
@@ -94,7 +100,7 @@ jobs:
         with:
           name: packages
           path: packages
-      - run: node npm/release.mjs publish packages
+      - run: node release/npm/release.mjs publish packages
 
   # The release on GitHub: a tag, what the changelog says, and the extension. Only once npm has the version. The website
   # links to the file by this name, and to the tag. When it fails, run this job again: it goes on with what is there.
@@ -113,7 +119,7 @@ jobs:
           name: extension
           path: extension
       - run: |
-          node npm/release.mjs notes "$VERSION" > "$RUNNER_TEMP/notes.md"
+          node release/npm/release.mjs notes "$VERSION" > "$RUNNER_TEMP/notes.md"
           if ! gh release view "v$VERSION" > /dev/null 2>&1; then
             gh release create "v$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --prerelease
           fi
@@ -122,10 +128,11 @@ jobs:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
 
-  # The extension in the Marketplace, only once npm has the version that it is made for. It holds up nothing. When the Marketplace has
-  # this version of the extension already, `--skip-duplicate` ends without a fault, so a release without a new one stays green.
+  # The extension in the Marketplace, if asked, and only once npm has the version that it is made for. It holds up nothing. When the
+  # Marketplace has this version of the extension already, `--skip-duplicate` ends without a fault, so a release without a new one stays green.
   marketplace:
     needs: [publish, extension]
+    if: inputs.marketplace
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The same one as for npm: only `main` may use it.
@@ -146,7 +153,7 @@ jobs:
           name: extension
           path: extension
       # Without the scripts of the packages: this job can publish.
-      - working-directory: vscode
+      - working-directory: apps/vscode
         run: |
           npm ci --ignore-scripts
-          npx --no-install vsce publish --oidc --packagePath ../extension/bloodmoon-vscode.vsix --skip-duplicate
+          npx --no-install vsce publish --oidc --packagePath ../../extension/bloodmoon-vscode.vsix --skip-duplicate

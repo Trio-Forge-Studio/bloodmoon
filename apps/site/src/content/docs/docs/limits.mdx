@@ -1,0 +1,124 @@
+---
+title: Limits
+searchTitle: "Limits and known issues of Bloodmoon"
+description: "What Bloodmoon does not support yet and what to do instead, and the known issues, such as the order of Flamework's lists."
+---
+
+Bloodmoon is a prototype. If it cannot build something, it stops with an error at that place in your code. It does not
+guess.
+
+## Not supported yet
+
+### Code
+
+| Code | Do this instead |
+|---|---|
+| `declare module "x";` without a body, and an import from it | Describe the module in a [`.d.ts` file](/docs/language/imports/#luau-files) |
+| `export let` in a namespace written as `module A` | Write `namespace A` |
+
+### `tsconfig.json`
+
+- `verbatimModuleSyntax` and [some other options](/docs/configuration/tsconfig/#unsupported-options)
+- `import *` from a package that exports a single function, with `esModuleInterop`
+
+### Flamework and transformers
+
+- [Transformers](/docs/transformers/) other than the three that are built in
+- Flamework 2, and [some features](/docs/flamework/#not-supported) of Flamework 1
+- Flamework in projects that use `references`
+
+### Packages
+
+With `"declaration": true`, some types that you did not write down cannot be described yet. The error says where. Add the type there.
+
+### Other commands
+
+| Command | Not supported |
+|---|---|
+| [`test`](/docs/integrations/tests/#which-roblox-apis-work) | Requests and `MessagingService`. Physics, raycasts, pathfinding and text sizes [need Studio](/docs/integrations/tests/#run-a-test-in-roblox-studio) |
+| [`lint`](/docs/integrations/eslint-and-prettier/#eslint) | ESLint's plugins and config files |
+| [`fmt`](/docs/integrations/eslint-and-prettier/#prettier) | Prettier's plugins, and configs that are programs |
+| [`serve`](/docs/commands/serve/) | Experimental. Only tried with test projects |
+
+## Flamework and the order of lists
+
+**This concerns you if** your game packs data with [Flamework](/docs/flamework/), for example with `@rbxts/flamework-binary-serializer` or `@rbxts/serio`.
+
+Most lists that Flamework makes of a type have another order than with roblox-ts, or with Bloodmoon up to 0.1.0-alpha.9. Build the server and the client with the same
+version. If your game saves packed data, read [Order of Flamework lists](/docs/flamework-order/) before you publish.
+
+## A wrong name in `IsA` of an enum item
+
+In a callback over a list of enum items, such as `items.filter((x) => x.IsA("Nope"))`, a wrong name can keep the build busy for more than ten minutes.
+If a build does not end, look for a name there that no enum has, and correct it.
+
+## Fixed in 0.1.0-alpha.11
+
+Older versions have these problems, and most of them give no error. If you cannot update yet:
+
+- **`Omit` or `Pick` of an array, without a method that `ReadonlyArray` has**, such as `Omit<number[], "join">`. `list[0]` reads and writes one place too low. Use `ReadonlyArray<number>`. If you
+  wrote `list[i + 1]` for such a list, take the `+ 1` out when you update.
+- **A `case` that uses what another `case` declares.** A function, a class or an enum stops the game with an error. A `let` or `const` can be taken for another variable. roblox-ts does the same.
+  Declare it above the `switch`, under a name of its own.
+- **An inner variable with the name of the loop variable.** In a `for (let i = 0; …)`, a block or a `case` declares another `i` and then uses `continue`. If the loop also changes its own `i` in the
+  body, or uses it in a function there, it goes on with the value of the inner `i`. Give the inner variable another name.
+- **A loop that changes its variable behind a `!` or a cast**, such as `i! += 2` in a `for (let i = 0; …)`. The loop goes on as if nothing had changed. roblox-ts does the same. Write `i += 2`.
+- **A string as the key of a list, in a generic function.** With `T extends ReadonlyArray<string>` and `key: keyof T`, `list[key]` is `undefined` if `key` is the string `"0"`. Write
+  `list[tonumber(key) as number]`, or use `key: number`. Only 0.1.0-alpha.10 has this problem.
+- **A variable of your own with the name `tonumber`.** If the type of a key holds both `"0"` and a name, such as `0 | "0" | "tag"`, `list[key]` calls your variable. Give it another name.
+- **A name of your own such as `_exp`, `_result`, `_continue` or `_fallthrough`.** Bloodmoon uses these names too, and can take one for the other: a `switch` then goes on with the wrong case, for
+  example. roblox-ts does the same. Use another name.
+- **A field of a class that you declare inside a `for`**, such as `n = i` in a `for (let i = 0; …)`. An object that you create after the loop gets the last `i`. roblox-ts does the same. Copy `i` into a
+  `const` in the loop first.
+- **A build that does not end, and fills the memory.** This happens if a function gets a property, such as `Button.displayName = "Button"`, and a line above that one calls `map`, `filter`, `find` or
+  `reduce` on a list of that function. Stop the build, and remove the property. A function [cannot have properties](/docs/language/functions/) in Luau, so the game would stop at that line in any case.
+- **Files that stay old after an edit.** Delete `out/` and build again after an edit like one of these:
+  - A function assigns to a parameter or a local variable with the name of a variable of the file, as in `function reset(x: number): void { x = 1; }` beside a `let x` of the file. In the edit,
+    another function starts or stops assigning the `x` of the file, or you remove the inner `x`. A file that imports a value whose type depends on `x` can keep its old Luau, or miss an error.
+  - You add, change or remove an unused constant with a `delete`, such as `const ignored = delete settings.volume`. A file that imports a value whose type depends on it can keep its old Luau.
+  - You remove the last place where another file reads a private member as `object["name"]`. With `noUnusedLocals`, the error about the unused member is missing.
+  - You edit the class of such a member, with Flamework, `noUnusedLocals` and `"incremental": true` or watch mode. The build says that the member is never read, though another file still reads it.
+
+## Fixed in 0.1.0-alpha.10
+
+Older versions have these problems, and their build gives no error. If you cannot update yet:
+
+- **`continue` in a `switch` in a loop.** It only leaves the `switch`, so the code after the `switch` still runs. roblox-ts does the same. Use an `if` with `continue` before the
+  `switch`.
+- **`continue` in a `do … while` whose test changes something**, such as `--n > 0`. The step is left out, or the file does not load. Change `n` in the body, before the `continue`.
+- **`default` in a `switch`, if it is not last.** The cases after it are never reached. roblox-ts does the same. Put `default` last.
+- **A function that is returned inside a `try` or its `catch`**, `return () => n`. The caller gets `undefined`. roblox-ts does the same. Put the function into a variable, and return it
+  after the `try`.
+- **`Omit` or `Pick` of an array.** If the type of a list is made from that of an array or a tuple with `Omit`, `Pick` or a mapped type with `as`, `list[0]` reads and writes one place too
+  low. Use `string[]` or `ReadonlyArray<string>`. If you wrote `list[i + 1]` instead, take the `+ 1` out when you update. For a few of these types, it is only right since [0.1.0-alpha.11](#fixed-in-010-alpha11).
+- **A conditional type that asks about an inner function**, such as `typeof get extends () => string ? A : B` in a generic function. It can take the wrong branch. Write the return
+  type: `const get = (): T => value`. 0.1.0-alpha.3 to 0.1.0-alpha.9 have this problem.
+- **A line that begins with a parenthesis**, such as `(part as Door).open = true`, after a line such as `const full = !list.isEmpty()` or a `do … while (…)`. The file may not load in Roblox.
+  roblox-ts does the same. Put the value in parentheses into a variable first.
+- **`Promise.all` with values that are no promises.** `Promise.all([load(), 5])` stops with an error, and a list with an `undefined` before another item is never done. roblox-ts does the
+  same. Use `Promise.resolve(5)`.
+- **A function in the head of a `for`** that reads a variable declared after it, as in `for (let f = () => i, i = 0; …)`. It does not see the variable. roblox-ts does the same. Declare `i` first.
+- **`typeIs`, `typeOf`, `classIs`, `identity` or `assert` behind a cast.** The game stops with an error, and `assert` lets `0` through. roblox-ts does the same. Call them without the cast.
+- **A call that stays old after an edit.** If two interfaces have the same members, but one declares `onInit(): void` and the other `onInit: () => void`, and your code uses both
+  in one array or one `? :`, an edit in another file can leave the old call in `out/`. Delete `out/` and build again before you publish. 0.1.0-alpha.6 to 0.1.0-alpha.9 have
+  this problem.
+- **A file that stays old after an edit.** If a function changes a `let` at the top of a file, and the type of an export depends on that `let`, files that import the export are
+  not always built again when you add or remove such a change. A condition can then miss its test for `0` or for an empty string. Delete `out/` and build again. 0.1.0-alpha.5 to 0.1.0-alpha.9 have this
+  problem.
+- **Another version of `@rbxts/t`, with Flamework.** With `"incremental": true` or in watch mode, files can keep the version of `@rbxts/t` that they had before an install. After such
+  an install, stop `bloodmoon -w`, delete `out/` and build again. 0.1.0-alpha.4 to 0.1.0-alpha.9 have this problem.
+- **Properties that `bloodmoon pack` leaves out**, such as `"Enabled": false` on a script, which then runs. `rojo build` does the same. Write `"Disabled": true` for it, `CFrame` for
+  `Position` and `Orientation`, `TextColor3` for `TextColor`, and `TextSize` for `FontSize`.
+- **A `.d.ts` file that names a missing namespace.** This happens with `"declaration": true`, if a file has `import Id = T.Id` for a namespace `T` that contains only types and
+  is not exported. Export the namespace.
+
+## Fixed in 0.1.0-alpha.9
+
+If you use an older version, update. These problems can give you wrong Luau without an error:
+
+- **Files that stay old, with Flamework.** This happens with `"incremental": true` or in watch mode, if you change a `.d.ts` file, a file with `declare module`, or a `.json` file that
+  your code imports, or update a package. Files that use it can keep their old Luau. After you update a package, new errors can also go unreported. 0.1.0-alpha.4 to 0.1.0-alpha.8 have
+  this problem. The first build after you update Bloodmoon corrects such files. With an older version, delete `out/` and build again. Without `incremental`, it is enough to start
+  `bloodmoon -w` again.
+- **`keyof` of an array or tuple.** If the code that uses such a type is above it in the file, or in a file that imports each other with it, a condition could lose its check for
+  `0`, and correct code was refused with `type 'never'`. 0.1.0-alpha.2, 4, 6, 7 and 8 have this problem. 3 and 5 were not tested.

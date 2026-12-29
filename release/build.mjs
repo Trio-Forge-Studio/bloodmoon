@@ -10,11 +10,11 @@
 //   --keep DIR          keep the program with counters, the counts and what it wrote in DIR
 //
 // It needs `blood`, Clang (`BLOOD_CC`, or `clang` on the PATH), `llvm-profdata` of the same LLVM,
-// `npm ci --prefix oracle` and `node oracle-7/setup.mjs`. When one of them is missing, it says so and makes a plain release
+// `npm ci --prefix tests/reference/roblox-ts` and `node tests/reference/typescript/setup.mjs`. When one of them is missing, it says so and makes a plain release
 // build: that program is right too, only slower. When what a program writes is not what
 // roblox-ts writes, it always stops, and leaves no OUT: then the program or its build is wrong.
 //
-// The runs are over the fixtures of `golden/`, the refused programs of `golden/refused/`, and the
+// The runs are over the fixtures of `tests/fixtures/`, the refused programs of `tests/fixtures/refused/`, and the
 // small benchmark game, plain and with Flamework. The larger games and the public projects are left
 // out, so that they can tell whether the gain holds for programs that nothing was fitted to.
 //
@@ -63,7 +63,7 @@ const ask = (command, words, options = {}) => spawnSync(command, words, { cwd: r
 
 /** A release build of this checkout, with `more` words for `blood build`. */
 function build(to, more) {
-	const done = spawnSync("blood", ["build", "--release", "--lto", how.lto, ...more, "-o", to], { cwd: root, stdio: "inherit" });
+	const done = spawnSync("blood", ["build", "bloodmoon.main", "--release", "--lto", how.lto, ...more, "-o", to], { cwd: root, stdio: "inherit" });
 	if (done.error) throw new Unable(`blood cannot be run (${done.error.message})`);
 	if (done.status !== 0) throw new Unable(`blood build ${more.join(" ")} failed`);
 }
@@ -107,6 +107,9 @@ function check(program, env, keep) {
  */
 const GAMES = 40;
 
+/** How long the program with counters may take for one file of refused programs, in milliseconds. Each takes a second at most. */
+const LATE = 60_000;
+
 /**
  * Runs `program`, which counts, over what it is to learn from. What the games count goes to `games`, and `aside`
  * is for counts nobody needs.
@@ -115,23 +118,24 @@ function train(program, aside, into, games) {
 	fs.mkdirSync(into, { recursive: true });
 	const compile = (words, ends, options) => {
 		const done = ask(program, words, options);
-		if (done.error || (ends && !ends.includes(done.status))) throw new Error(`the program with counters ended with ${done.status ?? done.signal ?? done.error} on ${words.join(" ")}: ${done.stderr?.slice(0, 500)}`);
+		const isLate = options?.timeout !== undefined && done.error?.code === "ETIMEDOUT";
+		if ((done.error && !isLate) || (ends && !ends.includes(done.status))) throw new Error(`the program with counters ended with ${done.status ?? done.signal ?? done.error} on ${words.join(" ")}: ${done.stderr?.slice(0, 500)}`);
 		return done;
 	};
 	const sources = dir => fs.readdirSync(path.join(root, dir)).filter(f => f.endsWith(".ts") && !f.endsWith(".d.ts")).sort().map(f => `${dir}/${f}`);
 	// Some fixtures are only compiled in part as yet, and `blood test` says which.
-	const lone = (f, ends) => compile(["--project", "oracle", f, "-o", path.join(into, "out.luau")], ends);
-	for (const f of sources("golden")) lone(f, [0, 1]);
+	const lone = (f, ends, options) => compile(["--project", "tests/reference/roblox-ts", f, "-o", path.join(into, "out.luau")], ends, options);
+	for (const f of sources("tests/fixtures")) lone(f, [0, 1]);
 	// These hold many small programs, which `blood test` compiles one by one. Here they are one
-	// program with every name declared many times. A crash on it, 101 or a signal, is worth a line, but it
+	// program with every name declared many times. A crash on it, 101 or a signal, or no end within LATE, is worth a line, but it
 	// is `blood test` that says whether the compiler is right. More than two are no longer the odd program
 	// that nobody writes: then this one was built wrongly.
 	const crashed = [];
-	for (const f of sources("golden/refused")) {
-		const done = lone(f);
+	for (const f of sources("tests/fixtures/refused")) {
+		const done = lone(f, undefined, { timeout: LATE });
 		if ([0, 1].includes(done.status)) continue;
 		crashed.push(f);
-		console.error(`release: NOTHING LEARNED from ${f}, taken as one program, as it ended with ${done.status ?? done.signal}: ${done.stderr.split("\n")[0]}`);
+		console.error(`release: NOTHING LEARNED from ${f}, taken as one program, as it ${done.error ? `had not ended after ${LATE / 1000} s` : `ended with ${done.status ?? done.signal}`}: ${done.stderr.split("\n")[0]}`);
 	}
 	if (crashed.length > 0) console.error(`release: ${crashed.length} of the refused files passed over, two at most`);
 	if (crashed.length > 2) throw new Error(`the program with counters crashed on ${crashed.join(", ")}`);
@@ -154,8 +158,8 @@ function train(program, aside, into, games) {
 /** Builds OUT with what a first build counted, all in the folder `work`. */
 function buildWithProfile(work) {
 	const merge = profdata();
-	if (!fs.existsSync(path.join(root, "oracle/node_modules/@rbxts/compiler-types"))) throw new Unable("the packages of oracle/ are not installed (npm ci --prefix oracle)");
-	if (!fs.existsSync(path.join(root, "oracle-7/node_modules/typescript-6"))) throw new Unable("the packages of oracle-7/ are not installed (node oracle-7/setup.mjs)");
+	if (!fs.existsSync(path.join(root, "tests/reference/roblox-ts/node_modules/@rbxts/compiler-types"))) throw new Unable("the packages of tests/reference/roblox-ts/ are not installed (npm ci --prefix tests/reference/roblox-ts)");
+	if (!fs.existsSync(path.join(root, "tests/reference/typescript/node_modules/typescript-6"))) throw new Unable("the packages of tests/reference/typescript/ are not installed (node tests/reference/typescript/setup.mjs)");
 	const counts = path.join(work, "counts");
 	const games = path.join(work, "games");
 	const counting = path.join(work, exe("counting"));

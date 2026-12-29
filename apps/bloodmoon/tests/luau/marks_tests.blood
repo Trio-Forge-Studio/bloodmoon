@@ -1,0 +1,50 @@
+namespace bloodmoon
+
+/// `bloodmoon test` runs marked Luau, which has to do what the Luau of a build does. `bloodmoon trace` goes by its lines.
+test "marks change nothing else in the Luau" {
+    provide { std.sys.Host } {
+        let waiting = pending()?
+        let a = installed()?
+        let wanted: Vec<(u64, str, str)> = []
+        for entry in std.sys.Fs.list("tests/fixtures")? {
+            let .Some(stem) = source_stem(entry.name) else { continue }
+            if waiting.contains(entry.name) { continue }
+            wanted.push((a.files.len(), entry.name.clone(), std.sys.Fs.read_text("tests/fixtures/$stem.luau")?))
+            a = syntax.parse_file(move a, entry.name, std.sys.Fs.read_text("tests/fixtures/${entry.name}")?)?
+        }
+        let l = lower.begin(check.check(a))
+        let wrong: u64 = 0
+        for w in wanted {
+            let place = lower.Place.standard()
+            place.marks = lower.marks_of(a.files[w.0].text)
+            let done = l.file(a, w.0, move place)
+            if !done.code.contains("--${lower.MARK}") || traces.unmarked(done.code).0 != w.2 {
+                std.sys.Stdio.eprintln("tests/fixtures/${w.1} differs once its marks are out")
+                wrong += 1
+            }
+        }
+        assert wanted.len() > 0 && wrong == 0
+    }
+}
+
+test "an arrow function with only an expression has a line of its own" {
+    provide { std.sys.Host } {
+        let text = "declare const all: Array<{ price: number }>;\nconst dear = all\n\t.filter((x) => (\n\t\tx.price > 10\n\t))\n\t.map((x) => x.price);\nprint(dear);\n"
+        let a = syntax.parse_file(installed()?, "a.ts", text)?
+        let at = a.files.len() - 1
+        let place = lower.Place.standard()
+        place.marks = lower.marks_of(text)
+        let l = lower.begin(check.check(a))
+        let done = l.file(a, at, move place)
+        let (luau, lines) = traces.unmarked(done.code)
+        let told: Vec<(str, u64)> = []
+        let number: u64 = 0
+        for line in luau.lines() {
+            number += 1
+            for part in ["price > 10", "return x.price\n", "print("] {
+                if "$line\n".contains(part) { told.push((part.trim().clone(), lines.at(number) ?? 0)) }
+            }
+        }
+        assert told == [("price > 10", 4), ("return x.price", 6), ("print(", 7)]
+    }
+}

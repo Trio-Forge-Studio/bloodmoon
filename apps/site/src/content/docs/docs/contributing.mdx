@@ -1,0 +1,120 @@
+---
+title: Contributing
+searchTitle: "Contributing to the compiler"
+description: "For those who want to change Bloodmoon itself: how the compiler is built and tested, and how a change gets in."
+---
+
+import { Fact } from "../../../components/docs";
+
+This page is for those who want to work on Bloodmoon itself. To use it, you need nothing from here.
+
+## Report a problem
+
+The most useful help needs no code: [report](/docs/report/) where your game does something else than your TypeScript says, or where Bloodmoon refuses correct code.
+
+## The version it matches
+
+roblox-ts <Fact of="version" />, run on TypeScript 6.0.3, writes the expected Luau. TypeScript 7.1.2 says which programs
+have type errors, and in what order the members of a union stand. When one of these versions moves, the expected files are written again.
+
+## Set up
+
+You need [Blood](https://github.com/anomalyco/blood), Node.js and Git.
+
+```sh
+blood pkg fetch                            # the Blood packages, once
+node tests/reference/roblox-ts/setup.mjs   # roblox-ts and its source, once
+node tests/reference/typescript/setup.mjs  # the versions of TypeScript, once
+blood build bloodmoon.main --dev -o bloodmoon.exe
+blood test                                 # unit tests and the comparisons with roblox-ts
+blood check && blood lint                  # before every pull request
+```
+
+| Command | What it does |
+|---|---|
+| `node tests/scripts/refresh.mjs [NAME…]` | Writes the expected files again with roblox-ts |
+| `node tests/scripts/conformance.mjs` | Compiles roblox-ts's own tests, and fails when a file got worse |
+| `node tests/scripts/run.mjs` | Runs the Luau in Lune: it must print what the JavaScript prints |
+| `node tests/scripts/public.mjs [NAME]` | Builds public projects with both compilers |
+| `node benchmark/check.mjs` | Builds the benchmark game: its Luau must be roblox-ts's |
+| `node tests/reference/roblox-ts/types.mjs --compare FILE.ts` | Where the checker's types differ from TypeScript's |
+| `node tests/reference/roblox-ts/tree.mjs --compare FILE.ts` | The same for the parser's tree |
+| `node tests/reference/roblox-ts/diagnose.mjs FILE.ts…` | What roblox-ts says of files of your own |
+
+## How it works
+
+One program, written in [Blood](https://github.com/anomalyco/blood), in four stages:
+
+```txt
+TypeScript -> syntax -> check -> lower -> luau -> Luau
+              parse      types    roblox-ts's   names,
+                                  rules         print
+```
+
+| Folder | What it holds |
+|---|---|
+| `apps/` | What people get: the program, this website and the extension for VS Code |
+| `packages/` | The parts of the program, one package of Blood each |
+| `tests/` | The fixtures, the scripts that run them, and the tools that Bloodmoon is compared with |
+| `benchmark/` | The benchmark game |
+| `docs/` | How everything works. Start with `docs/architecture.md` |
+| `release/` | What builds and publishes a version |
+
+The compiler itself is in two packages:
+
+| Folder | What it does |
+|---|---|
+| `packages/syntax/` | Parses, as TypeScript's parser does |
+| `packages/compiler/src/check/` | Binds names, works out types and reports TypeScript's errors |
+| `packages/compiler/src/lower/` | roblox-ts's transformer: the checked tree becomes a Luau tree |
+| `packages/compiler/src/luau/` | Names the temporary variables and prints the Luau |
+| `packages/compiler/src/library/` | Finds the declarations of `@rbxts/compiler-types` and `@rbxts/types` |
+| `packages/compiler/src/project/` | Reads `tsconfig.json`, resolves imports, writes the output |
+| `packages/compiler/src/dts/` | Writes `.d.ts` files |
+
+`bloodmoon lint`, `fmt`, `test`, `tree` and `docs` have a package each. So do our own library, the language server, and what reads Rojo projects.
+
+`lower/` in the compiler follows roblox-ts's `src/TSTransformer` one rule at a time. The checker must give
+TypeScript's types, since the Luau depends on them: `if (x)` needs the long test only when `x`
+can be `0`, `NaN` or `""`.
+
+A build keeps what it asked of the files in `node_modules/.cache/bloodmoon`. The next one stops at
+the first other answer, and builds again only the files a change can reach.
+
+## How it is tested
+
+Nobody writes an expected file by hand. roblox-ts writes them, but for the programs where its Luau does something else than JavaScript: Bloodmoon writes those, once
+their Luau prints what JavaScript prints.
+
+| Folder | What it holds |
+|---|---|
+| `tests/fixtures/` | Programs, each beside its Luau. `tests/fixtures/ours.txt` lists those with a Luau of our own |
+| `tests/fixtures/refused/` | Programs roblox-ts or TypeScript refuses, with the code, place and text |
+| `tests/fixtures/projects/` | Whole projects, with the folders roblox-ts writes for them |
+| `tests/fixtures/conformance/` | roblox-ts's own tests, see [How we test it](/docs/compatibility/#how-we-test-it) |
+
+Each program's Luau also runs in [Lune](https://lune-org.github.io/docs), and must print what its
+JavaScript prints. A fuzzer compares the two compilers on random programs.
+
+The speed figures come from `benchmark/`, which builds one game with both compilers.
+
+## The rules
+
+- **JavaScript decides what the Luau does**, but for the [differences](/docs/language/differences/) that are on purpose. TypeScript decides which programs have errors.
+- **Games that build today go on building.** What would make people change their code waits for one later version.
+- **A change of the Luau comes alone**, with a program that shows it and a line in `CHANGELOG.md`.
+- **Never write Luau that may be wrong.** What is not supported yet is an error at its place.
+- **Never edit an expected file by hand.** Regenerate it, then read the diff.
+- **A feature in files of its own**, such as `packages/compiler/src/check/classes.blood`, with one line in the shared code.
+
+`AGENTS.md` has the rest, also where a new file goes.
+
+## Pull requests
+
+Small steps. Before merging, rebase on `main` and run `blood test`, `blood check` and
+`blood lint`. Say what is now supported, what is still refused, and what you ran.
+
+## This website
+
+In `apps/site/`. Its examples are read from `tests/fixtures/` while it is built. `apps/site/README.md` says how to
+run it.

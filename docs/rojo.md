@@ -14,11 +14,84 @@ What works, and what is still a plan, is said under "How far it is".
 | `bloodmoon pack [PROJECT] -o FILE` | A place or a model: `.rbxl`, `.rbxm`, `.rbxlx`, `.rbxmx`. `--plugin NAME` puts it in Studio's plugin folder, `--watch` makes it again after each change | `rojo build` |
 | `bloodmoon sourcemap [PROJECT] [-o FILE]` | Which file each instance comes from. `--include-non-scripts`, `--absolute`, `--watch` | `rojo sourcemap` |
 | `bloodmoon serve [PROJECT]` | Keeps Studio up to date with the files. `--port`, `--address`, `--allowed-hosts` | `rojo serve` |
+| `bloodmoon tree [PROJECT]` | Writes the types of the instances in the game to `src/tree.d.ts`, see [below](#types-of-the-instances-in-the-game). `--place`, `--under`, `--check` | |
 | `bloodmoon -w --serve` | Compiles after each change and sends what came of it to Studio, both in one program | `rbxtsc -w` beside `rojo serve` |
 
 `PROJECT` is a project file or a folder with `default.project.json` in it, and the options are those of
 Rojo. `rojo build` is not called `build` here because `bloodmoon` alone, and `rbxtsc build`, build the
 TypeScript. A command is one only as the first word of the command line, so nothing that works today changes.
+
+## Types of the instances in the game
+
+`bloodmoon tree` writes `src/tree.d.ts`, so that `Workspace.Map.Shop.Counter` has a type, and `WaitForChild` and `FindFirstChild` give the
+class of a child by its name. It is in `packages/tree/src/`. Who does not run the command has no such file, and all stays as it was.
+
+```ts
+interface Workspace_Map extends Folder {
+	/** Model. May come to a player later, with all that is in it. @streams whole */
+	readonly Shop: Workspace_Map_Shop;
+	readonly [CHILDREN]: {
+		Shop: Workspace_Map_Shop;
+	};
+}
+```
+
+- **The file belongs in the repository.** An editor, a build and continuous integration read the same text. `--check` writes nothing, and ends
+  with 1 when the file is out of date.
+- **From the project as it is once it is built**, whether it is or not: `packages/tree/src/compiled.blood` shows the sources as their output. What the scripts
+  say is not read.
+- **`serve` and `-w --serve` write the file again when the map changes**, once it is there (`packages/tree/src/keep.blood`). What to look at is what the last reading asked about
+  files, as for a build. They write only when a name, a class or a mark is another one: a part that was moved or got another color changes nothing, and nothing is built again.
+  Other packages in `node_modules` are seen at the next change of something else. When something is wrong, the file stays as it is and they say why.
+- **The options can stand in `bloodmoon.json`**, and those on the command line go before them. `place` begins at the folder of that file. `serve` has no other way to know them:
+
+  ```json
+  { "tree": { "place": "map.rbxl", "under": "Workspace.Map" } }
+  ```
+
+- The first lines of the file say from which Rojo project and with which options it was written, with paths from its own folder. `serve` leaves a file of another project alone, so that
+  serving `lobby.project.json` does not write the lobby over the types of the game. The command itself writes the file for the project that it is given.
+- When the file was written with an option that neither the command line nor `bloodmoon.json` has now, `serve` leaves the file alone and says what to put there, as it could lose a map that only the place has. `--check` says it too, and the command itself writes, with a warning.
+- **With `--place FILE` the project goes over that place**, as `serve` does it: for a map that only the place file has. Of a place or a model only the names, the classes and what says how a model streams are
+  read, so an old value that `pack` would refuse does not matter here.
+- `CHILDREN` stands for types alone. The file has it, and the calls that use it, at its end. It asks for `@rbxts/types` in its first lines, as the calls have to
+  come behind Roblox's own.
+- It is formatted as `bloodmoon fmt` does it in the project, so nothing changes in it afterwards.
+
+What gets a line, so that nothing that is there looks as if it were not:
+
+| Below one parent | In the file |
+|---|---|
+| A child with a name of its own | A line, with its children |
+| Several of one name, also when one of them is a script | One line, with the nearest class that all have, and no children: the dot gives any one of them |
+| More than 20 names that differ only by a number at the end, `Tile1` or `Wall (3)` | One line, ``[name: `Tile${number}`]: Part``. When two such lines would take the same name, only the shorter one stays |
+| A name that Roblox's types have for the parent, such as `Name` or `PrimaryPart` | Only for `WaitForChild` and `FindFirstChild`. The dot gives Roblox's own |
+| A script, a folder with only scripts, a package | None: `import` has their types |
+| A name that is empty | None |
+| A service or a `PlayerGui` that is no child of the game or of a player | `Instance`: its own class has the children that the real one has |
+
+- `PlayerGui`, `PlayerScripts` and `Backpack` have the children of `StarterGui`, `StarterPlayerScripts` and `StarterPack`, for the two calls alone, as the copies come later.
+- A class that the installed `@rbxts/types` lacks is the nearest one it has.
+- When two types would have one name, the later one gets a number. Nobody has to write these names.
+- **Above 2,000 instances and groups the file only has the names that the code uses**, and a line at its top says so (`packages/tree/src/used.blood`). A name counts when it is anywhere in the
+  TypeScript of the project, its own declarations included, as a word or in quotes, and its parent has a line. The series with a number always stay. The types of the code are not asked: a name too many costs one line, and none is
+  missing that the code writes. After you write a new name, run the command again; `serve` does it by itself. The place files of the public projects that we looked at have at most 416 instances and
+  groups, so their files have them all.
+- When that is still more than 2,000, the command refuses and the file stays as it was: `--under Workspace.Map.Shop` writes only that part.
+- A project that has a type for `Workspace.Map` already is told where, and nothing is written. So is one with an index signature for `Workspace`, or with a global name `CHILDREN`.
+- A `$path` to something that is not there is an error, as for `pack`. Only the output, the runtime library and the packages may be missing.
+- Only a file that `bloodmoon tree` wrote is replaced, and a project can have only one. Where the one of the same Rojo project is there under another name, the command and `serve` find it, if `tsconfig.json` includes it. When it leaves `src/tree.d.ts` out, a warning says so.
+
+**The types are those of the start of the game**, on the server. A script can move, rename or destroy anything, and a player may not have a part yet. Where a child may come later the comment
+says so, with `@streams` for tools to find, or `@streams whole` when all that is in it comes along. This goes by
+[Roblox's documentation](https://create.roblox.com/docs/workspace/streaming) and was not tried in a game yet:
+
+| In `Workspace`, unless `StreamingEnabled` is off | |
+|---|---|
+| A part | `@streams` |
+| A model | `@streams`, but nothing when `ModelStreamingBehavior` is `Legacy` |
+| An atomic or a persistent model | `@streams whole`, and nothing on what is in it |
+| Anything else | Nothing: it comes with its parent |
 
 ## First version
 
@@ -35,13 +108,13 @@ two-way sync, and it is an experiment there too), `init`, `fmt-project`, install
 
 ## Serving
 
-Two parts, in `place/serve/`, that know little of each other:
+Two parts, in `packages/rojo/src/place/serve/`, that know little of each other:
 
 - **The session** holds the tree of instances as Studio should have it, and a list of changes with a number each.
   It says which change a build of the compiler ended with, and which change each listener has had. It knows
   nothing of HTTP. Whoever has new contents for some files tells it, from the disk or from memory.
 - **The door** (`door.blood`) has the port and the connections, and two protocols on them. One is Rojo's, version 5: MessagePack
-  over HTTP, and a WebSocket for the changes. The other is that of our own plugin, under `/bloodmoon`, in `place/serve/own/`
+  over HTTP, and a WebSocket for the changes. The other is that of our own plugin, under `/bloodmoon`, in `packages/rojo/src/place/serve/own/`
   ([studio.md](studio.md)). What they hand out is read from the session.
 
 Our plugin answers which change is applied, and the session knows by that which build runs in Studio. Rojo's plugin says
@@ -58,7 +131,7 @@ the whole project every 10 seconds, for places the system cannot tell of.
 A changed file leaves nothing behind for good: contents that no node and no kept change has any more are forgotten, and the
 changes kept for a plugin that comes back are at most 1,000, holding at most 64 MB.
 
-**`bloodmoon -w --serve`** (`live.blood`, `place/serve/live.blood`) is both programs in one, with `--port`, `--address` and
+**`bloodmoon -w --serve`** (`live.blood`, `packages/rojo/src/place/serve/live.blood`) is both programs in one, with `--port`, `--address` and
 `--allowed-hosts`. The compiler runs as it does without `--serve`, but each build over a layer of `std.sys.Fs`, `Passing`,
 that notes the path of each file it opens to write. The layer is not around the waiting: under one, Blood does not let
 the system tell of changes, and the compiler would ask for the time of every file again and again. A build writes all its
@@ -99,7 +172,7 @@ the person: Bloodmoon does not write them.
 
 ## Rojo's protocol, as seen
 
-What `rojo serve` 7.8.1 says, found by talking to it. `node oracle-rojo/protocol.mjs PROGRAM` holds a program to it, and
+What `rojo serve` 7.8.1 says, found by talking to it. `node tests/reference/rojo/protocol.mjs PROGRAM` holds a program to it, and
 with `rojo` as the program it prints Rojo's side.
 
 Everything under `/api` is MessagePack, with maps for structs. An id is 32 hexadecimal digits, and 32 zeros are
@@ -158,7 +231,7 @@ Every address but the machine's own gives a warning at the start.
 
 Rojo waits 50 ms after a file has changed, and needs 73 to 120 ms from the written file to the push (7.7.1, Windows,
 600 files). A second program that waits for files can hardly be better. The gain is in not waiting: the compiler knows
-which outputs it is writing and has them in memory. `node oracle-rojo/speed.mjs --bloodmoon PROGRAM` measures, from the saved `.ts` to
+which outputs it is writing and has them in memory. `node tests/reference/rojo/speed.mjs --bloodmoon PROGRAM` measures, from the saved `.ts` to
 the message on the socket, `rbxtsc -w` with `rojo serve` and `bloodmoon -w` with `rojo serve`, and `bloodmoon -w --serve`.
 
 Milliseconds on Linux, the median of 20 edits, with Rojo 7.8.1. "Written" is when the Luau is on the disk:
@@ -177,16 +250,16 @@ A build that asks for none of this does none of it: no thread, no socket, no dat
 
 | Where | What |
 |---|---|
-| `place/` | Instances and their values (`node.blood`, `value.blood`), the database of classes, the commands |
-| `place/binary/` | `.rbxl` and `.rbxm`, and the attributes in them |
-| `place/xml/` | `.rbxlx` and `.rbxmx` |
-| `place/files/` | From a project file to a tree of instances; the sourcemap |
-| `place/serve/` | The session and Rojo's protocol; that of our own plugin in `own/` |
-| `rojo/` | Project files as the compiler needs them: where a module is in Roblox |
-| `golden/place/` | Projects, and what Rojo makes of each |
-| `oracle-rojo/` | Fetches Rojo and runs it, to compare |
+| `packages/rojo/src/place/` | Instances and their values (`node.blood`, `value.blood`), the database of classes, the commands |
+| `packages/rojo/src/place/binary/` | `.rbxl` and `.rbxm`, and the attributes in them |
+| `packages/rojo/src/place/xml/` | `.rbxlx` and `.rbxmx` |
+| `packages/rojo/src/place/files/` | From a project file to a tree of instances; the sourcemap |
+| `packages/rojo/src/place/serve/` | The session and Rojo's protocol; that of our own plugin in `own/` |
+| `packages/rojo/src/paths/` | Project files as the compiler needs them: where a module is in Roblox |
+| `tests/fixtures/place/` | Projects, and what Rojo makes of each |
+| `tests/reference/rojo/` | Fetches Rojo and runs it, to compare |
 
-`place/classes.blood` is written by `node oracle-rojo/database.mjs`; `oracle-rojo/pin.mjs` has the versions.
+`packages/rojo/src/place/classes.blood` is written by `node tests/reference/rojo/database.mjs`; `tests/reference/rojo/pin.mjs` has the versions.
 
 ## License
 
@@ -199,17 +272,17 @@ file formats and the database, is under MIT: it may be translated, and is in `TH
 
 `pack` and `sourcemap` work, with `--watch` too. They read everything that "First version" lists, and give what Rojo 7.8.1
 gives: the same XML byte for byte, the same chunks in a binary file, the same sourcemap, and the same projects refused. That holds for the
-projects of `golden/place`, for the test files of rbx-dom, and for the 104 project files of 65 public repositories. The compressed
+projects of `tests/fixtures/place`, for the test files of rbx-dom, and for the 104 project files of 65 public repositories. The compressed
 bytes of a binary file are others, as they come from another LZ4.
 
-`serve` answers and tells what Rojo does for the cases of `oracle-rojo/protocol-cases.mjs`, but for what "Serving" lists. It has not met
+`serve` answers and tells what Rojo does for the cases of `tests/reference/rojo/protocol-cases.mjs`, but for what "Serving" lists. It has not met
 Studio yet.
 
-`-w --serve` sends what a build writes. `node oracle-rojo/live.mjs PROGRAM` holds it to `serve`, with edits that come at bad
-moments, and `node oracle-rojo/own.mjs PROGRAM` holds `serve` to what our own plugin needs. Nothing under "Later, or not at all" is there yet.
+`-w --serve` sends what a build writes. `node tests/reference/rojo/live.mjs PROGRAM` holds it to `serve`, with edits that come at bad
+moments, and `node tests/reference/rojo/own.mjs PROGRAM` holds `serve` to what our own plugin needs. Nothing under "Later, or not at all" is there yet.
 
-`node oracle-rojo/compare.mjs PROGRAM FOLDER...` holds a program to Rojo over all the projects in some folders, and
-`node oracle-rojo/models.mjs --tool PROGRAM` over models and places in both formats.
+`node tests/reference/rojo/compare.mjs PROGRAM FOLDER...` holds a program to Rojo over all the projects in some folders, and
+`node tests/reference/rojo/models.mjs --tool PROGRAM` over models and places in both formats.
 
 What is not as in Rojo, on purpose:
 
@@ -221,7 +294,7 @@ What is not as in Rojo, on purpose:
 
   Of two that mean the same one the later counts, so a `.meta.json` can move a part of a model. For one that no file keeps, as the
   `CameraOffset` of a `Humanoid`, `pack` prints a warning. `serve` sends all of them as they are, since a plugin can set them.
-  All are in `place/settle.blood`.
+  All are in `packages/rojo/src/place/settle.blood`.
 - With `--watch`, a sourcemap is also made again when only a name in the project file or a `.meta.json` has changed. Rojo
   waits for the next script that comes or goes.
 - A `.meta.json` with the property `Name` is read without it, with a warning. In a `.model.json` it is refused. Rojo writes the name twice.

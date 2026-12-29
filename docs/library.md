@@ -1,7 +1,8 @@
 # The library: design
 
-Status: a design. Nothing here is built and nothing is released. The names and paths, and what is said under
-[Only what is used](#only-what-is-used), are decided; the rest can still change.
+Status: a design that is being built. `bloodmoon/maths`, `bloodmoon/maths/random`, the splines, `is`, the number types and `match` work, the rest does
+not yet. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
+change.
 
 The library comes in the package `bloodmoon`, with the compiler and always of its version. What is useful everywhere comes
 straight from `bloodmoon`, and each larger subject has a path. A game holds only the functions it uses. It needs our compiler: stock roblox-ts refuses these imports.
@@ -35,7 +36,14 @@ The Luau goes to `include/bloodmoon/`, beside roblox-ts's `RuntimeLib`. 100 of 1
 - There is no `bloodmoon/std` or `utils`. So there is one place to look.
 - A name in the root must be free: one that roblox-ts accepts, and that public projects do not give to functions of their own.
 
-Still open: a project built as a package has no `include`, so its library code needs another place.
+Still open: a project built as a package has no `include`, so its library code needs another place. Until then such an import is an error there.
+
+**In a project that is compiled with roblox-ts,** the import is an error that we cannot word ourselves:
+
+| The package `bloodmoon` | What roblox-ts says |
+|---|---|
+| Installed | `Cannot import a module without a scope! roblox-ts does not support importing regular npm packages.` |
+| Not installed | `error TS2307: Cannot find module 'bloodmoon/maths/random' or its corresponding type declarations.` Bloodmoon says the same |
 
 ## The map
 
@@ -75,6 +83,30 @@ are the names projects give to their own.
 Left out, because good packages exist and are widely used: signals, cleaning up, springs, interfaces and their state, saved
 data, entity systems.
 
+## `bloodmoon/maths`
+
+```ts
+import { damp, moveTowards, roundTo } from "bloodmoon/maths";
+
+label.Text = `${roundTo(speed, 0.1)} studs/s`;              // 12.3, never 12.299999999999999
+height = moveTowards(height, open ? 8 : 0, 12 * dt);        // a door, 12 studs each second, which stops at its end
+camera.CFrame = damp(camera.CFrame, goal, 0.1, dt);         // half of the way each tenth of a second
+```
+```lua
+height = maths.moveTowards(height, if open then 8 else 0, 12 * dt)
+camera.CFrame = maths.dampCFrame(camera.CFrame, goal, 0.1, dt)
+```
+
+- **`roundTo(value, step)`** counts in decimals, as the author does: `roundTo(1.005, 0.01)` is 1.01, though the number 1.005 is a little less than
+  that. A half goes away from zero, as with `math.round`. A step of 0 changes nothing, as for a grid that is switched off. It never gives `-0`.
+- **`moveTowards(from, to, most)`** never goes past its goal, and gives the goal itself at the end. It takes numbers, `Vector3` and `Vector2`.
+- **`damp(from, to, halfLife, dt)`** asks for the time in which half of the way is covered, in seconds. That can be said and measured, unlike the
+  factor of `1 - math.exp(-factor * dt)`; from there, `halfLife` is `0.69 / factor`. While the goal stands still, the frame rate makes no
+  difference: 15 or 1,000 frames a second end in the same place. While it moves, they differ a little, as fewer frames see fewer of its places. It takes numbers, `Vector3`, `Vector2` and `CFrame`.
+- **Each type has a Luau function of its own,** and the compiler takes the right one. So nobody pays at run time for the question, and a game
+  that only moves numbers holds only that function. The price: `moveTowards` and `damp` can only be called, not given to another function.
+- Not `UDim2`: its offsets are whole pixels, so a slow end of the way would stop too early.
+
 ## `bloodmoon/maths/random`
 
 Every draw comes from a stream. The same seed and names give the same draws, on every machine and after every update of
@@ -85,15 +117,18 @@ import { pity, restore, stream } from "bloodmoon/maths/random";
 
 const loot = stream(worldSeed, "loot");
 const trees = stream(worldSeed, "trees", x, z);        // one for each square of a map
+const effects = stream();                              // without a seed: other draws each time
 
 loot.integer(1, 6);
+loot.number();                                         // from 0 up to 1, or number(0.8, 1.2)
 loot.chance(0.25);
-loot.pick(names);
+loot.pick(names);                                      // undefined when the list is empty
 loot.sample(names, 3);                                 // three different ones
 loot.shuffle(deck);
 const prize = loot.weighted({ common: 70, rare: 25, legendary: 5 });
 const enemy = loot.weighted(enemies, e => e.weight);
-const nextPiece = loot.bag(["I", "O", "T", "S", "Z"]); // each once, in a new order, then again
+const pieces = loot.bag(["I", "O", "T", "S", "Z"]);
+pieces.draw();                                         // each once, in a new order, then again
 trees.normal(12, 2);                                   // a height around 12
 trees.inDisk(50);                                      // also onSphere() and inCone(direction, angle)
 
@@ -104,9 +139,13 @@ const again = restore(state);                          // goes on where it stopp
 Weights written in place cost no table. The compiler writes them out:
 
 ```lua
-local n = random.integer(loot, 1, 100)
-local prize = if n <= 70 then "common" elseif n <= 95 then "rare" else "legendary"
+local _drawn = random.integer(loot, 1, 100)
+local prize = if _drawn <= 70 then "common" elseif _drawn <= 95 then "rare" else "legendary"
 ```
+
+A weight can be any expression, `{ common: 70, rare: 25 * luck }`. Then the sums are made while the game runs, by `random.choose(loot, 70, 25 * luck)`,
+which gives the place of the weight that was drawn. The draw is the same one: moving a number into a constant changes no loot.
+A table of weights from a variable is an error, since a table has no order.
 
 ### Bad luck protection
 
@@ -122,9 +161,27 @@ wants the real odds shown for random items that are paid for, so `odds` gives th
 
 ### Noise
 
-`noise(trees, x, z)` builds on Roblox's `math.noise`, which has no seed, and takes its offsets from the stream. `octaves` adds
-finer layers. Our own noise with a seed was 1.5 to 15 times slower, so it waits. `math.noise` repeats every 256 units, and all
+```ts
+const hills = trees.noise({ size: 80, octaves: 4 });
+const height = 20 * hills.at(x, z);                    // at(x, y, z) for three dimensions
+```
+
+`noise` builds on Roblox's `math.noise`, which has no seed, and takes its offsets from the stream. `size` is about how far it is from one
+hill to the next, and `octaves` adds finer layers. The heights stay the same for as long as `math.noise` does, which only Roblox can
+promise. Our own noise with a seed was 1.5 to 15 times slower, so it waits. `math.noise` repeats every 256 units, and all
 seeds look at the same field in different places.
+
+### The same on every machine
+
+| What is drawn | How far it is the same |
+|---|---|
+| `integer`, `number`, `chance`, `pick`, `sample`, `shuffle`, `weighted`, `bag`, a try of `pity`, `save` | To the last digit, everywhere |
+| `normal` | To the last digit too. It uses only `+ - * /` and `math.sqrt`, whose last digit is fixed (IEEE 754), and a logarithm of our own |
+| `inDisk`, `onSphere`, `inCone` | The same way, and then rounded to the single precision of `Vector2` and `Vector3` |
+| `noise` | As long as Roblox's `math.noise` gives the same |
+| `odds` of `pity` | It is only to be shown: its last digit can differ, as it uses `^` |
+
+Weights that your own code works out with `math.log`, `math.sin` or `^` can differ in their last digit too, and in a very rare case the draw with them.
 
 ### Why not Roblox's own
 
@@ -139,14 +196,40 @@ seeds look at the same field in different places.
 
 The `math.random` figures come from Luau in Lune 0.11.2. In Roblox itself we measured nothing yet, `Random` included.
 
-- **The generator is sfc32,** which is public domain. What our Luau code makes of it passed 16 GB of the PractRand tests. Streams
-  from neighbouring seeds passed 4 GB, and from similar names 512 MB. That
-  is because seed and names are mixed well before the first draw: two other good generators, given neighbouring numbers without
-  that, failed at 16 MB.
+- **The generator is sfc32,** which is public domain. What our Luau code makes of it is tested below. Seed and names are mixed well before the
+  first draw: two other good generators, given neighbouring numbers without that, failed the same tests at 16 MB.
 - **What that speed means:** without native code, one number took 0.3 microseconds here, and shuffling 52 cards 24.
 - **A table walked with `pairs` has no fixed order,** so `weighted` takes a list or weights written in place, never a table made
   at run time.
-- **`normal` must not lean on `math.log`,** whose last digit can differ between machines. We would bring our own, which costs 27 % more.
+- **No draw uses `math.log`, `math.sin` or `math.cos`,** whose last digit can differ between machines. The logarithm of our own makes `normal`
+  27 % slower.
+
+### How far the draws are tested
+
+PractRand 0.96 looks for patterns in a row of numbers, after 16 MB and then each time the row is twice as long. No test failed. A row of numbers without
+any fault gets a mark now and then too: PractRand calls it "unusual", then "mildly suspicious", "suspicious" and so on, up to "FAIL". Each mark here
+was gone at a greater length, where a real fault would grow.
+
+| What was drawn | Length | Marked on the way |
+|---|---|---|
+| One stream | 16 GB | Nothing |
+| One stream, saved and restored after every 1000 numbers | 4 GB | Nothing |
+| 256 streams of the seeds 1 to 256, one number of each in turn | 4 GB | `BCFN(2+1,13-1U)`: "mildly suspicious" at 512 MB (p = 1 - 5.9e-5), "unusual" at 1 GB (p = 1 - 2.9e-4) |
+| The same with the seeds 1001 to 1256, to see whether that comes again | 4 GB | Nothing |
+| Two streams with one seed and two names, in turn | 4 GB | One test "unusual" at 1 GB (p = 3.8e-3) |
+| The first number of the seeds 1, 2, 3, … with a name | 1 GB | One test "unusual" at 16 MB (p = 1 - 9.9e-4) |
+| The first four numbers of each of these | 2 GB | Nothing |
+| The first number of the seeds 1, 2, 3, … without a name | 512 MB | Nothing |
+| The first number of seeds that are 1/1024 apart, as times can be | 512 MB | One test "unusual" at 256 MB (p = 1 - 3.5e-4) |
+| The first number of seeds that are similar strings | 512 MB | Nothing |
+| The first number of the names `chest1`, `chest2`, … | 512 MB | Nothing |
+| The first number of `stream(1, "trees", x, z)`, square by square | 512 MB | Nothing |
+| `integer(0, 4294967295)` | 2 GB | One test "unusual" at 128 MB (p = 1 - 1.0e-3) |
+| `integer(0, 255)`, four to a word | 2 GB | Nothing |
+| The last 32 bits of `number()` | 2 GB | One test "unusual" at 32 MB (p = 6.7e-4) |
+
+Each kind of draw was also compared with what it should give, such as the share of each weight and the shape of `normal`: 67 comparisons with 8 seeds,
+2 million draws in most of them. Their p are spread evenly from 0 to 1, as chance has it. All of this ran in Lune, not in Roblox itself.
 
 ### What a client must not guess
 
@@ -194,7 +277,14 @@ cart.CFrame = spline.cframeAt(track, travelled)
 | `…/spline/hermite` | Yes, with a speed at each | One move from here to there | Next |
 | `…/spline/b-spline` | No, it passes near | Very smooth cameras | Next |
 
-Inside, all of them are the same kind of piece. So a new kind is only a few lines, and all have the same functions:
+Inside, all of them are the same kind of piece. So a new kind is only a few lines, and all have the same functions. The kinds share one Luau
+file, `spline`, which holds only the kinds that a game uses:
+
+```ts
+const drawn = bezier([start, handle, handle, end]);                // 3 more for each further piece
+const block = bezier(sixPoints, { closed: true });                 // the last end is left out, as it is the start
+const road = rounded(corners, { radius: 15 });
+```
 
 | Function | What it gives |
 |---|---|
@@ -202,26 +292,31 @@ Inside, all of them are the same kind of piece. So a new kind is only a few line
 | `cframeAt(studs, roll?)` | Looks ahead and stays level, as `CFrame.lookAt` does |
 | `carriedCFrameAt(studs, roll?)` | Turns with the curve, for loops and vertical stretches, where a level one jumps by up to half a turn |
 | `nearest(point)` | The nearest place on the curve, in studs |
-| `nearestAround(point, studs)` | The same, but only around a known place. For laps: where a track crosses itself, `nearest` jumped to the other branch in 10 of 317 frames, this one never. In very sharp hairpins it lost the car once in 214 |
-| `bank({ speed, most, over })` | How far to lean at each place |
-| `move(points)` | New points in the same curve |
+| `nearestAround(point, studs)` | The same, but only within 20 studs along the curve from a known place. For laps: where a track crosses itself, `nearest` jumped to the other branch in 10 of 317 frames, this one never. In very sharp hairpins it was off in 8 frames of 214, and came back by itself |
+| `bank({ speed, most, over, gravity? })` | How far to lean at each place, with `at(studs)`. It stays as it is when the curve moves |
+| `move(points)` | New points in the same curve, as many as there are |
 
-Past its end an open curve stops, and a closed one goes round. Fewer than two points, or a point that is not a number, is an error at
-the start that names it.
+`roll`, and what `bank` gives, is in radians and leans to the left when above 0, as `CFrame.Angles(0, 0, roll)` does.
+
+Past its end an open curve stops, and a closed one goes round. Too few points, or a point that is not a number, is an error at
+the start that names it: `catmullRom: points[1] is not a place: nan, 0, 4`. Points that repeat the one before are left out, and points that are all
+in one place give a curve of no length, so a rope may hang still.
 
 **How exact:** against a slow and very fine sum, the place was wrong by less than 0.00001 studs on ordinary tracks, and by at most
 0.04 on tracks with hairpins. `nearest` was right for all 600 points we tried on each of three curves, within 0.01 studs.
+On hairpins the lean of `carriedCFrameAt` can be up to 14 degrees off inside a turn, and is right again after it; the direction was at most 0.3
+degrees off there. On ordinary tracks and in a loop the lean was less than 0.1 degrees off.
 
-**What it costs,** in Lune with Luau's own `vector`, which is nearest to Roblox. Making the `CFrame` and setting it on a part come on top, and we could
-not measure them:
+**What it costs,** in Lune with Luau's own `vector`, which is what a `Vector3` is in Roblox. A script in Roblox is interpreted, unless it asks for native
+code. Making the `CFrame` and setting it on a part come on top, and we could not measure them:
 
-| Each frame | Microseconds | Of a frame at 60 a second |
-|---|---|---|
-| 1 follower | 0.8 | 0.005 % |
-| 100 followers | 82 | 0.5 % |
-| 1,000 followers | 837 | 5 % |
-| One `nearest` on 64 pieces | 7 | 0.04 % |
-| A rope of 16 moving points, with lengths and frames | 50 | 0.3 % |
+| Each frame | Microseconds | Of a frame at 60 a second | In native code |
+|---|---|---|---|
+| 1 follower | 1.3 | 0.008 % | 0.35 |
+| 100 followers | 130 | 0.8 % | 35 |
+| 1,000 followers | 1,300 | 8 % | 354 |
+| One `nearest` on 64 pieces | 10 | 0.06 % | 6 |
+| A rope of 16 moving points, with its lengths and 60 places with their direction | 130 | 0.8 % | 30 |
 
 ## `bloodmoon/networking`
 
@@ -344,6 +439,36 @@ A save lives longer than its type. So `toBuffer` writes a short code of the type
 one, never a wrong value. To change a type, keep the old one: `fromBuffer<Save>(data) ?? upgrade(fromBuffer<OldSave>(data))`.
 We have not tried keeping such a buffer in a DataStore yet.
 
+### What `is` checks
+
+The compiler reads the type and writes the check. A small one stands where the call was; a larger one is a function at the top of the
+file, made once for each type.
+Luau allows 200 locals at the top of a file. So the first 100 functions that the compiler writes for the library are a `local function`,
+and the others are in one table: `_library.isSave(value)`. A file that declares more than 80 variables itself gets there sooner.
+
+| Type | Check |
+|---|---|
+| `number` | A number, but neither `NaN` nor infinite. `AnyNumber` allows both |
+| `u8` … `i32` | Also whole, and within the range |
+| `Between<u8, 0, 100>` | Also from 0 to 100, both included |
+| `Max<string, 20>` | At most 20 bytes, as `.size()` counts |
+| An object | Every field that the type has. **More fields than that are allowed**, as in TypeScript |
+| A list | The entries 1, 2, 3 … and no other key. So a table with names is no list, and neither is a list with a hole |
+| A tuple | Each entry that the type has. **Entries after the last are allowed**, as fields are: `is<[string]>(["a", "b"])` says yes. After a `...`, as in `[string, ...Array<number>]`, every entry is checked and no other key may be there |
+| `Map`, `Set`, `Record` | Every key and every value |
+| `Vector3`, `Color3` and the like | What `typeof` says. A `NaN` inside one is not looked for |
+| `Enum.KeyCode` | An item of that enum |
+| `BasePart` | An `Instance` for which `IsA` says yes |
+| `unknown` in a field | Nothing |
+
+- **What it costs:** it goes through the whole value, once, and stops at the first thing that does not fit. For a list from a player, `Max` sets an end to that.
+- **A type may hold itself.** A table that holds itself then ends in Luau's own "stack overflow". Neither JSON nor a remote can give such a table.
+- **Not a value that is a `number` already:** TypeScript takes the `no` of `is<u8>(n)` to mean that `n` is no number at all, so nothing can be done with `n` there. Give it as `unknown`: `is<u8>(n as unknown)`.
+- **An error at its place:** what cannot be checked, with the way to it, as in "`is` cannot check a function: `Save.items[].onUse`". That is functions, `any`,
+  symbols, type parameters, promises, signals, objects of a class, lists with `undefined` in them, and an `Instance` with children of its own.
+  A union of more than 500 types is an error too: Luau gives up on so long a line.
+- **To TypeScript `u8` is a `number` both ways,** without a cast. One thing differs: `Record<u8, string>` takes no `{ 1: "a" }`. Write `Record<number, string>` or a `Map`.
+
 ## `match`, and the other macros
 
 `match` gives one value for each case. The compiler turns it into a plain `if`, and nothing is left to load.
@@ -362,8 +487,20 @@ local speed = if state == "idle" then 0 elseif state == "walk" then 16 elseif st
 local area = if shape.kind == "circle" then math.pi * shape.r ^ 2 elseif shape.kind == "box" then shape.w * shape.h else error(`match: no case for {shape.kind}`)
 ```
 
-A missing case is a type error, so the editor shows it. `_` gives a default. The `error` at the end stays, for values
-that come from outside.
+A missing case is a type error, so the editor shows it: `Property 'run' is missing`. `_` is for all others, and has to be there when the
+value can be `undefined`, any string or any number. The `error` at the end stays without it, for values that come from outside.
+
+- **Only the case that fits is worked out,** unlike in an object that is made first. So a case can cost something.
+- **A case that is a function is called with the value,** which has the type of that case. Written in place, its body takes the place of the
+  call, also with statements in it. One from elsewhere, or with a `return` in the middle, is really called. To give a function, write `() => f`.
+- **`return` in a case gives its value,** as in any arrow function, and the code after the `match` goes on. `break`, `continue`, `await` and
+  `yield` of the code around it are TypeScript's own errors there. An `async` case gives its promise: `await match(...)`.
+- **Cases are named by strings, numbers, `true` and `false`, and members of an enum,** `[Mode.Fast]: 2`.
+- **The value is worked out once.** With three cases or more, the property that tells objects apart is read once too.
+- **At most 400 cases,** since Luau cannot read an `if` of a thousand. A long list is better looked up in an object.
+- **As a statement,** `match(shape, "kind", { circle: s => { ... }, box: s => { ... } })` becomes an `if` with `elseif`.
+- An error at its place: cases, or the name of the property, that are not written in the call; `match` itself as a value; a case that can be a
+  function or something else; a `LuaTuple` as the result. A value of a type parameter is a type error: give it a type that names the cases.
 
 This comes from the older design of a package named `sugar` (#104), which this one replaces. Its rules now hold for the
 whole library:
@@ -405,10 +542,15 @@ return { stream = stream, shuffle = shuffle }
 
 This is safe for our library because we write it, under three rules:
 
-- A module only declares functions. It does nothing when it is loaded.
+- A module only declares functions. It does nothing when it is loaded. One that has to remember something as long as the game runs,
+  as networking does, may begin with `local state = {}`, an empty table that its functions fill.
 - A method such as `deck.shuffle(cards)` becomes a call of a function, `random.shuffle(deck, cards)`, as
-  roblox-ts does for the methods of arrays. So the compiler sees every use. `deck[name]()` is an error.
+  roblox-ts does for the methods of arrays. So the compiler sees every use. `deck[name]()` is an error, and so is giving `deck` to a
+  function that asks for any object with a `shuffle`.
 - The client and the server share one file, which holds what either of them uses.
+
+The file begins with a line for each project that uses it, since the places of one game often share an `include` folder and are built one after the
+other. What another project uses stays as long as its `tsconfig.json` is there. When nobody uses a module any more, its file goes.
 
 ### In the whole game: a report, never a removal
 

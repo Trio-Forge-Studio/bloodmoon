@@ -1,0 +1,128 @@
+namespace instances
+
+// The text of `tree.d.ts`.
+
+/// What tells the file from one that somebody wrote.
+const SIGN: str = "// Written by `bloodmoon tree`"
+
+const HEAD: str = ": the types of what is in the game when it starts. Do not edit it, run the command again.\n// Scripts are not here: import them.\n"
+
+/// `CHILDREN` is a name for types alone. The reference has the calls stand behind Roblox's own, and of an interface written in several
+/// places the last one is asked first.
+const CALLS: str = "/** The children that `WaitForChild` and `FindFirstChild` know by name. It is not there when the game runs. */\ndeclare const CHILDREN: unique symbol;\ninterface Instance {\n\tWaitForChild<C extends object, N extends keyof C & string>(this: { readonly [CHILDREN]: C }, childName: N): C[N];\n\tWaitForChild<C extends object, N extends keyof C & string>(this: { readonly [CHILDREN]: C }, childName: N, timeOut: number): C[N] | undefined;\n\tFindFirstChild<C extends object, N extends keyof C & string>(this: { readonly [CHILDREN]: C }, childName: N): C[N] | undefined;\n}\n"
+
+/// How the lines begin that say from what the file was written. Their paths begin at the folder of the file, so that it is the same for
+/// everybody.
+const OF: str = "// Rojo project: "
+const WITH: str = "// With what is in "
+const ONLY: str = "// Only "
+const WITH_END: str = ", a place that the project is synced into."
+const ONLY_END: str = " is here. For everything else WaitForChild and FindFirstChild give an Instance."
+
+/// The line for a file that has only what the code uses.
+const USED: str = "// The map is large, so only the names that your code uses are here. After you write another one, run bloodmoon tree again, or let bloodmoon serve do it."
+
+/// The line for the Rojo project.
+priv fn of_project(path: str) -> str { "$OF${in_comment(path)}" }
+
+/// The path in that line, or "" when it is not there.
+priv fn project_in(lines: Vec<str>) -> str {
+    for line in lines {
+        if line.starts_with(OF) { return line[OF.len()..].clone() }
+    }
+    ""
+}
+
+/// The line for `--place`.
+priv fn with_place(path: str) -> str { "$WITH${in_comment(path)}$WITH_END" }
+
+/// The line for `--under`.
+priv fn only_under(way: Vec<str>) -> str { "$ONLY${in_comment(std.text.join(way, "."))}$ONLY_END" }
+
+/// Those lines, of a file that is there already.
+pub fn choices_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if line.starts_with("///") { break }
+        if line.starts_with(OF) || line.starts_with(WITH) || line.starts_with(ONLY) { out.push(line.trim_end().clone()) }
+    }
+    out
+}
+
+/// The settings to write for those options of the lines `old` that the lines `now` have no word of, or "". The file is in the folder `beside`,
+/// and the settings in `home`.
+pub fn lost_settings(old: Vec<str>, now: Vec<str>, beside: str, home: str) -> str {
+    let out: Vec<str> = []
+    for line in old {
+        if line.starts_with(OF) { continue }
+        let start = if line.starts_with(WITH) { WITH } else { ONLY }
+        if now.any({ l => l.starts_with(start) }) { continue }
+        let end = line.find(if start == WITH { WITH_END } else { ONLY_END }) ?? line.len()
+        let said = line[start.len()..end].clone()
+        let value = if start == WITH { rojo.relative(home, rojo.join(beside, said)) } else { said.clone() }
+        out.push("\"${if start == WITH { "place" } else { "under" }}\": ${std.json.Value.Str(value).encode()}")
+    }
+    if out.is_empty() { "" } else { "\"tree\": { ${std.text.join(out, ", ")} }" }
+}
+
+/// The file with these shapes, and `choices`, the lines that say from what it was written.
+pub fn text_of(shapes: Vec<Shape>, choices: Vec<str>) -> str {
+    let out = "$SIGN$HEAD"
+    for line in choices { out.push("$line\n") }
+    out.push("/// <reference types=\"@rbxts/types\" />\n\n")
+    for s in shapes {
+        out.push("interface ${s.name}${if s.base == "" { "" } else { " extends ${s.base}" }} {\n")
+        for line in s.lines {
+            if line.has_dot { out.push("\t${s.about(line)}\n\treadonly ${line.key()}: ${line.ty};\n") }
+        }
+        out.push("\treadonly [CHILDREN]: {\n")
+        for line in s.lines {
+            if !line.has_dot { out.push("\t\t${s.about(line)}\n") }
+            out.push("\t\t${line.key()}: ${line.ty};\n")
+        }
+        out.push("\t};\n}\n")
+    }
+    out.push("\n$CALLS")
+    out
+}
+
+/// Whether `text` begins as the file does. A formatter may put a comment of its own above, `/** @format */`.
+pub fn is_ours(text: str) -> bool {
+    let at = text.find("$SIGN: ") ?? return false
+    let above = text[..at].trim()
+    above == "" || above.starts_with("/**") && (above.find("*/") ?? 0) == above.len() - 2
+}
+
+priv fn Line.key(l: Line) -> str {
+    if l.end is .Some(end) { return "[name: `${in_template(l.name)}$${number}${in_template(end)}`]" }
+    if dts.is_word(l.name) { l.name.clone() } else { std.json.Value.Str(l.name.clone()).encode() }
+}
+
+priv fn in_template(text: str) -> str { text.replace("\\", "\\\\").replace("`", "\\`").replace("$${", "\\$${").replace("\r", "\\r").replace("\n", "\\n") }
+
+/// `text` so that no comment ends in it.
+priv fn in_comment(text: str) -> str { text.replace("*/", "* /").replace("\r", " ").replace("\n", " ").replace("\u{2028}", " ").replace("\u{2029}", " ") }
+
+/// The comment of a line.
+priv fn Shape.about(s: Shape, l: Line) -> str {
+    let is_many = l.count > 1 || l.end is .Some(_)
+    let out = "/** ${if is_many { "${l.count} of " } else { "" }}${in_comment(l.what)}${if l.is_persistent { ", persistent" } else { "" }}."
+    if s.is_copied {
+        out.push(" Copied to each player.")
+    } else if !l.has_dot {
+        out.push(if l.end is .Some(_) { " One of them is called like something of Roblox's own, so the dot does not give them." } else { " The dot gives Roblox's own ${in_comment(l.name)}." })
+    } else if is_many && l.end is .None {
+        out.push(" The dot gives any one of them.")
+    }
+    let who = if is_many { "They may come" } else { "May come" }
+    if !s.is_copied && l.mark != Mark.None {
+        out.push(" $who ${if l.is_persistent { "soon after the player joins" } else { "to a player later" }}${if l.mark == .Whole { ", with all that is in it" } else { "" }}.")
+    }
+    out.push(match l.mark {
+        .None => ""
+        .Streams => " @streams"
+        .Whole => " @streams whole"
+    })
+    out.push(" */")
+    out
+}

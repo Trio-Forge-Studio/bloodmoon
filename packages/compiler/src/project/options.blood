@@ -1,0 +1,331 @@
+// Translated from TypeScript's program.ts (Apache 2.0, (c) Microsoft), and changed.
+// What roblox-ts asks of a `tsconfig.json` is from its validateCompilerOptions.ts (MIT, (c) roblox-ts), and changed.
+namespace project
+
+@derive(Copy, Eq)
+pub enum Kind { Game, Model, Package }
+
+/// Its name on the command line.
+pub fn Kind.word(k: Kind) -> str {
+    match k {
+        .Game => "game"
+        .Model => "model"
+        .Package => "package"
+    }
+}
+
+/// roblox-ts's own options, from the command line or from `rbxts` in `tsconfig.json`.
+pub struct Options {
+    pub include_path: str = ""
+    pub rojo: str = ""
+    pub kind: Option<Kind> = .None
+    pub verbose: bool = false
+    pub no_include: bool = false
+    /// With `no_include`: another project of the build writes the folder, for this one too.
+    pub shares_include: bool = false
+    pub comment_directives: bool = false
+    pub luau: bool = true
+    /// Whether to write what a transformer leaves of each file as well.
+    pub write_transformed: bool = false
+    pub optimized_loops: bool = true
+    /// Whether to warn of each test that TypeScript code makes of more than Luau does.
+    pub log_truthy: bool = false
+    /// How many cores to work on, or 0 for what suits the system and the program; see [[Options.hands]].
+    pub cores: u64 = 0
+    /// Unless 0, deals the files to the cores at random from this seed. Only for tests; see [[dealt]].
+    pub deal: u64 = 0
+    /// Whether the Luau says which line each statement comes from. Only `bloodmoon test` asks.
+    pub mark_lines: bool = false
+    /// Whether to write what leads errors of the game back to TypeScript. The Luau is made with `mark_lines` then.
+    pub traces: Traces = .Off
+}
+
+/// What the command line says: the project, and the options given in order.
+pub struct Command {
+    pub dir: str = "."
+    /// The folder that paths on the command line start from.
+    pub here: str = "."
+    pub given: Vec<(str, std.json.Value)> = []
+    /// Whether to go on, and build again after each change.
+    pub is_watch: bool = false
+    /// Whether to ask for changes, rather than be told of them.
+    pub polls: bool = false
+    /// For `Survey`: nothing is written.
+    pub is_survey: bool = false
+}
+
+const FLAGS: [str; 10] = [
+    "verbose", "noInclude", "logTruthyChanges", "writeOnlyChanged", "writeTransformedFiles", "optimizedLoops",
+    "allowCommentDirectives", "luau", "watch", "usePolling"
+]
+/// How many cores to read and write files with at most. [[Options.groups]] says how many check them.
+pub fn Options.hands(o: Options) -> u64 { if o.cores > 0 { std.num.min(o.cores, 64) } else { usual_hands() } }
+
+/// How many threads write files at most, when this process may use `width` cores. Several do on Windows,
+/// where a file takes long to open and to close. That is work for the processor, and more of them than eight gain
+/// little.
+pub fn Options.writers(o: Options, width: u64) -> u64 {
+    if !std.os.windows() { return 1 }
+    if o.cores > 0 { std.num.min(o.cores, 8) } else { std.num.clamp(width, usual_hands(), 8) }
+}
+
+/// Only Windows was found to gain from more than one here.
+priv fn usual_hands() -> u64 { if std.os.windows() { 4 } else { 1 } }
+
+/// How many cores to use before `tsconfig.json` is read, which can ask for another number.
+pub fn cores_for(args: Vec<str>) -> u64 {
+    let given = try { command(args, ".")?.given } catch { Refused { .. } => { return 1 } }
+    for g in given {
+        if g.0 == "cores" && g.1.as_str() is .Some(n) { return std.num.clamp(std.num.parse_u64(n) ?? 1, 1, 64) }
+    }
+    usual_hands()
+}
+
+const VALUES: [str; 5] = ["type", "includePath", "rojo", "cores", "deal"]
+
+/// `no-include` and `noInclude` are the same option to roblox-ts.
+priv fn camel(name: str) -> str {
+    let parts = name.split("-")
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        if parts[i] == "" { continue }
+        out.push(std.text.ascii_upper_str(parts[i][0..1].clone()))
+        out.push(parts[i][1..])
+    }
+    out
+}
+
+/// Reads the command line of a build run from the folder `here`.
+pub fn command(args: Vec<str>, here: str) -> Command fails { Refused } {
+    let c = Command { here: here.clone() }
+    let i: u64 = 0
+    if args.len() > 0 && args[0] == "build" { i = 1 }
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if arg == "--markLines" {
+            c.given.push(("markLines", std.json.Value.Bool(true)))
+            continue
+        }
+        if !arg.starts_with("-") { fail Refused { text: "Unknown argument: $arg" } }
+        let name = arg[if arg.starts_with("--") { 2 } else { 1 }..].clone()
+        let value: Option<str> = .None
+        if name.contains("=") {
+            let cut = name.split("=")
+            value = .Some(name[cut[0].len() + 1..].clone())
+            name = cut[0].clone()
+        }
+        if !arg.starts_with("--") {
+            name = match name {
+                "p" => "project"
+                "w" => "watch"
+                "i" => "includePath"
+                _ => fail Refused { text: "Unknown argument: $arg" }
+            }
+        }
+        name = camel(name)
+        if name == "traces" || name == "noTraces" {
+            let said: str = if name == "noTraces" { "false" } else if value is .Some(v) { v.clone() } else { "true" }
+            if value is .None && name == "traces" && i < args.len() && one_of(["all", "true", "false"], args[i]) {
+                said = args[i].clone()
+                i += 1
+            }
+            c.given.push(("traces", std.json.Value.Str(said.clone())))
+            continue
+        }
+        // `--no-luau` turns an option off, except the one whose own name starts that way.
+        let off = false
+        if name.starts_with("no") && name != "noInclude" && name.len() > 3 {
+            let first = std.text.ascii_lower_str(name[2..3].clone())
+            let rest = "$first${name[3..].clone()}"
+            off = one_of(FLAGS, rest)
+            if off { name = move rest }
+        }
+        if one_of(FLAGS, name) {
+            let on = !off
+            if value is .Some(v) {
+                on = v == "true"
+            } else if i < args.len() && (args[i] == "true" || args[i] == "false") {
+                on = args[i] == "true"
+                i += 1
+            }
+            match name {
+                "watch" => { c.is_watch = on }
+                "usePolling" => { c.polls = on }
+                _ => c.given.push((name, std.json.Value.Bool(on)))
+            }
+            continue
+        }
+        if name != "project" && !one_of(VALUES, name) { fail Refused { text: "Unknown argument: $arg" } }
+        if value is .None && i < args.len() && !args[i].starts_with("-") {
+            value = .Some(args[i].clone())
+            i += 1
+        }
+        let text = value ?? ""
+        if name == "project" { c.dir = move text } else { c.given.push((name, std.json.Value.Str(text))) }
+    }
+    if c.polls && !c.is_watch { fail Refused { text: "Missing dependent arguments:\n usePolling -> watch" } }
+    c
+}
+
+priv fn Options.put(mut o: Options, name: str, v: std.json.Value) fails { Refused } {
+    let on = v.as_bool() ?? false
+    let text = v.as_str() ?? ""
+    match name {
+        "verbose" => { o.verbose = on }
+        "noInclude" => { o.no_include = on }
+        // A build never writes a file that holds the same already.
+        "writeOnlyChanged" => {}
+        "allowCommentDirectives" => { o.comment_directives = on }
+        "luau" => { o.luau = on }
+        "optimizedLoops" => { o.optimized_loops = on }
+        "includePath" => { o.include_path = move text }
+        "rojo" => { o.rojo = move text }
+        "type" => {
+            o.kind = match text {
+                "game" => .Some(Kind.Game)
+                "model" => .Some(Kind.Model)
+                "package" => .Some(Kind.Package)
+                _ => fail Refused { text: "Invalid values:\n  Argument: type, Given: \"$text\", Choices: \"game\", \"model\", \"package\"" }
+            }
+        }
+        "writeTransformedFiles" => { o.write_transformed = on }
+        "logTruthyChanges" => { o.log_truthy = on }
+        "markLines" => { o.mark_lines = on }
+        "traces" => {
+            o.traces = match text {
+                "true" => Traces.Studio
+                "all" => Traces.All
+                "false" => Traces.Off
+                _ => fail Refused { text: "Invalid values:\n  Argument: traces, Given: \"$text\", Choices: \"all\", or nothing" }
+            }
+        }
+        "cores" => {
+            o.cores = std.num.parse_u64(text) ?? 0
+            if o.cores == 0 { fail Refused { text: "Invalid values:\n  Argument: cores, Given: \"$text\", Choices: a number from 1" } }
+        }
+        "deal" => {
+            o.deal = std.num.parse_u64(text) ?? 0
+            if o.deal == 0 { fail Refused { text: "Invalid values:\n  Argument: deal, Given: \"$text\", Choices: a number from 1" } }
+        }
+        _ => {}
+    }
+}
+
+/// Reads `rbxts` of the project file at `path`. Answers what is wrong with it, or "".
+pub fn read_own(path: str, v: std.json.Value, mut into: Vec<(str, std.json.Value)>, mut notes: str) -> str {
+    let .Object { keys, values } = v else { return "expected an object" }
+    for i in 0..keys.len() {
+        let name = keys[i].clone()
+        let held = values[i].clone()
+        if name == "includePath" || name == "rojo" {
+            let .Some(at) = held.as_str() else { return "\"$name\" must be a string" }
+            // An empty one stands for none.
+            if at != "" { held = .Str(rojo.join(rojo.parent(path), at)) }
+        } else if name == "type" {
+            if !one_of(["game", "model", "package"], held.as_str() ?? "") { return "\"type\" must be \"game\", \"model\", or \"package\"" }
+        } else if one_of(FLAGS, name) && !one_of(["watch", "usePolling", "verbose"], name) {
+            if !held.is_bool() { return "\"$name\" must be a boolean" }
+        } else {
+            notes.push("Ignoring unsupported \"rbxts\" option \"$name\" in \"$path\".\n")
+            continue
+        }
+        into.push((move name, move held))
+    }
+    ""
+}
+
+/// The options of a project: the command line's go before those of `tsconfig.json`.
+pub fn options_of(own: Vec<(str, std.json.Value)>, given: Vec<(str, std.json.Value)>) -> Options fails { Refused } {
+    let o = Options {}
+    for g in own { o.put(g.0, g.1)? }
+    for g in given { o.put(g.0, g.1)? }
+    if o.traces != Traces.Off { o.mark_lines = true }
+    o
+}
+
+/// Options of TypeScript that change what is refused or written, in ways Bloodmoon does not
+/// follow yet. The one of the second list only does so when it is off. `alwaysStrict` is not among
+/// them: every file is a module, which is strict as it is.
+const NOT_ON: [str; 4] = [
+    "isolatedDeclarations",
+    "verbatimModuleSyntax",
+    "allowArbitraryExtensions",
+    "preserveValueImports"
+]
+const NOT_OFF: [str; 1] = ["strictNullChecks"]
+
+/// Checks the options roblox-ts asks for.
+pub fn check_options(c: Config, project: str) needs { std.sys.Fs } fails { Refused } {
+    let wrong: Vec<str> = []
+    if !c.is_on("noLib") { wrong.push("\"noLib\" must be true") }
+    if !c.is_on("strict") { wrong.push("\"strict\" must be true") }
+    if c.text("module") != "commonjs" { wrong.push("\"module\" must be commonjs") }
+    if c.text("moduleDetection") != "force" { wrong.push("\"moduleDetection\" must be \"force\"") }
+    if c.text("moduleResolution") != "node10" { wrong.push("\"moduleResolution\" must be \"Node\"") }
+    if !c.is_on("allowSyntheticDefaultImports") { wrong.push("\"allowSyntheticDefaultImports\" must be true") }
+    let modules = rojo.join(project, "node_modules/@rbxts")
+    let roots = c.list("typeRoots")
+    let has_packages = for r in roots {
+        if rojo.base_name(r) == "@rbxts" && rojo.base_name(rojo.parent(r)) == "node_modules" { break true }
+    } else {
+        false
+    }
+    if !has_packages { wrong.push("\"typeRoots\" must contain a node_modules/@rbxts directory, such as $modules") }
+    let homes = roots.clone()
+    if !c.has("typeRoots") { homes.push(modules.clone()) }
+    for t in c.list("types") {
+        let found = false
+        for r in homes {
+            let at = rojo.join(r, t)
+            if rojo.is_dir(at) || rojo.is_file(at) || rojo.is_file("$at.d.ts") { found = true }
+        }
+        if !found { wrong.push("\"types\" $t were not found. Make sure the path is relative to `typeRoots`") }
+    }
+    if !c.has("rootDir") && !c.has("rootDirs") { wrong.push("\"rootDir\" or \"rootDirs\" must be defined") }
+    if !c.has("outDir") { wrong.push("\"outDir\" must be defined") }
+    if c.has("importsNotUsedAsValues") {
+        let instead = c.text("importsNotUsedAsValues") == "preserve"
+        wrong.push("\"importsNotUsedAsValues\" is no longer supported, use \"verbatimModuleSyntax\": $instead instead")
+    }
+    if wrong.len() > 0 {
+        let lines: Vec<str> = ["- $w" for w in wrong]
+        fail Refused { text: "Invalid \"tsconfig.json\" configuration!\nhttps://roblox-ts.com/docs/quick-start#project-folder-setup\n${std.text.join(lines, "\n")}" }
+    }
+}
+
+/// What the checker asks of the files of a project.
+pub fn rules_of(c: Config) -> syntax.Rules {
+    syntax.Rules {
+        returns: c.is_on("noImplicitReturns"), falls: c.is_on("noFallthroughCasesInSwitch"), overrides: c.is_on("noImplicitOverride"),
+        signatures: c.is_on("noPropertyAccessFromIndexSignature"), loose_fields: c.is_off("strictPropertyInitialization"),
+        loose_catch: c.is_off("useUnknownInCatchVariables"), metadata: c.is_on("emitDecoratorMetadata"),
+        sets_fields: !c.has_fields() || c.is_off("useDefineForClassFields"),
+        keeps_fields: !c.is_on("useDefineForClassFields") && (!c.has_fields() || c.is_off("useDefineForClassFields")),
+        no_dead_code: c.is_off("allowUnreachableCode"), no_idle_labels: c.is_off("allowUnusedLabels"),
+        locals: c.is_on("noUnusedLocals"), params: c.is_on("noUnusedParameters"), unchecked: c.is_on("noUncheckedIndexedAccess"), exact: c.is_on("exactOptionalPropertyTypes"),
+        newer_decorators: !c.is_on("experimentalDecorators"), loose_any: c.is_off("noImplicitAny"), loose_params: c.is_off("strictFunctionTypes"),
+        loose_calls: c.is_off("strictBindCallApply"), loose_this: c.is_off("noImplicitThis"), loose_ends: c.is_off("strictBuiltinIteratorReturn"),
+        target: c.target_year(), no_emit: c.is_on("noEmit"), isolated: c.is_on("isolatedModules"), const_enums: c.is_on("preserveConstEnums"),
+        side_effects: c.is_on("noUncheckedSideEffectImports"), erasable: c.is_on("erasableSyntaxOnly"),
+        ts_names: c.is_on("allowImportingTsExtensions") || c.is_on("rewriteRelativeImportExtensions"), rewrites_names: c.is_on("rewriteRelativeImportExtensions")
+    }
+}
+
+/// Refuses the options Bloodmoon does not follow.
+pub fn check_supported(c: Config) fails { Refused } {
+    let missing: Vec<str> = []
+    for name in NOT_ON {
+        if c.is_on(name) { missing.push("Bloodmoon does not support the compiler option \"$name\" yet") }
+    }
+    for name in NOT_OFF {
+        if c.is_off(name) { missing.push("Bloodmoon does not support turning the compiler option \"$name\" off") }
+    }
+    for name in ["outFile", "moduleSuffixes", "customConditions"] {
+        if c.has(name) { missing.push("Bloodmoon does not support the compiler option \"$name\" yet") }
+    }
+    let map_root = c.text("mapRoot").replace("\\", "/")
+    if c.is_on("declarationMap") && (map_root.starts_with("/") || map_root.contains(":")) { missing.push("Bloodmoon does not support a \"mapRoot\" outside the project yet") }
+    missing.append_move(other_transformers(c))
+    if missing.len() > 0 { fail Refused { text: std.text.join(missing, "\n") } }
+}
