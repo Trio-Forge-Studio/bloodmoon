@@ -307,8 +307,10 @@ roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter o
 Luau that does not load; Bloodmoon refuses both. A file or a
 function with more than 200 local variables at once does not load either, nor does one that uses more than 200 variables of the functions
 around it, so the variable that is one too many is an error
-(`packages/compiler/src/luau/places.blood`). They are counted as Luau does at the levels Roblox uses: no constants, and none that is used no more. A call
-with more than 254 arguments, or fewer where many variables are in use, builds without an error, and Luau refuses to load the file. roblox-ts ends without an
+(`packages/compiler/src/luau/places.blood`). They are counted as Luau does at the levels Roblox uses: no constants, and none that is used no more. Some
+files that Luau refuses to load still build without an error: a call with more than 254 arguments, or fewer where many variables are in use, a file
+with more than 250 enums, which needs more than Luau's 255 registers, and a function with more than 200 variables like `const v = t && 1`, where
+`t` is a table that may be a constant. roblox-ts ends without an
 answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an
 error at its place.
 

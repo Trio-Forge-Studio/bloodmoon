@@ -1,8 +1,8 @@
 // node packages/library/run.mjs [TEXT]
 // node packages/library/run.mjs --game EXE [TEXT]
 // Runs the tests of our own library under Lune, those whose path has TEXT:
-// - each `modules/NAME.spec.luau`, a function that gets all of the module `modules/NAME.luau`, those functions included that
-//   no game sees by themselves, and the folder `modules`; it can `require` each `modules/**/NAME.help.luau` as `./NAME.help`;
+// - each `modules/NAME.spec.luau` of `packages/*/`, a function that gets all of the module `modules/NAME.luau`, those functions
+//   included that no game sees by themselves, and the folder `modules`; it can `require` each `modules/**/NAME.help.luau` as `./NAME.help`;
 // - the `tests/fixtures/kit/NAME.luau` of each NAME.ts or NAME.tsx there: what the compiler made of every call. Its asserts have to hold.
 //   One that the compiler did not write yet fails.
 //   Each runs at Luau's optimization levels 1 and 2. Studio runs at 2, where a small function is put into its caller,
@@ -16,6 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { files, modules as listedModules } from "./folders.mjs";
 import { game } from "./game.mjs";
 
 const here = path.join(import.meta.dirname, "modules");
@@ -60,21 +61,40 @@ function run(name, main, folder = temp) {
 	console.log(`${status === 0 ? "ok    " : "FAILED"} ${name}${status === 0 ? "" : `\n${stdout}${stderr}`}`);
 }
 
-const modules = listed(here).filter(f => f.endsWith(".luau") && !/\.(spec|help)\.luau$/.test(f)).map(f => f.slice(0, -".luau".length));
-for (const module of modules) {
-	const source = fs.readFileSync(path.join(here, `${module}.luau`), "utf8");
+const sources = listedModules();
+const modules = sources.map(m => m.name);
+/** The Luau of `module`, whose `require(script.Parent.state)` finds the file that stands for that module here. */
+const found = (module, luau) =>
+	luau.replace(/\brequire\(script((?:\.\w+)*)\)/g, (_, way) => {
+		const at = module.replace(/(^|\/)init$/, "").split("/").filter(Boolean);
+		for (const step of way.split(".").slice(1)) step === "Parent" ? at.pop() : at.push(step);
+		const to = [at.join("/"), [...at, "init"].join("/")].find(name => modules.includes(name));
+		if (!to) throw new Error(`${module} asks for a module that is not there: script${way}`);
+		return `require("./${short(to)}")`;
+	});
+for (const { name: module, file } of sources) {
+	const source = found(module, fs.readFileSync(file, "utf8"));
 	const cut = made && path.join(made.temp, `include/bloodmoon/${module}.luau`);
 	if (cut) {
-		fs.writeFileSync(path.join(temp, `${short(module)}.luau`), `${datatypes}\n${fs.existsSync(cut) ? fs.readFileSync(cut, "utf8") : "return {}"}`);
+		fs.writeFileSync(path.join(temp, `${short(module)}.luau`), `${datatypes}\n${fs.existsSync(cut) ? found(module, fs.readFileSync(cut, "utf8")) : "return {}"}`);
+		continue;
+	}
+	if (/^return /m.test(source)) {
+		// It gives what it has by itself.
+		fs.writeFileSync(path.join(temp, `${short(module)}.luau`), `${datatypes}\n${source}`);
 		continue;
 	}
 	const names = [...source.matchAll(/^local function (\w+)/gm)].map(m => m[1]);
 	fs.writeFileSync(path.join(temp, `${short(module)}.luau`), `--!strict\n${datatypes}\n${source}\nreturn { ${names.map(n => `${n} = ${n}`).join(", ")} }\n`);
 }
-for (const f of listed(here).filter(f => f.endsWith(".help.luau"))) fs.copyFileSync(path.join(here, f), path.join(temp, path.basename(f)));
-for (const spec of made ? [] : listed(here).filter(f => f.endsWith(".spec.luau"))) {
-	fs.copyFileSync(path.join(here, spec), path.join(temp, "spec.luau"));
-	run(`modules/${spec}`, `require("./spec")(require("./${short(spec.slice(0, -".spec.luau".length))}"), ${JSON.stringify(here.replaceAll("\\", "/"))})\n`);
+for (const { name, file } of files().filter(f => f.name.endsWith(".help.luau"))) {
+	const to = path.join(temp, path.basename(name));
+	if (fs.existsSync(to)) throw new Error(`two files are called ${path.basename(name)}`);
+	fs.copyFileSync(file, to);
+}
+for (const { name, file, folder } of made ? [] : files().filter(f => f.name.endsWith(".spec.luau"))) {
+	fs.copyFileSync(file, path.join(temp, "spec.luau"));
+	run(`modules/${name}`, `require("./spec")(require("./${short(name.slice(0, -".spec.luau".length))}"), ${JSON.stringify(folder.replaceAll("\\", "/"))})\n`);
 }
 const levels = [1, 2].map(level => ({ level, folder: path.join(temp, `level${level}`) }));
 for (const { level, folder } of levels) {

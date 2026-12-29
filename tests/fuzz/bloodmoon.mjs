@@ -54,18 +54,19 @@ export function build(programs, { ext = ".ts", modules = {} } = {}) {
 }
 
 /** Asks about each of the files `names` of the project that is laid. */
-const asked = names => {
+const asked = (names, more = []) => {
 	const list = path.join(project, "list.txt");
 	fs.writeFileSync(list, names.map(name => `src/${name}\n`).join(""));
-	return spawnSync(binary, ["--each", project, list], { timeout: 20_000 + 5_000 * names.length, maxBuffer: 1 << 30 });
+	return spawnSync(binary, ["--each", project, list, ...more], { timeout: 20_000 + 5_000 * names.length, maxBuffer: 1 << 30 });
 };
 function answers(stdout) {
 	const out = [];
 	for (let at = 0; at < stdout.length;) {
 		const end = stdout.indexOf(10, at);
-		const [, taken, size] = /^@@ \d+ (ok|no) (\d+)$/.exec(stdout.toString("utf8", at, end));
+		const [, taken, size] = /^@@ \d+ (ok|no|code) (\d+)$/.exec(stdout.toString("utf8", at, end));
 		const text = stdout.toString("utf8", end + 1, end + 1 + +size);
-		out.push(taken === "ok" ? { code: text } : { refused: asStock(text.trim()) });
+		if (taken === "code") out.at(-1).code = text;
+		else out.push(taken === "ok" ? { code: text } : { refused: asStock(text.trim()) });
 		at = end + 1 + +size + 1;
 	}
 	return out;
@@ -79,15 +80,15 @@ export function eachFile(named, modules = {}) {
 	return done.status === 0 ? answers(done.stdout) : names.map(() => ({ crash: `exit ${done.status ?? done.signal}: ${done.stderr.toString().slice(0, 2000)}` }));
 }
 
-/** The same, with all that is wrong with each program, whatever the others are like. */
-export function each(programs, { ext = ".ts", modules = {} } = {}) {
+/** The same, with all that is wrong with each program, whatever the others are like. With `anyway`, one that is refused has its `code` too. */
+export function each(programs, { ext = ".ts", modules = {}, anyway = false } = {}) {
 	if (programs.length === 0) return [];
 	lay(programs, ext, modules);
-	const done = asked(programs.map((_, i) => `p${i}${ext}`));
+	const done = asked(programs.map((_, i) => `p${i}${ext}`), anyway ? ["--anyway"] : []);
 	if (done.status !== 0) {
 		if (programs.length === 1) return [{ crash: `exit ${done.status ?? done.signal}: ${done.stderr.toString().slice(0, 2000)}` }];
 		const half = programs.length >> 1;
-		return [...each(programs.slice(0, half), { ext, modules }), ...each(programs.slice(half), { ext, modules })];
+		return [...each(programs.slice(0, half), { ext, modules, anyway }), ...each(programs.slice(half), { ext, modules, anyway })];
 	}
 	return answers(done.stdout);
 }

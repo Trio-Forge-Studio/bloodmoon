@@ -231,6 +231,18 @@ return function(parts: any)
 		end
 	end
 
+	-- What a property is before anybody sets it. nil when that is not known.
+	local function first_value(state: any, found: any): any
+		local value = default_of(state.class, found)
+		if value == nil then
+			local new = property.renewed(found.stored)
+			if new then
+				value = property.address(state.told and state.told[new] or written_default(state.class, new))
+			end
+		end
+		return value
+	end
+
 	local function read_property(object: any, found: any, level: number): any
 		local state = rawget(object, STATE)
 		local value = state.values[found.name]
@@ -243,13 +255,7 @@ return function(parts: any)
 		elseif property.may_be_nil(found.kind) and found.access == "rw" then
 			return nil
 		end
-		value = default_of(state.class, found)
-		if value == nil then
-			local new = property.renewed(found.stored)
-			if new then
-				value = property.address(state.told and state.told[new] or written_default(state.class, new))
-			end
-		end
+		value = first_value(state, found)
 		if value == nil then
 			missing.raise(
 				`The value of {found.class}.{found.name}`,
@@ -837,6 +843,32 @@ return function(parts: any)
 		return found
 	end
 
+	-- As if the default were set: the signals fire when that is another value.
+	function base.ResetPropertyToDefault(self: any, name: any)
+		local state = self_of(self, "ResetPropertyToDefault")
+		kind.argument(name, "string", 1, "ResetPropertyToDefault")
+		local found = find_property(state.class, name)
+		if not found then
+			if classes.class(state.class) then
+				error(`{name} is not a valid property name.`, 0)
+			end
+			missing.raise(`The property {state.class}.{name}`, nil, 2)
+		end
+		local value = nil
+		if found.access == "rw" and not property.may_be_nil(found.kind) then
+			local known = classes.class(state.class)
+			if not known or not known.creatable or creation.refused[state.class] then
+				missing.raise(`The default of {state.class}.{name}`, nil, 2)
+			end
+			if name == "WorldPivot" then
+				missing.raise("The default of Model.WorldPivot", "Roblox works it out from the parts", 2)
+			end
+			-- Roblox's default is what an instance has that code just made.
+			value = instances.library.new(state.class)[name]
+		end
+		self[name] = value
+	end
+
 	-- Attributes --------------------------------------------------------------------------------------------------
 
 	local function check_attribute(name: any, method: string)
@@ -1129,7 +1161,7 @@ return function(parts: any)
 			end
 			local before = state.values[name]
 			if before == nil and found.kind ~= "Ref" then
-				before = default_of(state.class, found)
+				before = first_value(state, found)
 			end
 			if before ~= kept then
 				own(state, "values")[name] = kept

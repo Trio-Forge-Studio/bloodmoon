@@ -1,0 +1,41 @@
+namespace lower
+
+// Refusing a method that is given where the type has a function, and the other way round, by way of a variable or of an instance of a
+// class. `check/relate/unlike_calls.blood` says what counts as one. What is written in place is refused in `methods.blood`.
+
+/// Reports the value `expr` if it is one. Answers whether it is.
+pub fn Lower.refuse_unlike(mut l: Lower, a: syntax.Ast, expr: u32, given: u32, wanted: u32) -> bool {
+    let .Some(found) = l.c.unlike_in(a, given, wanted) else { return false }
+    // An object that is written there is held against the type by its entries.
+    if l.c.node_want.contains(found.have) { return false }
+    let .Some(func) = check.shown_function(a, found.have) else { return false }
+    let .Func { params, .. } = a.nodes[func].data else { return false }
+    let .Some(name) = l.c.key_name(a, a.children(found.have)[0]) else { return false }
+    let names: Vec<str> = []
+    for p in params {
+        if a.nodes[p].data is .Param { name: held, .. } && !check.is_this_param(a, p) { names.push(if a.nodes[held].data is .Ident(text) { text.clone() } else { "value" }) }
+    }
+    let listed = std.text.join(names, ", ")
+    let at = a.skip_down(expr)
+    let value = if a.nodes[at].data is .Ident(_) | .This { a.text(at) } else { "value" }
+    let sig = l.c.shown_sig(a, l.c.signature(a, func), false)
+    l.report(expr, if check.is_method_node(a, found.have) {
+        "Bloodmoon does not support a method where the type has a function: `$name` would be called without its object. Write `{ $name: ($listed) => $value.$name($listed) }`, or a method in the type, `$name$sig`"
+    } else {
+        "Bloodmoon does not support a function where the type has a method: `$name` would get its object as the first argument. Write it as a method, `$name($listed) { … }`, or a function in the type, `$name: ${arrowed(sig)}`"
+    })
+    true
+}
+
+/// `(x: number): string` as the type of a function, `(x: number) => string`.
+priv fn arrowed(sig: str) -> str {
+    let depth: i64 = 0
+    let bytes = std.bytes.of_str(sig)
+    for at in 0..bytes.len() {
+        if bytes[at] == 40 { depth += 1 }
+        if bytes[at] != 41 { continue }
+        depth -= 1
+        if depth == 0 && sig[at + 1..].starts_with(": ") { return "${sig[0..at + 1]} =>${sig[at + 2..]}" }
+    }
+    sig.clone()
+}

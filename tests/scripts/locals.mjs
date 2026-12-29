@@ -2,12 +2,12 @@
 // Holds the count of local variables of `packages/compiler/src/luau/places.blood` against Luau's own compiler. A file with a function
 // that has more than 200 at once, or that uses more than 200 of the functions around it (its upvalues), does not load, so
 // Bloodmoon refuses it, and must refuse no file that loads.
-// Each shape is a program with more and more variables: the files that stand first are found where Luau still takes
-// the Luau of roblox-ts and where it does no more, and for the sizes around them Bloodmoon must say the same, with
-// the same name.
+// Each shape is a program with more and more variables. It finds the last size where Luau still takes the Luau of
+// Bloodmoon and the first where it does no more, and for the sizes around them Bloodmoon must say the same, with the
+// same name. The Luau of a file that it refuses it gives with `--each … --anyway`.
 //   --only TEXT  the shapes whose name has TEXT
 //   --random N   as many programs of pieces drawn at random too (60), by --seed N (1)
-//   --theirs     only says where Luau's limit is in each shape, without Bloodmoon
+//   --theirs     only says where Luau's limit is in each shape with the Luau of roblox-ts, without Bloodmoon
 //   --lune       with --theirs: also where the limit is for `lune`, whose Luau is of another age, if it is elsewhere
 // $BLOODMOON is the binary, or ./bloodmoon.exe. $BLOODMOON_LUAU is `bloodmoon-luau`, of `apps/bloodmoon-luau/`.
 import fs from "node:fs";
@@ -16,7 +16,6 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { random } from "../fuzz/gen.mjs";
-import { compile } from "../fuzz/oracle.mjs";
 
 const { values } = parseArgs({ options: {
 	only: { type: "string", default: "" },
@@ -271,21 +270,23 @@ for (let k = 0; k < +values.random; k++) {
 // ---- The limit in each ----
 
 const chosen = cases.filter(c => c.name.includes(values.only));
-// What roblox-ts made of each size, as it is slow.
+/** What makes the Luau: Bloodmoon, or with --theirs roblox-ts. */
+const maker = values.theirs ? (await import("../fuzz/oracle.mjs")).compile : (await import("../fuzz/bloodmoon.mjs")).each;
+// What was made of each size, so that none is made twice.
 for (const c of chosen) c.made = new Map();
 const LOCALS = /Out of (?:local|upvalue) registers when trying to allocate (\S+): /;
-/** Asks for the size `n` of each `[case, n]`, by roblox-ts and Luau. */
+/** Asks for the size `n` of each `[case, n]`, by the compiler and then by Luau. */
 function ask(list) {
 	const out = [];
 	for (let i = 0; i < list.length; i += 100) {
 		const part = list.slice(i, i + 100);
 		const fresh = part.filter(([c, n]) => !c.made.has(n));
-		if (fresh.length > 0) compile(fresh.map(([c, n]) => c.make(n)), { modules }).forEach((m, k) => fresh[k][0].made.set(fresh[k][1], m));
+		if (fresh.length > 0) maker(fresh.map(([c, n]) => c.make(n)), { modules, anyway: true }).forEach((m, k) => fresh[k][0].made.set(fresh[k][1], m));
 		const made = part.map(([c, n]) => c.made.get(n));
 		const bad = made.findIndex(m => m.code === undefined);
 		if (bad >= 0) throw new Error(`${part[bad][0].name}, ${part[bad][1]}: ${made[bad].crash ?? made[bad].problems.map(p => p.text).join("; ")}`);
 		const said = refusals(made.map(m => m.code));
-		out.push(...said.map((why, k) => ({ why, code: made[k].code })));
+		out.push(...said.map((why, k) => ({ why, refused: made[k].refused })));
 	}
 	return out;
 }
@@ -320,12 +321,11 @@ if (values.theirs) {
 	chosen.forEach((c, i) => console.log(`${c.name}: ${first[i]}${told(c) === first[i] ? "" : `, in lune ${told(c)}`}`));
 	process.exit(0);
 }
-const theirs = ask(sizes);
+const judged = ask(sizes);
 /** Where a program is let through that Luau has no place for, and why: what may be a constant is not counted. */
 const LET_THROUGH = {
 	"what a table is or": "`t and 1` is a constant unless something gets `t` whole, which it does here, and `places.blood` does not look at that",
 };
-const { each } = await import("../fuzz/bloodmoon.mjs");
 let wrong = 0;
 const say = text => {
 	console.log(text);
@@ -334,28 +334,23 @@ const say = text => {
 let refused = 0;
 let others = 0;
 let through = 0;
-for (let i = 0; i < sizes.length; i += 100) {
-	const ours = each(sizes.slice(i, i + 100).map(([c, n]) => c.make(n)), { modules });
-	ours.forEach((y, k) => {
-		const [c, n] = sizes[i + k];
-		const { why, code } = theirs[i + k];
-		const at = `${c.name}, ${n}`;
-		const name = LOCALS.exec(why)?.[1];
-		if (y.crash) return say(`${at}: ${y.crash}`);
-		const said =
-			/Luau allows 200 local variables at once in a (?:function|file), and (?:`([^`]+)` is|this needs) one more/.exec(y.refused ?? "") ??
-			/Luau lets a function use 200 variables of the functions around it, and (?:`([^`]+)` is one too many for the function|the function) on line \d+/.exec(y.refused ?? "");
-		if (y.refused !== undefined && !said) return say(`${at}: Bloodmoon refuses it for something else: ${y.refused}`);
-		if (why !== "" && name === undefined) {
-			others++;
-			return said ? undefined : console.log(`${at}: another limit: ${why}`);
-		}
-		if (!said) return name === undefined ? (y.code === code ? undefined : say(`${at}: other Luau`)) : LET_THROUGH[c.name] ? (through++, undefined) : say(`${at}: Luau has no place for ${name}, and Bloodmoon does not say so`);
-		refused++;
-		if (name === undefined) return say(`${at}: Luau takes it, and Bloodmoon does not: ${y.refused}`);
-		// What is `this` in TypeScript is `self` in Luau.
-		if (said[1] !== undefined ? said[1] !== (name === "self" ? "this" : name) : !name.startsWith("_") && name !== "TS") say(`${at}: Luau has no place for ${name}, Bloodmoon for ${said[1] ?? "one of its own"}`);
-	});
-}
+judged.forEach(({ why, refused: text }, k) => {
+	const [c, n] = sizes[k];
+	const at = `${c.name}, ${n}`;
+	const name = LOCALS.exec(why)?.[1];
+	const said =
+		/Luau allows 200 local variables at once in a (?:function|file), and (?:`([^`]+)` is|this needs) one more/.exec(text ?? "") ??
+		/Luau lets a function use 200 variables of the functions around it, and (?:`([^`]+)` is one too many for the function|the function) on line \d+/.exec(text ?? "");
+	if (text !== undefined && !said) return say(`${at}: Bloodmoon refuses it for something else: ${text}`);
+	if (why !== "" && name === undefined) {
+		others++;
+		return said ? undefined : console.log(`${at}: another limit: ${why}`);
+	}
+	if (!said) return name === undefined ? undefined : LET_THROUGH[c.name] ? (through++, undefined) : say(`${at}: Luau has no place for ${name}, and Bloodmoon does not say so`);
+	refused++;
+	if (name === undefined) return say(`${at}: Luau takes it, and Bloodmoon does not: ${text}`);
+	// What is `this` in TypeScript is `self` in Luau.
+	if (said[1] !== undefined ? said[1] !== (name === "self" ? "this" : name) : !name.startsWith("_") && name !== "TS") say(`${at}: Luau has no place for ${name}, Bloodmoon for ${said[1] ?? "one of its own"}`);
+});
 console.log(`${sizes.length} programs of ${chosen.length} shapes: ${refused} refused by both, ${others} beyond another limit of Luau's, ${through} let through as we know, ${wrong} wrong`);
 process.exitCode = wrong > 0 ? 1 : 0;
