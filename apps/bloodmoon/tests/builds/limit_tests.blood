@@ -1,0 +1,38 @@
+namespace bloodmoon
+
+/// What a build with `options` says, and then the files it makes of `files` in `src`.
+priv fn limited(options: Vec<str>, shared: syntax.Ast, files: Vec<(str, str)>) -> Vec<(str, str)> needs { std.tasks.Tasks } fails { std.sys.IoError } {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed } {
+        lay()?
+        for f in files { std.sys.write_text("$HOME/src/${f.0}", f.1)? }
+        let args: Vec<str> = ["-p".clone(), HOME.clone()]
+        for o in options { args.push(o.clone()) }
+        let said = project.build_again(args, "/work", .Plain, .None, .Some(shared.clone()))
+        let out: Vec<(str, str)> = [("said", said.text.clone())]
+        out.append_move(listing("$HOME/out")?)
+        out
+    }
+}
+
+/// How often `text` tells of a comparison that was given up.
+priv fn given_up_in(text: str) -> u64 { text.split("TS2859").len() - 1 }
+
+// Each file compares types that the others do not have. With little to remember, the first leave too little for the last, but
+// only to a checker that has seen them all.
+test "several cores give up a comparison when one does" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let files: Vec<(str, str)> = []
+    for name in ["a", "b", "c", "d"] {
+        let codes = "type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;\ntype Code = `$name$${Digit}$${Digit}` | undefined;\ntype Side = { $name: string } | { of$name: number };\n"
+        files.push(("$name.ts", "${codes}export function put(x: { $name: Code | false }, y: { $name: Code & Side }) { x = y; return x; }\n"))
+    }
+    provide { std.tasks.PoolTasks } {
+        // How many are given up on one core, by what a comparison may remember.
+        let known: Vec<(str, u64)> = [("40000", 8), ("75000", 8), ("90000", 6), ("105000", 4), ("125000", 0), ("400000", 0)]
+        for (pairs, count) in known {
+            let one = limited(["--pairs", pairs.clone(), "--cores", "1"], shared, files)?
+            assert given_up_in(one[0].1) == count
+            for cores in ["2", "4"] { assert limited(["--pairs", pairs.clone(), "--cores", cores.clone()], shared, files)? == one }
+        }
+    }
+}
