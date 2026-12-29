@@ -156,6 +156,36 @@ show("a `try` in it", () => {
 	};
 	return [run("break"), run("return"), run("continue"), run("throw"), ...seen].join(",");
 });
+show("two in one another, and a `return`", () => {
+	const run = (at: number) => {
+		for (const a of new Closes("outer", 3)) {
+			for (const b of new Closes(`inner ${a}`, 3)) { if (b === 2) break; if (a === at) return `${a} ${b}`; }
+		}
+		return "end";
+	};
+	return [run(1), run(2), run(9)].join(",");
+});
+show("in a `try` in a loop", () => {
+	const run = (how: string) => {
+		for (const a of new Closes(how, 2)) {
+			try {
+				for (const b of new Closes(`${how} inner`, 2)) { if (how === "return") return `${a} ${b}`; if (how === "nothing") return undefined; break; }
+			} finally { said.push("finally"); }
+		}
+		return "end";
+	};
+	return `${run("return")},${run("nothing") ?? "-"},${run("break")}`;
+});
+show("several values through a `try`", () => {
+	const run = (): LuaTuple<[number, undefined, string]> => {
+		try {
+			for (const n of new Closes("a", 4)) { try { return $tuple(n, undefined, "last"); } finally { said.push("inner finally"); } }
+		} finally { said.push("outer finally"); }
+		return $tuple(0, undefined, "");
+	};
+	const [first, , last] = run();
+	return `${first} ${last}`;
+});
 show("functions that keep the value", () => {
 	const kept = new Array<() => number>();
 	for (const n of new Closes("a", 3)) kept.push(() => n);

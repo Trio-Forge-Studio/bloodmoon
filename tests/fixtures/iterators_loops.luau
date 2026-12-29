@@ -276,7 +276,7 @@ show("return", function()
 		local _iterator = _iterable["@@iterator"](_iterable)
 		local _next = _iterator.next
 		local _inside = false
-		local _success, _exit, _returns = pcall(function()
+		local _success, _exit, _value = pcall(function()
 			while true do
 				_inside = false
 				local _result = _next(_iterator)
@@ -286,7 +286,7 @@ show("return", function()
 				_inside = true
 				local n = _result.value
 				if n == 2 then
-					return TS.TRY_RETURN, table.pack(`gave {n}`)
+					return true, `gave {n}`
 				end
 			end
 		end)
@@ -298,7 +298,7 @@ show("return", function()
 		end
 		if _exit then
 			_iterator["return"](_iterator)
-			return unpack(_returns, 1, _returns.n)
+			return _value
 		end
 	end
 	return "none"
@@ -310,7 +310,7 @@ show("return without a value", function()
 			local _iterator = _iterable["@@iterator"](_iterable)
 			local _next = _iterator.next
 			local _inside = false
-			local _success, _exit, _returns = pcall(function()
+			local _success, _exit = pcall(function()
 				while true do
 					_inside = false
 					local _result = _next(_iterator)
@@ -320,7 +320,7 @@ show("return without a value", function()
 					_inside = true
 					local n = _result.value
 					if n == 2 then
-						return TS.TRY_RETURN, table.pack(nil)
+						return true
 					end
 					table.insert(said, `{n}`)
 				end
@@ -333,7 +333,7 @@ show("return without a value", function()
 			end
 			if _exit then
 				_iterator["return"](_iterator)
-				return unpack(_returns, 1, _returns.n)
+				return nil
 			end
 		end
 		table.insert(said, "not here")
@@ -346,7 +346,7 @@ show("return that finds nothing", function()
 		local _iterator = _iterable["@@iterator"](_iterable)
 		local _next = _iterator.next
 		local _inside = false
-		local _success, _exit, _returns = pcall(function()
+		local _success, _exit, _value = pcall(function()
 			while true do
 				_inside = false
 				local _result = _next(_iterator)
@@ -356,7 +356,7 @@ show("return that finds nothing", function()
 				_inside = true
 				local n = _result.value
 				if n == 9 then
-					return TS.TRY_RETURN, table.pack(`gave {n}`)
+					return true, `gave {n}`
 				end
 			end
 		end)
@@ -368,7 +368,7 @@ show("return that finds nothing", function()
 		end
 		if _exit then
 			_iterator["return"](_iterator)
-			return unpack(_returns, 1, _returns.n)
+			return _value
 		end
 	end
 	return "none"
@@ -383,7 +383,7 @@ show("what `return` gives comes first", function()
 		local _iterator = _iterable["@@iterator"](_iterable)
 		local _next = _iterator.next
 		local _inside = false
-		local _success, _exit, _returns = pcall(function()
+		local _success, _exit, _value = pcall(function()
 			while true do
 				_inside = false
 				local _result = _next(_iterator)
@@ -392,7 +392,7 @@ show("what `return` gives comes first", function()
 				end
 				_inside = true
 				local n = _result.value
-				return TS.TRY_RETURN, table.pack(give() + n)
+				return true, give() + n
 			end
 		end)
 		if not _success then
@@ -403,7 +403,7 @@ show("what `return` gives comes first", function()
 		end
 		if _exit then
 			_iterator["return"](_iterator)
-			return unpack(_returns, 1, _returns.n)
+			return _value
 		end
 	end
 	return 0
@@ -415,7 +415,7 @@ show("break and return", function()
 			local _iterator = _iterable["@@iterator"](_iterable)
 			local _next = _iterator.next
 			local _inside = false
-			local _success, _exit, _returns = pcall(function()
+			local _success, _exit, _value = pcall(function()
 				while true do
 					_inside = false
 					local _result = _next(_iterator)
@@ -428,7 +428,7 @@ show("break and return", function()
 						break
 					end
 					if n == 2 then
-						return TS.TRY_RETURN, table.pack("returned")
+						return "return", "returned"
 					end
 				end
 				return true
@@ -441,8 +441,8 @@ show("break and return", function()
 			end
 			if _exit then
 				_iterator["return"](_iterator)
-				if _returns then
-					return unpack(_returns, 1, _returns.n)
+				if _exit == "return" then
+					return _value
 				end
 			end
 		end
@@ -457,7 +457,7 @@ show("several values", function()
 			local _iterator = _iterable["@@iterator"](_iterable)
 			local _next = _iterator.next
 			local _inside = false
-			local _success, _exit, _returns = pcall(function()
+			local _success, _exit, _value = pcall(function()
 				while true do
 					_inside = false
 					local _result = _next(_iterator)
@@ -466,7 +466,7 @@ show("several values", function()
 					end
 					_inside = true
 					local n = _result.value
-					return TS.TRY_RETURN, table.pack(n, nil, "last")
+					return true, table.pack(n, nil, "last")
 				end
 			end)
 			if not _success then
@@ -477,7 +477,7 @@ show("several values", function()
 			end
 			if _exit then
 				_iterator["return"](_iterator)
-				return unpack(_returns, 1, _returns.n)
+				return unpack(_value, 1, _value.n)
 			end
 		end
 		return 0, nil, ""
@@ -584,7 +584,7 @@ show("an error in `return` after a return", function()
 			local _iterator = _iterable["@@iterator"](_iterable)
 			local _next = _iterator.next
 			local _inside = false
-			local _success, _exit, _returns = pcall(function()
+			local _success, _exit = pcall(function()
 				while true do
 					_inside = false
 					local _result = _next(_iterator)
@@ -594,7 +594,7 @@ show("an error in `return` after a return", function()
 					_inside = true
 					local n = _result.value
 					if n > 1 then
-						return TS.TRY_RETURN, table.pack(nil)
+						return true
 					end
 				end
 			end)
@@ -606,7 +606,7 @@ show("an error in `return` after a return", function()
 			end
 			if _exit then
 				_iterator["return"](_iterator)
-				return unpack(_returns, 1, _returns.n)
+				return nil
 			end
 		end
 	end)
@@ -726,18 +726,18 @@ show("the body yields", function()
 						_inside = true
 						local n = _result.value
 						if n == 3 then
-							return TS.TRY_RETURN, table.pack("cut")
+							return true, "cut"
 						end
 						local got = coroutine.yield(n)
 						table.insert(said, `got {got}`)
 					end
 				end
-				local _success, _exit, _returns
+				local _success, _exit, _value
 				if _iterator["return"] == nil then
 					_success = true
-					_exit, _returns = _loop()
+					_exit, _value = _loop()
 				else
-					_success, _exit, _returns = pcall(_loop)
+					_success, _exit, _value = pcall(_loop)
 				end
 				if not _success then
 					if _inside then
@@ -750,7 +750,7 @@ show("the body yields", function()
 					if _close ~= nil then
 						_close(_iterator)
 					end
-					return unpack(_returns, 1, _returns.n)
+					return _value
 				end
 			end
 			return "end"
@@ -885,7 +885,7 @@ show("return through two", function()
 		local _iterator = _iterable["@@iterator"](_iterable)
 		local _next = _iterator.next
 		local _inside = false
-		local _success, _exit, _returns = pcall(function()
+		local _success, _exit, _value = pcall(function()
 			while true do
 				_inside = false
 				local _result = _next(_iterator)
@@ -899,7 +899,7 @@ show("return through two", function()
 					local _iterator_1 = _iterable_1["@@iterator"](_iterable_1)
 					local _next_1 = _iterator_1.next
 					local _inside_1 = false
-					local _success_1, _exit_1, _returns_1 = pcall(function()
+					local _success_1, _exit_1, _value_1 = pcall(function()
 						while true do
 							_inside_1 = false
 							local _result_1 = _next_1(_iterator_1)
@@ -909,7 +909,7 @@ show("return through two", function()
 							_inside_1 = true
 							local m = _result_1.value
 							if n + m == 3 then
-								return TS.TRY_RETURN, table.pack(`{n}{m}`)
+								return true, `{n}{m}`
 							end
 						end
 					end)
@@ -921,7 +921,7 @@ show("return through two", function()
 					end
 					if _exit_1 then
 						_iterator_1["return"](_iterator_1)
-						return _exit_1, _returns_1
+						return true, _value_1
 					end
 				end
 			end
@@ -934,7 +934,7 @@ show("return through two", function()
 		end
 		if _exit then
 			_iterator["return"](_iterator)
-			return unpack(_returns, 1, _returns.n)
+			return _value
 		end
 	end
 	return "none"
@@ -945,7 +945,7 @@ show("return from a list in it", function()
 		local _iterator = _iterable["@@iterator"](_iterable)
 		local _next = _iterator.next
 		local _inside = false
-		local _success, _exit, _returns = pcall(function()
+		local _success, _exit, _value = pcall(function()
 			while true do
 				_inside = false
 				local _result = _next(_iterator)
@@ -956,7 +956,7 @@ show("return from a list in it", function()
 				local n = _result.value
 				for _, m in { 5, 6 } do
 					if m == 6 then
-						return TS.TRY_RETURN, table.pack(`{n}{m}`)
+						return true, `{n}{m}`
 					end
 				end
 			end
@@ -969,7 +969,7 @@ show("return from a list in it", function()
 		end
 		if _exit then
 			_iterator["return"](_iterator)
-			return unpack(_returns, 1, _returns.n)
+			return _value
 		end
 	end
 	return "none"
@@ -1034,7 +1034,7 @@ show("a switch in it", function()
 		local _iterator = _iterable["@@iterator"](_iterable)
 		local _next = _iterator.next
 		local _inside = false
-		local _success, _exit, _returns = pcall(function()
+		local _success, _exit, _value = pcall(function()
 			while true do
 				_inside = false
 				local _result = _next(_iterator)
@@ -1048,7 +1048,7 @@ show("a switch in it", function()
 				elseif n == 2 then
 					continue
 				elseif n == 4 then
-					return TS.TRY_RETURN, table.pack(`{table.concat(seen, " ")}, four`)
+					return true, `{table.concat(seen, " ")}, four`
 				else
 					table.insert(seen, "other")
 				end
@@ -1063,7 +1063,7 @@ show("a switch in it", function()
 		end
 		if _exit then
 			_iterator["return"](_iterator)
-			return unpack(_returns, 1, _returns.n)
+			return _value
 		end
 	end
 	return "end"
@@ -1072,13 +1072,13 @@ show("in a `try`", function()
 	local seen = {}
 	local run = function(how)
 		for _, turn in { 1, 2 } do
-			local _exitType, _returns = TS.try(function()
+			local _success, _left, _value = pcall(function()
 				do
 					local _iterable = Closes.new(how, 3)
 					local _iterator = _iterable["@@iterator"](_iterable)
 					local _next = _iterator.next
 					local _inside = false
-					local _success, _exit, _returns_1 = pcall(function()
+					local _success_1, _exit, _value_1 = pcall(function()
 						while true do
 							_inside = false
 							local _result = _next(_iterator)
@@ -1091,7 +1091,7 @@ show("in a `try`", function()
 								break
 							end
 							if how == "return" then
-								return TS.TRY_RETURN, table.pack(`returned {n}`)
+								return "return", `returned {n}`
 							end
 							if how == "throw" then
 								error({
@@ -1101,7 +1101,7 @@ show("in a `try`", function()
 						end
 						return true
 					end)
-					if not _success then
+					if not _success_1 then
 						if _inside then
 							pcall(_iterator["return"], _iterator)
 						end
@@ -1109,23 +1109,27 @@ show("in a `try`", function()
 					end
 					if _exit then
 						_iterator["return"](_iterator)
-						if _returns_1 then
-							return _exit, _returns_1
+						if _exit == "return" then
+							return "return", _value_1
 						end
 					end
 				end
 				if turn == 1 then
-					return TS.TRY_CONTINUE
+					return "continue"
 				end
 				table.insert(seen, `{how} {turn}`)
-			end, function(e)
-				return TS.TRY_RETURN, table.pack(e.why)
-			end, function()
-				table.insert(seen, "finally")
 			end)
-			if _exitType == TS.TRY_RETURN then
-				return unpack(_returns, 1, _returns.n)
-			elseif _exitType then
+			if not _success then
+				_success, _left, _value = pcall(function(e)
+					return "return", e.why
+				end, _left)
+			end
+			table.insert(seen, "finally")
+			if not _success then
+				error(_left, 0)
+			elseif _left == "return" then
+				return _value
+			elseif _left then
 				continue
 			end
 		end
@@ -1144,7 +1148,7 @@ show("a `try` in it", function()
 			local _iterator = _iterable["@@iterator"](_iterable)
 			local _next = _iterator.next
 			local _inside = false
-			local _success, _exit, _returns = pcall(function()
+			local _success, _exit, _value = pcall(function()
 				while true do
 					_inside = false
 					local _result = _next(_iterator)
@@ -1153,29 +1157,33 @@ show("a `try` in it", function()
 					end
 					_inside = true
 					local n = _result.value
-					local _exitType, _returns_1 = TS.try(function()
+					local _success_1, _left, _value_1 = pcall(function()
 						if how == "break" then
-							return TS.TRY_BREAK
+							return "break"
 						end
 						if how == "return" then
-							return TS.TRY_RETURN, table.pack(`returned {n}`)
+							return "return", `returned {n}`
 						end
 						if how == "continue" then
-							return TS.TRY_CONTINUE
+							return "continue"
 						end
 						error({
 							why = `caught {n}`,
 						})
-					end, function(e)
-						table.insert(seen, e.why)
-					end, function()
-						table.insert(seen, "finally")
 					end)
-					if _exitType == TS.TRY_RETURN then
-						return _exitType, _returns_1
-					elseif _exitType == TS.TRY_BREAK then
+					if not _success_1 then
+						_success_1, _left, _value_1 = pcall(function(e)
+							table.insert(seen, e.why)
+						end, _left)
+					end
+					table.insert(seen, "finally")
+					if not _success_1 then
+						error(_left, 0)
+					elseif _left == "return" then
+						return "return", _value_1
+					elseif _left == "break" then
 						break
-					elseif _exitType then
+					elseif _left then
 						continue
 					end
 					table.insert(seen, "after")
@@ -1190,8 +1198,8 @@ show("a `try` in it", function()
 			end
 			if _exit then
 				_iterator["return"](_iterator)
-				if _returns then
-					return unpack(_returns, 1, _returns.n)
+				if _exit == "return" then
+					return _value
 				end
 			end
 		end
@@ -1201,6 +1209,209 @@ show("a `try` in it", function()
 	local _length = #_array
 	table.move(seen, 1, #seen, _length + 1, _array)
 	return table.concat(_array, ",")
+end)
+show("two in one another, and a `return`", function()
+	local run = function(at)
+		do
+			local _iterable = Closes.new("outer", 3)
+			local _iterator = _iterable["@@iterator"](_iterable)
+			local _next = _iterator.next
+			local _inside = false
+			local _success, _exit, _value = pcall(function()
+				while true do
+					_inside = false
+					local _result = _next(_iterator)
+					if _result.done then
+						return nil
+					end
+					_inside = true
+					local a = _result.value
+					do
+						local _iterable_1 = Closes.new(`inner {a}`, 3)
+						local _iterator_1 = _iterable_1["@@iterator"](_iterable_1)
+						local _next_1 = _iterator_1.next
+						local _inside_1 = false
+						local _success_1, _exit_1, _value_1 = pcall(function()
+							while true do
+								_inside_1 = false
+								local _result_1 = _next_1(_iterator_1)
+								if _result_1.done then
+									return nil
+								end
+								_inside_1 = true
+								local b = _result_1.value
+								if b == 2 then
+									break
+								end
+								if a == at then
+									return "return", `{a} {b}`
+								end
+							end
+							return true
+						end)
+						if not _success_1 then
+							if _inside_1 then
+								pcall(_iterator_1["return"], _iterator_1)
+							end
+							error(_exit_1, 0)
+						end
+						if _exit_1 then
+							_iterator_1["return"](_iterator_1)
+							if _exit_1 == "return" then
+								return true, _value_1
+							end
+						end
+					end
+				end
+			end)
+			if not _success then
+				if _inside then
+					pcall(_iterator["return"], _iterator)
+				end
+				error(_exit, 0)
+			end
+			if _exit then
+				_iterator["return"](_iterator)
+				return _value
+			end
+		end
+		return "end"
+	end
+	return table.concat({ run(1), run(2), run(9) }, ",")
+end)
+show("in a `try` in a loop", function()
+	local run = function(how)
+		do
+			local _iterable = Closes.new(how, 2)
+			local _iterator = _iterable["@@iterator"](_iterable)
+			local _next = _iterator.next
+			local _inside = false
+			local _success, _exit, _value = pcall(function()
+				while true do
+					_inside = false
+					local _result = _next(_iterator)
+					if _result.done then
+						return nil
+					end
+					_inside = true
+					local a = _result.value
+					local _success_1, _left, _value_1 = pcall(function()
+						do
+							local _iterable_1 = Closes.new(`{how} inner`, 2)
+							local _iterator_1 = _iterable_1["@@iterator"](_iterable_1)
+							local _next_1 = _iterator_1.next
+							local _inside_1 = false
+							local _success_2, _exit_1, _value_2 = pcall(function()
+								while true do
+									_inside_1 = false
+									local _result_1 = _next_1(_iterator_1)
+									if _result_1.done then
+										return nil
+									end
+									_inside_1 = true
+									local b = _result_1.value
+									if how == "return" then
+										return "return", `{a} {b}`
+									end
+									if how == "nothing" then
+										return "return"
+									end
+									break
+								end
+								return true
+							end)
+							if not _success_2 then
+								if _inside_1 then
+									pcall(_iterator_1["return"], _iterator_1)
+								end
+								error(_exit_1, 0)
+							end
+							if _exit_1 then
+								_iterator_1["return"](_iterator_1)
+								if _exit_1 == "return" then
+									return true, _value_2
+								end
+							end
+						end
+					end)
+					table.insert(said, "finally")
+					if not _success_1 then
+						error(_left, 0)
+					elseif _left then
+						return true, _value_1
+					end
+				end
+			end)
+			if not _success then
+				if _inside then
+					pcall(_iterator["return"], _iterator)
+				end
+				error(_exit, 0)
+			end
+			if _exit then
+				_iterator["return"](_iterator)
+				return _value
+			end
+		end
+		return "end"
+	end
+	local _exp = run("return")
+	local _condition = run("nothing")
+	if _condition == nil then
+		_condition = "-"
+	end
+	return `{_exp},{_condition},{run("break")}`
+end)
+show("several values through a `try`", function()
+	local run = function()
+		local _success, _left, _value = pcall(function()
+			do
+				local _iterable = Closes.new("a", 4)
+				local _iterator = _iterable["@@iterator"](_iterable)
+				local _next = _iterator.next
+				local _inside = false
+				local _success_1, _exit, _value_1 = pcall(function()
+					while true do
+						_inside = false
+						local _result = _next(_iterator)
+						if _result.done then
+							return nil
+						end
+						_inside = true
+						local n = _result.value
+						local _success_2, _left_1, _value_2 = pcall(function()
+							return true, table.pack(n, nil, "last")
+						end)
+						table.insert(said, "inner finally")
+						if not _success_2 then
+							error(_left_1, 0)
+						elseif _left_1 then
+							return true, _value_2
+						end
+					end
+				end)
+				if not _success_1 then
+					if _inside then
+						pcall(_iterator["return"], _iterator)
+					end
+					error(_exit, 0)
+				end
+				if _exit then
+					_iterator["return"](_iterator)
+					return true, _value_1
+				end
+			end
+		end)
+		table.insert(said, "outer finally")
+		if not _success then
+			error(_left, 0)
+		elseif _left then
+			return unpack(_value, 1, _value.n)
+		end
+		return 0, nil, ""
+	end
+	local first, _, last = run()
+	return `{first} {last}`
 end)
 show("functions that keep the value", function()
 	local kept = {}
@@ -1453,16 +1664,16 @@ show("behind a type without a `return`, returned from", function()
 					_inside = true
 					local n = _result.value
 					if n == to then
-						return TS.TRY_RETURN, table.pack(n * 10)
+						return true, n * 10
 					end
 				end
 			end
-			local _success, _exit, _returns
+			local _success, _exit, _value
 			if _iterator["return"] == nil then
 				_success = true
-				_exit, _returns = _loop()
+				_exit, _value = _loop()
 			else
-				_success, _exit, _returns = pcall(_loop)
+				_success, _exit, _value = pcall(_loop)
 			end
 			if not _success then
 				if _inside then
@@ -1475,7 +1686,7 @@ show("behind a type without a `return`, returned from", function()
 				if _close ~= nil then
 					_close(_iterator)
 				end
-				return unpack(_returns, 1, _returns.n)
+				return _value
 			end
 		end
 		return 0
@@ -1578,7 +1789,7 @@ show("a type parameter", function()
 			local _iterator = from["@@iterator"](from)
 			local _next = _iterator.next
 			local _inside = false
-			local _success, _exit, _returns = pcall(function()
+			local _success, _exit, _value = pcall(function()
 				while true do
 					_inside = false
 					local _result = _next(_iterator)
@@ -1588,7 +1799,7 @@ show("a type parameter", function()
 					_inside = true
 					local n = _result.value
 					if n == 2 then
-						return TS.TRY_RETURN, table.pack(n)
+						return true, n
 					end
 				end
 			end)
@@ -1600,7 +1811,7 @@ show("a type parameter", function()
 			end
 			if _exit then
 				_iterator["return"](_iterator)
-				return unpack(_returns, 1, _returns.n)
+				return _value
 			end
 		end
 		return 0
@@ -1865,7 +2076,7 @@ local early = (function()
 		local _iterator = _iterable["@@iterator"](_iterable)
 		local _next = _iterator.next
 		local _inside = false
-		local _success, _exit, _returns = pcall(function()
+		local _success, _exit, _value = pcall(function()
 			while true do
 				_inside = false
 				local _result = _next(_iterator)
@@ -1875,7 +2086,7 @@ local early = (function()
 				_inside = true
 				local n = _result.value
 				if n == 2 then
-					return TS.TRY_RETURN, table.pack(n)
+					return true, n
 				end
 			end
 		end)
@@ -1887,7 +2098,7 @@ local early = (function()
 		end
 		if _exit then
 			_iterator["return"](_iterator)
-			return unpack(_returns, 1, _returns.n)
+			return _value
 		end
 	end
 	return 0
@@ -1946,7 +2157,7 @@ local waits = TS.async(function(from, how)
 					break
 				end
 				if n == 3 and how == "return" then
-					return TS.TRY_RETURN, table.pack(`returned {sum}`)
+					return "return", `returned {sum}`
 				end
 				if n == 3 and how == "throw" then
 					error({
@@ -1958,12 +2169,12 @@ local waits = TS.async(function(from, how)
 			end
 			return true
 		end
-		local _success, _exit, _returns
+		local _success, _exit, _value
 		if _iterator["return"] == nil then
 			_success = true
-			_exit, _returns = _loop()
+			_exit, _value = _loop()
 		else
-			_success, _exit, _returns = pcall(_loop)
+			_success, _exit, _value = pcall(_loop)
 		end
 		if not _success then
 			if _inside then
@@ -1976,8 +2187,8 @@ local waits = TS.async(function(from, how)
 			if _close ~= nil then
 				_close(_iterator)
 			end
-			if _returns then
-				return unpack(_returns, 1, _returns.n)
+			if _exit == "return" then
+				return _value
 			end
 		end
 	end
@@ -1988,11 +2199,13 @@ local waiting = TS.async(function()
 		for _1, from in { Closes.new(how, 4), Count.new(4) } do
 			said = {}
 			local got = ""
-			TS.try(function()
+			local _success, _error = pcall(function()
 				got = TS.await(waits(from, how))
-			end, function(e)
-				got = e.why
 			end)
+			if not _success then
+				local e = _error
+				got = e.why
+			end
 			print("the body waits", how, got, "|", table.concat(said, " "))
 		end
 	end
@@ -2416,16 +2629,16 @@ local function either(o, stop)
 				_inside = true
 				local n = _result_1.value
 				if n == stop then
-					return TS.TRY_RETURN, table.pack(`stopped at {n}`)
+					return true, `stopped at {n}`
 				end
 			end
 		end
-		local _success, _exit, _returns
+		local _success, _exit, _value_1
 		if _iterator_5["return"] == nil then
 			_success = true
-			_exit, _returns = _loop()
+			_exit, _value_1 = _loop()
 		else
-			_success, _exit, _returns = pcall(_loop)
+			_success, _exit, _value_1 = pcall(_loop)
 		end
 		if not _success then
 			if _inside then
@@ -2438,7 +2651,7 @@ local function either(o, stop)
 			if _close ~= nil then
 				_close()
 			end
-			return unpack(_returns, 1, _returns.n)
+			return _value_1
 		end
 	end
 	return "went on"
