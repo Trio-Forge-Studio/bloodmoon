@@ -114,7 +114,7 @@ export function pick(n: number) {
 	return "out";
 }
 // Functions inside the block keep their own `return`
-export function closures() {
+export function closures(broken?: boolean) {
 	try {
 		const f = (x: number) => {
 			if (x > 1) return x;
@@ -127,6 +127,7 @@ export function closures() {
 				return 1;
 			}
 		};
+		if (broken) error("broken", 0);
 		print(f(1) + g());
 	} catch (e) {
 		const h = () => e;

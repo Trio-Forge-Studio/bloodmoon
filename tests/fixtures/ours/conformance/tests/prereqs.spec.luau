@@ -410,7 +410,7 @@ return function()
 		local failures = { failure }
 		local remaining = {}
 		local function read(enabled)
-			local _exitType, _returns = TS.try(function()
+			local _success, _left, _value = pcall(function()
 				if enabled then
 					-- ▼ Array.pop ▼
 					local _length = #values
@@ -422,7 +422,7 @@ return function()
 					local _result_1 = values[_length_1]
 					values[_length_1] = nil
 					-- ▲ Array.pop ▲
-					return TS.TRY_RETURN, table.pack(_result, _result_1)
+					return true, table.pack(_result, _result_1)
 				end
 				-- ▼ Array.pop ▼
 				local _length = #failures
@@ -430,19 +430,23 @@ return function()
 				failures[_length] = nil
 				-- ▲ Array.pop ▲
 				error(_result)
-			end, function(error)
-				expect(error).to.equal(failure)
-				-- ▼ Array.pop ▼
-				local _length = #values
-				local _result = values[_length]
-				values[_length] = nil
-				-- ▲ Array.pop ▲
-				return TS.TRY_RETURN, table.pack(0, _result)
-			end, function()
-				table.insert(remaining, #values)
 			end)
-			if _exitType then
-				return unpack(_returns, 1, _returns.n)
+			if not _success then
+				_success, _left, _value = pcall(function(error)
+					expect(error).to.equal(failure)
+					-- ▼ Array.pop ▼
+					local _length = #values
+					local _result = values[_length]
+					values[_length] = nil
+					-- ▲ Array.pop ▲
+					return true, table.pack(0, _result)
+				end, _left)
+			end
+			table.insert(remaining, #values)
+			if not _success then
+				error(_left, 0)
+			elseif _left then
+				return unpack(_value, 1, _value.n)
 			end
 		end
 		local first = { read(true) }
@@ -518,21 +522,21 @@ return function()
 				return self:constructor(...) or self
 			end
 			function Example:constructor(other)
+				if other == nil then
+					-- ▼ Array.pop ▼
+					local _length = #values
+					local _result = values[_length]
+					values[_length] = nil
+					-- ▲ Array.pop ▲
+					other = _result
+				end
+				self.other = other
 				-- ▼ Array.pop ▼
 				local _length = #values
 				local _result = values[_length]
 				values[_length] = nil
 				-- ▲ Array.pop ▲
 				self.value = _result
-				if other == nil then
-					-- ▼ Array.pop ▼
-					local _length_1 = #values
-					local _result_1 = values[_length_1]
-					values[_length_1] = nil
-					-- ▲ Array.pop ▲
-					other = _result_1
-				end
-				self.other = other
 			end
 		end
 		expect(#values).to.equal(3)

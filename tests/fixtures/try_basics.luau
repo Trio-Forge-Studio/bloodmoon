@@ -1,126 +1,141 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Plain blocks
-TS.try(function()
+local _success = pcall(function()
 	print("a")
-end, function()
+end)
+if not _success then
 	print("b")
-end)
-TS.try(function()
-	print("a")
-end, function(e)
-	print(e)
-	e = 1
-	print(e)
-end, function()
-	print("done")
-end)
-local function fails()
-	TS.try(function()
-		error("x")
-	end, nil, function()
-		print("cleanup")
-	end)
 end
-TS.try(function()
+local _success_1, _error = pcall(function()
+	print("a")
+end)
+if not _success_1 then
+	_success_1, _error = pcall(function(e)
+		print(e)
+		e = 1
+		print(e)
+	end, _error)
+end
+print("done")
+if not _success_1 then
+	error(_error, 0)
+end
+local function fails()
+	local _success_2, _error_1 = pcall(function()
+		error("x")
+	end)
+	print("cleanup")
+	if not _success_2 then
+		error(_error_1, 0)
+	end
+end
+local _success_2 = pcall(function()
 	fails()
-end, function(e)
+end)
+if not _success_2 then
 	print("failed")
-end)
-TS.try(function()
+end
+local _success_3 = pcall(function()
 	-- only a comment
-end, function()
-	-- nothing to do
 end)
-TS.try(function() end, function(err) end)
+if not _success_3 then
+	-- nothing to do
+end
+pcall(function() end)
 -- Values that cross the blocks
 local count = 0
-TS.try(function()
+local _success_4, _error_1 = pcall(function()
 	count += 1
 	local inner = count + 1
 	print(inner)
 	error("oops")
-end, function(e)
+end)
+if not _success_4 then
+	local e = _error_1
 	if type(e) == "string" then
 		print(#e, e)
 	else
 		error(e)
 	end
-end)
+end
 -- Return
 local function parse(s)
-	local _exitType, _returns = TS.try(function()
+	local _success_5, _left, _value = pcall(function()
 		local n = tonumber(s)
 		if n == nil then
 			error("not a number")
 		end
-		return TS.TRY_RETURN, table.pack(n)
-	end, function(e)
-		return TS.TRY_RETURN, table.pack(nil)
+		return true, n
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success_5 then
+		return nil
+	elseif _left then
+		return _value
 	end
 end
 local function nothing(b)
-	local _exitType, _returns = TS.try(function()
+	local _success_5, _left = pcall(function()
 		if b then
-			return TS.TRY_RETURN, table.pack(nil)
+			return true
 		end
 		print("on")
-	end, function()
-		return TS.TRY_RETURN, table.pack(nil)
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success_5 then
+		return nil
+	elseif _left then
+		return nil
 	end
 	print("after")
 end
 local function last(b)
-	local _exitType, _returns = TS.try(function()
+	local _success_5, _left, _value = pcall(function()
 		if b then
 			error("bad")
 		end
-		return TS.TRY_RETURN, table.pack("try")
-	end, function()
-		return TS.TRY_RETURN, table.pack("catch")
-	end, function()
-		print("finally")
+		return true, "try"
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success_5 then
+		_success_5, _left, _value = pcall(function()
+			return true, "catch"
+		end)
+	end
+	print("finally")
+	if not _success_5 then
+		error(_left, 0)
+	elseif _left then
+		return _value
 	end
 end
 local function overrides()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(1)
-	end, nil, function()
-		return TS.TRY_RETURN, table.pack(2)
+	local _success_5, _left, _value = pcall(function()
+		return true, 1
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
-	end
+	return 2
 end
 -- A statement needed first
 local function order(xs)
 	local i = 0
-	local _exitType, _returns = TS.try(function()
+	local _success_5, _left, _value = pcall(function()
+		if #xs == 0 then
+			error("empty", 0)
+		end
 		local _original = i
 		i += 1
 		local _exp = xs[_original + 1]
 		local _original_1 = i
 		i += 1
-		return TS.TRY_RETURN, table.pack(_exp + xs[_original_1 + 1])
-	end, function(e)
+		return true, _exp + xs[_original_1 + 1]
+	end)
+	if not _success_5 then
+		local e = _left
 		local _original = i
 		i += 1
 		print(e, _original, i)
 		local _original_1 = i
 		i += 1
-		return TS.TRY_RETURN, table.pack(_original_1)
-	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+		return _original_1
+	elseif _left then
+		return _value
 	end
 end
 return {
