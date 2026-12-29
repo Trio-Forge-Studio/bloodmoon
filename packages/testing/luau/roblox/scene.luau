@@ -125,6 +125,9 @@ return function(parts: any): any
 	local changed: { any } = {}
 	local is_changed: { [any]: boolean } = {}
 	local moved: { any } = {}
+	-- What nobody can say of an object, and with it of all in its screen: the size of a screen, or a value that a place file has for a
+	-- property and that is not known here, with the error that reading it raises.
+	local unknown: { [any]: { why: string?, thrown: any } } = {}
 	-- Something above a root may have moved.
 	local is_unsure = false
 	-- Something was worked out anew since those who listen were last looked after.
@@ -136,7 +139,7 @@ return function(parts: any): any
 	local function reset()
 		scene, answers = nil, nil :: any
 		ids, objects, kinds, count, free, roots = {}, {}, {}, 0, {}, {}
-		changed, is_changed, moved, is_unsure, size = {}, {}, {}, false, 0
+		changed, is_changed, moved, unknown, is_unsure, size = {}, {}, {}, {}, false, 0
 	end
 	reset()
 
@@ -204,23 +207,26 @@ return function(parts: any): any
 		end
 	end
 
-	-- The place and the size of what is not in another object: x, y, width, height.
-	local function screen(object: any): (number, number, number, number)
+	-- The place and the size of what is not in another object: x, y, width, height. Or why these are not known.
+	local function screen(object: any): (number, number, number, number, string?)
 		local class = object.ClassName
 		if class == "SurfaceGui" then
 			if object.SizingMode.Name ~= "FixedSize" then
-				missing.raise("The size of a SurfaceGui with PixelsPerStud", nil, 0)
+				return 0, 0, 0, 0, "it is a SurfaceGui with PixelsPerStud"
 			end
 			return 0, 0, object.CanvasSize.X, object.CanvasSize.Y
 		elseif class == "BillboardGui" then
 			local wanted = object.Size
 			if wanted.X.Scale ~= 0 or wanted.Y.Scale ~= 0 then
-				missing.raise("The size of a BillboardGui whose Size has a scale", "nothing looks at the world", 0)
+				return 0, 0, 0, 0, "it is a BillboardGui whose Size has a scale, and nothing looks at the world"
 			end
 			return 0, 0, wanted.X.Offset, wanted.Y.Offset
 		end
 		local window = parts.window
 		local insets = if class == "ScreenGui" then object.ScreenInsets.Name else "None"
+		if insets == "CoreUISafeInsets" and instances.get(object, "IgnoreGuiInset") == true then
+			insets = "DeviceSafeInsets"
+		end
 		if insets == "TopbarSafeInsets" then
 			return BUTTONS, -TOPBAR, window.X - BUTTONS, TOPBAR
 		elseif insets ~= "None" and insets ~= "DeviceSafeInsets" then
@@ -229,11 +235,14 @@ return function(parts: any): any
 		return 0, -TOPBAR, window.X, window.Y
 	end
 
-	local function tell(object: any, id: number)
+	local function tell_all(object: any, id: number)
 		local is = kinds[id]
 		text(id, 0, object.Name)
 		if is == ROOT then
-			local x, y, width, height = screen(object)
+			local x, y, width, height, why = screen(object)
+			if why then
+				unknown[object] = { why = why }
+			end
 			head(2, 0, 4, id)
 			number(x)
 			number(y)
@@ -261,7 +270,23 @@ return function(parts: any): any
 		end
 	end
 
+	local function tell(object: any, id: number)
+		local from = size
+		unknown[object] = nil
+		local ok, thrown = pcall(tell_all, object, id)
+		if not ok then
+			size = from
+			unknown[object] = { thrown = thrown }
+		end
+	end
+
 	local function add(object: any, above: number)
+		-- It moved into one that is new here.
+		if ids[object] then
+			put(ids[object], above)
+			roots[object] = nil
+			return
+		end
 		local class = object.ClassName
 		local is = of_class[class]
 		if not is then
@@ -297,7 +322,7 @@ return function(parts: any): any
 		if not id then
 			return
 		end
-		ids[object], objects[id], kinds[id], roots[object] = nil, nil, nil, nil
+		ids[object], objects[id], kinds[id], roots[object], unknown[object] = nil, nil, nil, nil, nil
 		head(5, 0, 0, id)
 		table.insert(free, id)
 		for _, child in instances.children(object) do
@@ -334,6 +359,12 @@ return function(parts: any): any
 		for at, object in moved do
 			last[object] = at
 		end
+		-- Two may have changed places. Without the old ties no order of the new ones makes a circle.
+		for object in last do
+			if ids[object] then
+				put(ids[object], NOBODY)
+			end
+		end
 		for at, object in moved do
 			if last[object] ~= at then
 				continue
@@ -361,7 +392,6 @@ return function(parts: any): any
 	-- Has the scene know this object, and everything worked out.
 	local function solve(object: any): number
 		scene = scene or engine.open()
-		-- Reading a property may raise, when a place file has a value there that we do not know.
 		local ok, why = pcall(function()
 			tell_changes()
 			if not ids[object] then
@@ -382,7 +412,18 @@ return function(parts: any): any
 	local function read(object: any, name: string, level: number): any
 		local about = all[name]
 		local at = solve(object) * ANSWER
-		local doubt = if about.is_text then 16 else 14
+		if next(unknown) then
+			local root = top(object)
+			for one, about_it in unknown do
+				if top(one) ~= root then
+					continue
+				elseif about_it.thrown then
+					error(about_it.thrown, 0)
+				end
+				missing.raise(`This {name}`, if root == object then about_it.why else `{root:GetFullName()}: {about_it.why}`, level + 1)
+			end
+		end
+		local doubt = if about.is_inner then 16 else 14
 		local why = buffer.readf64(answers, at + doubt * 8)
 		if why ~= 0 then
 			local cause = objects[buffer.readf64(answers, at + doubt * 8 + 8)] or object

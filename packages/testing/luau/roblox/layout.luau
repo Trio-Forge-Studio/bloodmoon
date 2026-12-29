@@ -11,22 +11,22 @@ local kind = require("./kind")
 local vectors = require("./vector")
 
 -- What follows from the layout, and where in an answer it is: a Vector2 from there on, a number or a boolean.
-local FOLLOWS: { [string]: { [string]: { at: number, kind: "pair" | "number" | "boolean", is_text: boolean? } } } = {
+local FOLLOWS: { [string]: { [string]: { at: number, kind: "pair" | "number" | "boolean", is_inner: boolean? } } } = {
 	GuiBase2d = {
 		AbsolutePosition = { at = 0, kind = "pair" },
 		AbsoluteSize = { at = 2, kind = "pair" },
 		AbsoluteRotation = { at = 4, kind = "number" },
 	},
 	ScrollingFrame = {
-		AbsoluteCanvasSize = { at = 8, kind = "pair" },
-		AbsoluteWindowSize = { at = 10, kind = "pair" },
+		AbsoluteCanvasSize = { at = 8, kind = "pair", is_inner = true },
+		AbsoluteWindowSize = { at = 10, kind = "pair", is_inner = true },
 	},
 	UIGridStyleLayout = { AbsoluteContentSize = { at = 12, kind = "pair" } },
 }
 for _, class in { "TextLabel", "TextButton", "TextBox" } do
 	FOLLOWS[class] = {
-		TextBounds = { at = 5, kind = "pair", is_text = true },
-		TextFits = { at = 7, kind = "boolean", is_text = true },
+		TextBounds = { at = 5, kind = "pair", is_inner = true },
+		TextFits = { at = 7, kind = "boolean", is_inner = true },
 	}
 end
 

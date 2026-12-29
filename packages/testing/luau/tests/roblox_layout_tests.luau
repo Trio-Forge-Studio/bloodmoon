@@ -220,6 +220,59 @@ tests["two players with an interface each"] = function()
 	same(all.wait_for(function() return true end, 1), "done")
 end
 
+tests["an object that moves into one that is new, and two that change places"] = function()
+	local all, make, frame = begin()
+	local env = all.env
+	local off = env.UDim2.fromOffset
+	local layout = make("UIListLayout", {}, frame)
+	local a = make("Frame", { Size = off(30, 20) }, frame)
+	same(layout.AbsoluteContentSize, env.Vector2.new(30, 20))
+	local b = make("Frame", { Size = off(100, 50) }, frame)
+	a.Parent = b
+	same(layout.AbsoluteContentSize, env.Vector2.new(100, 50))
+	a:Destroy()
+	same(layout.AbsoluteContentSize, env.Vector2.new(100, 50))
+	local c = make("Frame", { Size = env.UDim2.fromScale(1, 1) }, b)
+	same(size(c), "100x50")
+	b.Parent = nil
+	c.Parent = frame
+	b.Parent = c
+	same(size(c), "200x100")
+	same(size(b), "100x50")
+end
+
+tests["IgnoreGuiInset gives a screen the whole window"] = function()
+	local _, _, frame = begin()
+	local screen = frame.Parent
+	same(size(screen), "1280x662")
+	screen.IgnoreGuiInset = true
+	same(size(screen), "1280x720")
+	same(screen.AbsolutePosition.Y, -58)
+end
+
+tests["a size that nobody can say keeps no other from being told"] = function()
+	local all, make, frame = begin()
+	local env, seen = all.env, {}
+	local board = make("BillboardGui", { Size = env.UDim2.fromScale(1, 1) }, nil)
+	local on_board = make("Frame", { Size = env.UDim2.fromOffset(5, 5) }, board)
+	frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		table.insert(seen, size(frame))
+	end)
+	for _, object in { board, on_board } do
+		assert(string.find(refused(function()
+			return object.AbsoluteSize
+		end), "a BillboardGui whose Size has a scale", 1, true))
+	end
+	same(help.run(all, function()
+		frame.Size = env.UDim2.fromOffset(60, 50)
+		env.task.wait()
+		list(seen, "60x50")
+	end), "done")
+	board.Size = env.UDim2.fromOffset(60, 50)
+	same(size(board), "60x50")
+	same(size(on_board), "5x5")
+end
+
 tests["a canvas is scrolled no further than it goes"] = function()
 	local all, make, frame = begin()
 	local env = all.env

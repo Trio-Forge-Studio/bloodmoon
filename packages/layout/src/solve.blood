@@ -39,7 +39,7 @@ priv fn Scene.solve_top(mut s: Scene, mut f: Fonts, i: u64) {
 
 fn Scene.scale_of(s: Scene, i: u64, above: f64) -> f64 {
     let .Some(k) = s.part(i, SCALING) else { return above }
-    above * s.at(k, SCALE)
+    finite(above * s.at(k, SCALE))
 }
 
 /// What the border and the padding of an object take from each side.
@@ -97,14 +97,15 @@ fn Scene.size(mut s: Scene, mut f: Fonts, i: u64, room: Size, above: f64, most: 
 
 priv fn Scene.work_out(mut s: Scene, mut f: Fonts, i: u64, room: Size, above: f64, most: Size) -> Sized {
     let scale = s.scale_of(i, above)
-    let own = if above == 0.0 { 1.0 } else { scale / above }
+    let own = if above == 0.0 { 1.0 } else { finite(scale / above) }
     let kind = s.at(i, SIZE_CONSTRAINT)
     let rw = if kind == 2.0 { room.h } else { room.w }
     let rh = if kind == 1.0 { room.w } else { room.h }
-    let size = Size { w: s.at(i, SIZE) * rw * own + s.at(i, SIZE + 1) * scale, h: s.at(i, SIZE + 2) * rh * own + s.at(i, SIZE + 3) * scale }
+    let size = Size { w: finite(s.at(i, SIZE) * rw * own + s.at(i, SIZE + 1) * scale), h: finite(s.at(i, SIZE + 2) * rh * own + s.at(i, SIZE + 3) * scale) }
     // Outside a screen nothing grows with what it holds.
     if s.at(i, AUTOMATIC_SIZE) != 0.0 && !s.is_loose { return s.grown(mut f, i, s.held(i, size, scale), scale, s.at(i, AUTOMATIC_SIZE), most) }
     let held = s.limited(i, size, room, scale)
+    held = Size { w: finite(held.w), h: finite(held.h) }
     Sized { size: held, inner: held }
 }
 
@@ -144,6 +145,7 @@ fn Scene.grown(mut s: Scene, mut f: Fonts, i: u64, from: Size, scale: f64, auto:
     let high = auto != 1.0
     let (first, d) = s.content(mut f, i, from, scale, wide, high, most, true)
     let inner = Size { w: if wide { std.num.max(from.w, first.w) } else { from.w }, h: if high { std.num.max(from.h, first.h) } else { from.h } }
+    inner = Size { w: finite(inner.w), h: finite(inner.h) }
     let (all, more) = s.content(mut f, i, inner, scale, wide, high, most, false)
     let is_grid = s.layout_of(i) is .Some(k) && s.kinds[k] == GRID
     let size = if is_grid { inner } else { Size { w: if wide { std.num.max(from.w, all.w) } else { from.w }, h: if high { std.num.max(from.h, all.h) } else { from.h } } }
@@ -155,7 +157,7 @@ fn Scene.grown(mut s: Scene, mut f: Fonts, i: u64, from: Size, scale: f64, auto:
             if s.is(one, VISIBLE) && ((wide && size.w == 0.0 && s.at(one, SIZE) != 0.0) || (high && size.h == 0.0 && s.at(one, SIZE + 2) != 0.0)) { doubt = or(doubt, Doubt { why: CIRCLE, whose: i.to_u32() }) }
         }
     }
-    Sized { size, inner, doubt }
+    Sized { size: Size { w: finite(size.w), h: finite(size.h) }, inner, doubt }
 }
 
 /// The room that a text has. On a side that grows it is that of the parent, or what a constraint leaves of it.
@@ -269,7 +271,8 @@ priv fn Scene.place_inside(mut s: Scene, mut f: Fonts, i: u64, at: Rect, inner: 
     if s.kinds[i] == SCROLL {
         let (canvas, d) = s.canvas(mut f, i, at, scale)
         doubt = or(doubt, d)
-        s.found[i].doubt = doubt
+        // The frame itself is as large as it is, whatever its canvas is.
+        s.found[i].text_doubt = doubt
         let window = s.found[i].window
         box.w = std.num.max(0.0, canvas.w - p.l - p.r)
         box.h = std.num.max(0.0, canvas.h - p.t - p.b)
