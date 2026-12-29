@@ -144,15 +144,14 @@ local function broken(way)
 			coroutine.yield(n)
 		end)
 	end
-	local _success, _left, _value = pcall(function()
+	local _exitType, _returns = TS.try(function()
 		local made = once()
-		return true, `made {made.next().value}`
+		return TS.TRY_RETURN, table.pack(`made {made.next().value}`)
+	end, function(e)
+		return TS.TRY_RETURN, table.pack(`thrown {e[1]}`)
 	end)
-	if not _success then
-		local e = _left
-		return `thrown {e[1]}`
-	elseif _left then
-		return _value
+	if _exitType then
+		return unpack(_returns, 1, _returns.n)
 	end
 end
 -- Nobody can see when these run.
