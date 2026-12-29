@@ -55,8 +55,9 @@ line, sorted by name, with a comment of one line before it. What fits none of th
 | `X: T;` | 3,120 |
 | `readonly X: T;` | 560 |
 | `X(a: T, b?: T): T;` | 1,780 |
-| `X<T extends Y>(a: T): T;` | 18 |
+| `X<T extends Y>(a: T): T;` | 33 |
 | `readonly X: RBXScriptSignal<(a: T) => void>;` | 400 |
 | `X: (a: T) => T;` | 12 |
 | `new (a: T): X;`, `readonly X: (a: T) => X;` | 110 |
 | `declare const X: XConstructor;` | 39 |
+| `type BrickColorName = "White" \| …;` | 1 |
