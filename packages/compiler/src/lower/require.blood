@@ -1,0 +1,124 @@
+namespace lower
+
+// How a file of a game or a model loads a module of its own project: by a plain `require` of the instance. Packages come
+// through the runtime library, as ever, which also waits for each step of the way. A plain `require` does not: a client
+// script waits for the game once, before its first one.
+
+/// What the plain requires of a file are like. See [[Place.plain]].
+pub struct PlainRequires {
+    /// The modules, by name, that are the project's own.
+    pub own: Set<str> = Set.new()
+    /// Whether each step has to wait: the file may run before the game has loaded.
+    pub waits_each: bool = false
+    /// Whether it is a client script, which waits for the game before its first `require`.
+    pub waits_first: bool = false
+}
+
+/// What the file being lowered has asked for so far.
+pub struct Required {
+    /// Whether it has a plain `require`.
+    is_used: bool = false
+    /// The services it has a local for, in the order it asked for them.
+    services: Vec<str> = []
+}
+
+/// What Roblox has as members of the instances that modules of a project lie in: of every instance, of a script, which is
+/// what a folder with an `index` file becomes, and of the services a game has code in. A dot gives the member and not a
+/// child of the same name.
+const MEMBERS: [str; 76] = [
+    "AddTag", "Archivable", "Capabilities", "ClassName", "ClearAllChildren", "Clone", "Destroy", "FindFirstAncestor",
+    "FindFirstAncestorOfClass", "FindFirstAncestorWhichIsA", "FindFirstChild", "FindFirstChildOfClass",
+    "FindFirstChildWhichIsA", "FindFirstDescendant", "GetActor", "GetAttribute", "GetAttributeChangedSignal",
+    "GetAttributes", "GetChildren", "GetDebugId", "GetDescendants", "GetFullName", "GetPropertyChangedSignal",
+    "GetStyled", "GetTags", "HasTag", "IsA", "IsAncestorOf", "IsDescendantOf", "IsPropertyModified", "Name", "Parent",
+    "QueryDescendants", "Remove", "RemoveTag", "ResetPropertyToDefault", "RobloxLocked", "Sandboxed", "SetAttribute",
+    "UniqueId", "WaitForChild", "AncestryChanged", "AttributeChanged", "Changed", "ChildAdded", "ChildRemoved",
+    "DescendantAdded", "DescendantRemoving", "Destroying", "archivable", "className", "childAdded", "children", "clone",
+    "destroy", "findFirstChild", "getChildren", "isA", "isDescendantOf", "remove",
+    // Scripts.
+    "Disabled", "Enabled", "GetHash", "LinkedSource", "RunContext", "Source",
+    // Services.
+    "LoadStringEnabled", "IsFinishedReplicating", "RemoveDefaultLoadingScreen", "IsDefaultLoadingGuiRemoved",
+    "SetDefaultLoadingGuiRemoved", "DefaultLoadingGuiRemoved", "FinishedReplicating", "RemoveDefaultLoadingGuiSignal",
+    "ResetPlayerGuiOnSpawn", "ScreenOrientation"
+]
+
+priv fn is_member(name: str) -> bool {
+    for member in MEMBERS {
+        if name == member { return true }
+    }
+    false
+}
+
+/// `require(...)` for the module `spec` names, when it is one of the project's own.
+pub fn Lower.require_own(mut l: Lower, a: syntax.Ast, spec: u32, lazy: bool) -> Option<luau.Expr> {
+    if !l.place.plain.own.contains(a.spec_text(spec)) { return .None }
+    let parts = l.import_parts(a, spec, lazy)
+    if parts.len() == 0 { return .Some(.None) }
+    l.required.is_used = true
+    let at = parts[0].clone()
+    let waits = l.place.plain.waits_each
+    if service_of(at) is .Some(service) {
+        // With streaming, what is in Workspace comes after the game has loaded.
+        if service == "Workspace" { waits = true }
+        at = l.service_local(a, a.file_of(spec), service)
+    }
+    for i in 1..parts.len() { at = child(move at, parts[i].clone(), waits) }
+    .Some(luau.call(luau.name("require"), [move at]))
+}
+
+/// The name in `game:GetService("name")`.
+priv fn service_of(e: luau.Expr) -> Option<str> {
+    let .Method { name, args, .. } = e else { return .None }
+    if name != "GetService" || args.len() != 1 { return .None }
+    let .Str { text, .. } = args[0] else { return .None }
+    .Some(text.clone())
+}
+
+/// The way from `base` to its child that the text `part` names.
+priv fn child(move base: luau.Expr, move part: luau.Expr, waits: bool) -> luau.Expr {
+    let .Str { text, .. } = part else { return luau.index(move base, move part) }
+    if waits { return look(move base, "WaitForChild", text) }
+    if !luau.is_name(text) { return luau.index(move base, luau.string(text)) }
+    if is_member(text) { return look(move base, "FindFirstChild", text) }
+    luau.prop(move base, text)
+}
+
+priv fn look(move base: luau.Expr, method: str, name: str) -> luau.Expr {
+    .Method { base: Box.new(luau.indexable(move base)), name: method.clone(), args: [luau.string(name)] }
+}
+
+/// The local that holds the service `name`, or the call itself where the file has that word for something of its own.
+priv fn Lower.service_local(mut l: Lower, a: syntax.Ast, file: u64, name: str) -> luau.Expr {
+    if !luau.is_name(name) || has_word(a, file, name) { return get_service(name) }
+    if !l.required.services.contains(name) { l.required.services.push(name.clone()) }
+    luau.name(name)
+}
+
+/// What a client script does before anything else: nothing is sure to be there before the game has loaded.
+pub fn Lower.wait_for_game(l: Lower, mut out: Vec<luau.Stmt>) {
+    if !l.required.is_used || !l.place.plain.waits_first { return }
+    let loaded = luau.prop(luau.name("game"), "Loaded")
+    out.push(.If {
+        cond: luau.unary("not", look_up(luau.name("game"), "IsLoaded")),
+        yes: [.Call(look_up(move loaded, "Wait"))],
+        no: [],
+        chained: false,
+    })
+}
+
+priv fn look_up(move base: luau.Expr, method: str) -> luau.Expr { .Method { base: Box.new(move base), name: method.clone(), args: [] } }
+
+/// The locals of the services that the plain requires go through.
+pub fn Lower.service_locals(l: Lower, mut out: Vec<luau.Stmt>) {
+    for name in l.required.services { out.push(.Local { names: [luau.name(name)], values: [get_service(name)] }) }
+}
+
+priv fn child_of_s(name: str, waits: bool) -> str { luau.print([.Return([child(luau.name("s"), luau.string(name), waits)])]) }
+
+test "a child that is a member of its parent is looked for, and one that is no name is indexed" {
+    assert child_of_s("shop", false) == "return s.shop\n"
+    assert child_of_s("my-shop", false) == "return s[\"my-shop\"]\n"
+    assert child_of_s("Parent", false) == "return s:FindFirstChild(\"Parent\")\n"
+    assert child_of_s("shop", true) == "return s:WaitForChild(\"shop\")\n"
+}

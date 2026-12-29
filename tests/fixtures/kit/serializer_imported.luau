@@ -1,9 +1,10 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local serialization = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "bloodmoon", "serialization")
 local bloodmoon = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "bloodmoon")
 -- A serializer of another file: an error names the line that writes, and not one over there.
-local shared = TS.import(script, game:GetService("ReplicatedStorage"), "TS", "serializer").shared
+local shared = require(ReplicatedStorage.TS.serializer).shared
 local out = buffer.create(8)
 assert(shared.write(out, 0, {
 	n = 5,

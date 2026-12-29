@@ -160,6 +160,11 @@ lines before a line that is not indented, and keeps those that the wanted names 
 with nothing indented after one outside a function. Our own library's modules lie directly in that folder, which is
 `ReplicatedStorage.bloodmoon` in the game.
 
+### Imports
+
+`project/plain.blood` says which imports become a plain `require`, and how the file waits for it; `lower/require.blood`
+writes that. Everything else goes by `TS.import`, from `lower/modules.blood`.
+
 ### Several cores
 
 `packages/compiler/src/project/groups.blood` splits the files of a larger program into groups, and each group is

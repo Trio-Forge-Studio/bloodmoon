@@ -78,6 +78,14 @@ refuses every `import … from` and every `export` of a value. An option that is
 nothing. With `allowJs`, a project that has JavaScript is refused on Windows, as roblox-ts does there. So are `.mts` and
 `.cts` files, with or without it. On Linux and macOS roblox-ts builds such projects, and Bloodmoon does not: see "Not planned" below.
 
+In a game or a model, a file loads another file of the project by a plain `require` of the instance, `require(ReplicatedStorage.shared.shop)`
+or `require(script.Parent.shop)`. A client script waits for `game.Loaded` once, before its first one; a server script and a
+plugin never wait. A file in `ReplicatedFirst` waits at each step with `WaitForChild`, and so does every module outside the
+server's containers in a game that has code there, and every module in `Workspace`. Packages, and referenced projects that
+are packages, are loaded by `TS.import` of the runtime library, which also hands itself to them. A project that is a
+package imports its own files with `TS.import` as ever. Hand-written Luau of the project that takes the library from
+`_G[script]` gets none from a plain `require`.
+
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
 that change. `import("x").T` and `typeof import("x")` work as types. `declare global` in a module, or in one the program imports or refers to, adds to the names and
