@@ -195,11 +195,15 @@ priv fn Lower.match_key(mut l: Lower, a: syntax.Ast, key: u32, types: Vec<u32>) 
     let at = if a.nodes[key].data is .Computed(inner) { a.skip_down(inner) } else { key }
     if l.is_enum_read(a, at) { return .Some(l.expr(a, mut none, at)) }
     let name = ""
+    // With its escapes, as the program has it.
+    let written: Option<luau.Expr> = .None
     match a.nodes[at].data {
         .Ident(text) if at == key => { name = text.clone() }
-        .Str(_) | .TplText(_) => {
-            if l.expr(a, mut none, at) is .Str { text, .. } { name = text.clone() }
+        .Str(raw) => {
+            name = syntax.cooked(raw)
+            if name != raw { written = .Some(l.expr(a, mut none, at)) }
         }
+        .TplText(raw) => { name = syntax.cooked(raw) }
         .Num(_) | .Unary { op: .Minus, .. } => {
             if luau.literal_value(l.expr(a, mut none, at)) is .Some(n) { name = syntax.number_text(n) }
         }
@@ -223,7 +227,7 @@ priv fn Lower.match_key(mut l: Lower, a: syntax.Ast, key: u32, types: Vec<u32>) 
             _ => { if l.c.t.is_stringy(part) || l.c.t.kinds[part] is .Inter(_) { has_string = true } }
         }
     }
-    if has_string { ways.push(luau.string(name)) }
+    if has_string { ways.push(written ?? luau.string(syntax.without_halves(name))) }
     if has_number && number is .Some(n) { ways.push(luau.float(n)) }
     if ways.len() == 1 { return .Some(ways[0].clone()) }
     l.report(key, "Bloodmoon cannot tell which value the case `$name` of `match` is for")
