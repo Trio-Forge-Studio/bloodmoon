@@ -11,8 +11,8 @@ pub fn Lower.is_mixed_string(l: Lower, ty: u32) -> bool {
 }
 
 /// `text[index]`: the byte at `index`, or nothing when there is none. `ty` is the type of the
-/// index.
-pub fn Lower.string_index(mut l: Lower, mut out: Vec<luau.Stmt>, move text: luau.Expr, move index: Operand, ty: u32) -> luau.Expr {
+/// index, which stands at `node`.
+pub fn Lower.string_index(mut l: Lower, a: syntax.Ast, node: u32, mut out: Vec<luau.Stmt>, move text: luau.Expr, move index: Operand, ty: u32) -> luau.Expr {
     let spelled = l.c.t.kinds[ty] is .StrLit { .. }
     let literal = if l.c.t.kinds[ty] is .StrLit { value, .. } { Option.Some(syntax.number_value(value) ?? 0.5) } else { luau.literal_value(index.expr) }
     let p = l.plan([Operand { expr: move text }, move index])
@@ -30,14 +30,19 @@ pub fn Lower.string_index(mut l: Lower, mut out: Vec<luau.Stmt>, move text: luau
         // A key such as "0" is a number to TypeScript too.
         if l.maybe(ty, .Str) {
             let key = at.clone()
-            at = l.keep(mut body, luau.call(luau.name("tonumber"), [move at]), "index")
-            tests.push(luau.binary(at.clone(), "~=", .Nil))
+            let is_own = l.has_own(a, node, "tonumber")
+            if !is_own {
+                at = l.keep(mut body, luau.call(luau.name("tonumber"), [move at]), "index")
+                tests.push(luau.binary(at.clone(), "~=", .Nil))
+            }
             // Without a sign, zeros in front or an exponent.
             let digits = luau.binary(luau.lib_call("string", "match", [key.clone(), luau.string("^[1-9]%d*$")]), "~=", .Nil)
             let plain = luau.binary(luau.binary(key.clone(), "==", luau.string("0")), "or", move digits)
             if !l.always(ty, .Str, .None) {
-                plain = luau.binary(luau.binary(luau.call(luau.name("type"), [move key]), "==", luau.string("number")), "or", move plain)
+                plain = luau.binary(luau.binary(luau.call(luau.name("type"), [key.clone()]), "==", luau.string("number")), "or", move plain)
             }
+            // Luau counts with a text of digits as with a number.
+            if is_own { at = luau.binary(move key, "+", luau.number(0)) }
             tests.push(move plain)
         }
         tests.push(luau.binary(at.clone(), ">=", luau.number(0)))
@@ -45,6 +50,18 @@ pub fn Lower.string_index(mut l: Lower, mut out: Vec<luau.Stmt>, move text: luau
         result = byte_at(of, at, move tests)
     }
     l.settle(mut out, move p, move body, move result)
+}
+
+/// Whether the file of `node` has a variable `name` of its own, which hides Luau's where it is seen.
+priv fn Lower.has_own(l: Lower, a: syntax.Ast, node: u32, name: str) -> bool {
+    let file = a.file_of(node)
+    for id in a.files[file].first..a.files[file].root {
+        if a.nodes[id].data is .Ident(text) && text == name {
+            let sym = l.c.b.uses.lookup(id) ?? l.c.b.of[id]
+            if sym != check.NO_SYM && !l.c.b.syms[sym].lib { return true }
+        }
+    }
+    false
 }
 
 priv fn byte_at(of: luau.Expr, at: luau.Expr, move tests: Vec<luau.Expr>) -> luau.Expr {

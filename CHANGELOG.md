@@ -8,6 +8,12 @@
 
 ### Changed
 
+- **A map, a set or a list that hides in another type can't be spread into an object any more.** `{ ...scores }` was an error for a `Map`, but
+  not for `T extends Map<string, number>`, `{ kind: string } & Map<string, number>` or an interface that extends a `Map`. Then every entry
+  became a field of the object, where JavaScript gives none of them. The same goes for `<Frame {...props} />`. The type alone decides, also
+  where the value never is a map. If it can also be a plain object, test which one it is before you spread it. If you know that it is one, say
+  so with a cast: `{ ...(value as Options) }`.
+
 ### Fixed
 
 #### Loops and `switch`
@@ -29,9 +35,13 @@
   A function that a call of yours gives now gets the arguments of the `for` in a spread too, as it did in `for (const x of make())`.
 - **`0 in list` says whether the list has a first element.** `i in list` asked for the element before `list[i]`, so `0 in list` was always `false`,
   without an error and as with roblox-ts. **If you wrote `i + 1 in list` to make up for it, take the `+ 1` out.**
-
+- Whether `{ ...value }` was refused for a value that is an object or a `Map`, `Options | Map<string, number>`, could depend on how many cores the
+  build used. It is always refused now.
 
 #### Names
+
+- `text[key]` with a key that can be a text, such as a `${number}`, called your own `tonumber` where a file has a variable of that name. It gave `undefined`
+  or stopped with an error, as with roblox-ts.
 
 #### Types and errors
 
