@@ -72,8 +72,11 @@ What gets a line, so that nothing that is there looks as if it were not:
 - `PlayerGui`, `PlayerScripts` and `Backpack` have the children of `StarterGui`, `StarterPlayerScripts` and `StarterPack`, for the two calls alone, as the copies come later.
 - A class that the installed `@rbxts/types` lacks is the nearest one it has.
 - When two types would have one name, the later one gets a number. Nobody has to write these names.
-- **More than 2,000 instances and groups are refused**, and the file stays as it was: `--under Workspace.Map.Shop` writes only that part. The place files of the public projects
-  that we looked at have at most 416.
+- **Above 2,000 instances and groups the file only has the names that the code uses**, and a line at its top says so (`packages/tree/src/used.blood`). A name counts when it is anywhere in the
+  TypeScript of the project, its own declarations included, as a word or in quotes, and its parent has a line. The series with a number always stay. The types of the code are not asked: a name too many costs one line, and none is
+  missing that the code writes. After you write a new name, run the command again; `serve` does it by itself. The place files of the public projects that we looked at have at most 416 instances and
+  groups, so their files have them all.
+- When that is still more than 2,000, the command refuses and the file stays as it was: `--under Workspace.Map.Shop` writes only that part.
 - A project that has a type for `Workspace.Map` already is told where, and nothing is written. So is one with an index signature for `Workspace`, or with a global name `CHILDREN`.
 - A `$path` to something that is not there is an error, as for `pack`. Only the output, the runtime library and the packages may be missing.
 - Only a file that `bloodmoon tree` wrote is replaced, and a project can have only one. Where the one of the same Rojo project is there under another name, the command and `serve` find it, if `tsconfig.json` includes it. When it leaves `src/tree.d.ts` out, a warning says so.
