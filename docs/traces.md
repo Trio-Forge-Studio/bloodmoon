@@ -105,7 +105,8 @@ So when the output names a `try` with a `finally`, run the game with `--traces`.
 
 The runtime library keeps the traceback of the first throw until the end of the moment. It is given only for that very error. Where two
 tracebacks would fit, such as the same text thrown on twice by one line, and when more than a hundred texts are thrown on in one moment,
-you get the line of the `try` instead. In a package that runs on the runtime library of roblox-ts, nothing is kept.
+you get the line of the `try` instead. A client also gets that line for what fails before the game has loaded.
+In a package that runs on the runtime library of roblox-ts, nothing is kept.
 
 ## Why not
 

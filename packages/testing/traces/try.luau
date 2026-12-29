@@ -93,7 +93,7 @@ end
 
 -- One side of a game, with the players in it. What it warns of is heard as in Roblox.
 local function side(is_studio: boolean, players: { string })
-	local s = { said = {}, reads = 0, error = signal(), message = signal() }
+	local s = { said = {}, reads = 0, error = signal(), message = signal(), loaded = signal(), is_client = false, is_loaded = true }
 	local names = {}
 	for _, name in players do
 		table.insert(names, instance(name))
@@ -108,6 +108,12 @@ local function side(is_studio: boolean, players: { string })
 			IsStudio = function()
 				return is_studio
 			end,
+			IsRunning = function()
+				return true
+			end,
+			IsClient = function()
+				return s.is_client
+			end,
 		},
 	}
 	local env = {
@@ -115,6 +121,10 @@ local function side(is_studio: boolean, players: { string })
 			GetService = function(_, name)
 				return assert(services[name], name)
 			end,
+			IsLoaded = function()
+				return s.is_loaded
+			end,
+			Loaded = s.loaded,
 		},
 		task = {
 			spawn = function(f, ...)
@@ -285,8 +295,8 @@ do
 	same("lines that cannot be read raise nothing", #s.said, 0)
 end
 
-do
-	-- Where the runtime library knows that a value was thrown first, that stands for the trace.
+-- A side whose game has a runtime library that knows of one value, and the scripts that are told where it is.
+local function with_runtime(): (any, string)
 	local s = side(false, {})
 	instance("include", {
 		instance("RuntimeLib", nil, {
@@ -299,14 +309,41 @@ do
 	}).Parent = s.storage
 	local told, count = string.gsub(blood, "local RUNTIME = {}\n", 'local RUNTIME = { "ReplicatedStorage", "include", "RuntimeLib" }\n')
 	same("each side is told where the runtime library is", count, 2)
+	return s, told
+end
+
+local AT_BUY = "ServerScriptService.server.shop, line 5 - function buy\n"
+local FIRST = "In TypeScript: no\nStack Begin\nsrc/server/shop.ts:23 function buy\nStack End"
+
+do
+	-- Where the runtime library knows that a value was thrown first, that stands for the trace.
+	local s, told = with_runtime()
+	-- The server waits for nothing.
+	s.is_loaded = false
 	local before = blood
 	blood = told
 	s.run("SERVER", traces())
 	blood = before
-	s.error.fire("no", "ServerScriptService.server.shop, line 5 - function buy\n", nil)
-	same("the first place", s.said[1], "In TypeScript: no\nStack Begin\nsrc/server/shop.ts:23 function buy\nStack End")
-	s.error.fire("another", "ServerScriptService.server.shop, line 5 - function buy\n", nil)
+	s.error.fire("no", AT_BUY, nil)
+	same("the first place", s.said[1], FIRST)
+	s.error.fire("another", AT_BUY, nil)
 	same("another error keeps its trace", s.said[2], "In TypeScript: another\nStack Begin\nsrc/server/shop.ts:1 - function buy\nStack End")
+end
+
+do
+	-- A client requires the runtime library only once the game has loaded.
+	local s, told = with_runtime()
+	s.is_client, s.is_loaded = true, false
+	local before = blood
+	blood = told
+	s.run("CLIENT", traces())
+	blood = before
+	s.error.fire("no", AT_BUY, nil)
+	same("before the game has loaded", s.said[1], "In TypeScript: no\nStack Begin\nsrc/server/shop.ts:1 - function buy\nStack End")
+	s.is_loaded = true
+	s.loaded.fire()
+	s.error.fire("no", AT_BUY, nil)
+	same("once it has", s.said[2], FIRST)
 end
 
 if failed > 0 then
