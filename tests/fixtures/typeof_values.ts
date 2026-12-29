@@ -63,6 +63,6 @@ export function run() {
 	// A call that gives nothing.
 	print(typeof nothing() === "undefined", typeof nothing() === "string", typeof nothing() !== "undefined");
 	let count = 0;
-	const next = () => ++count;
-	print(typeof next() === "number", count);
+	const following = () => ++count;
+	print(typeof following() === "number", count);
 }
