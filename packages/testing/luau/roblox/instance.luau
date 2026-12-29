@@ -443,14 +443,8 @@ return function(parts: any)
 		return nil
 	end
 
-	-- Who hears of each one that leaves the game, also because it is destroyed.
-	local gone: { (object: any) -> () } = {}
-
-	local function tell_gone(object: any)
-		for _, hear in gone do
-			hear(object)
-		end
-	end
+	-- Who hears that something left the game, also because it is destroyed. Once for a whole tree.
+	local gone: { () -> () } = {}
 
 	-- `is_last`: it is destroyed, and locked already.
 	local function set_parent(object: any, parent: any, is_last: boolean?)
@@ -519,11 +513,8 @@ return function(parts: any)
 		local is_in = parent ~= nil and in_game(parent)
 		if was_in and not is_in then
 			tell_tags(moved, false)
-			for _, one in moved do
-				-- A handler may have moved it back.
-				if not in_game(one) then
-					tell_gone(one)
-				end
+			for _, hear in gone do
+				hear()
 			end
 		end
 		-- A handler may have moved it again: then the rest was told already.
@@ -1314,7 +1305,7 @@ return function(parts: any)
 	instances.in_game = in_game
 	instances.destroy = destroy
 
-	function instances.when_gone(hear: (object: any) -> ())
+	function instances.when_gone(hear: () -> ())
 		table.insert(gone, hear)
 	end
 

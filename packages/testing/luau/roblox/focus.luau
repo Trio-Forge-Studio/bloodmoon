@@ -3,7 +3,7 @@
 
 local kind = require("./kind")
 
--- Stands for the world's own computer.
+-- Stands for the world's own computer while there is no player: later it is that of the first one.
 local OWN = table.freeze({})
 
 -- Where the letter with this byte begins.
@@ -24,25 +24,30 @@ type Cursor = { CursorPosition: number, SelectionStart: number }
 -- parts: instances, clock, players
 return function(parts: any)
 	local instances, clock, players = parts.instances, parts.clock, parts.players
-	-- The box by computer. It keeps the place while its cursor is at -1, though it says then that it has no focus.
+	-- The box by computer, which is a player or OWN. It keeps the place while its cursor is at -1, though it says then that
+	-- it has no focus.
 	local focused: { [any]: any } = {}
-	-- Every box has a cursor, also one that never had the focus.
+	local is_nowhere: { [any]: boolean } = {}
+	-- Every box has a cursor, also one that never had the focus. As every property it is the same for all players.
 	local cursors: { [any]: Cursor } = setmetatable({}, { __mode = "k" }) :: any
 	-- UserInputService, when somebody has asked for it.
 	local service: any = nil
 
 	local function computer(): any
-		local player = clock.player()
-		return if player == nil or player == players.client() then OWN else player
+		local first = players.client()
+		if first and focused[OWN] then
+			-- The first player came after it.
+			focused[first], is_nowhere[first] = focused[OWN], is_nowhere[OWN]
+			focused[OWN], is_nowhere[OWN] = nil, nil
+		end
+		return clock.player() or first or OWN
 	end
 
 	-- Only what listens at that computer hears of it.
 	local function tell(where: any, object: any, name: string, ...: any)
 		instances.fire_for(instances.event(object, name), function(owner: any): boolean
-			if where == OWN then
-				return owner.player == nil or owner.player == players.client()
-			end
-			return owner.player == where
+			-- Code of no player is the first one's too.
+			return (owner.player or players.client() or OWN) == where
 		end, ...)
 	end
 
@@ -68,12 +73,13 @@ return function(parts: any)
 	end
 
 	local function has_focus(box: any): boolean
-		return focused[computer()] == box and cursor_of(box).CursorPosition ~= -1
+		local where = computer()
+		return focused[where] == box and not is_nowhere[where]
 	end
 
 	local function release(where: any, entered: boolean)
 		local box = focused[where]
-		focused[where] = nil
+		focused[where], is_nowhere[where] = nil, nil
 		move(box, -1, -1)
 		-- No InputObject, as nobody pressed anything.
 		tell(where, box, "FocusLost", entered, nil)
@@ -91,7 +97,7 @@ return function(parts: any)
 		local is_in = instances.in_game(box)
 		if is_in then
 			local before = focused[where]
-			focused[where] = box
+			focused[where], is_nowhere[where] = box, nil
 			if before and before ~= box then
 				-- It keeps its cursor, and UserInputService says nothing of it.
 				tell(where, before, "FocusLost", false, nil)
@@ -142,6 +148,10 @@ return function(parts: any)
 		},
 		set = {
 			CursorPosition = function(self: any, wanted: number)
+				local where = computer()
+				if focused[where] == self then
+					is_nowhere[where] = if wanted < 0 then true else nil
+				end
 				move(self, fitted(self.Text, wanted), cursor_of(self).SelectionStart)
 			end,
 			SelectionStart = function(self: any, wanted: number)
@@ -174,12 +184,15 @@ return function(parts: any)
 	})
 
 	-- One that is only hidden or no longer editable keeps the focus.
-	instances.when_gone(function(object: any)
+	instances.when_gone(function()
 		if next(focused) == nil then
 			return
 		end
 		for where, box in table.clone(focused) do
-			if box == object then
+			if where ~= OWN and not instances.in_game(where) then
+				-- The player left, and nobody is there to hear of it.
+				focused[where], is_nowhere[where] = nil, nil
+			elseif focused[where] == box and not instances.in_game(box) then
 				release(where, false)
 			end
 		end
