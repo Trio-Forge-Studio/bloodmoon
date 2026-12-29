@@ -1,0 +1,101 @@
+namespace lint
+
+// Rules about what Roblox has say nothing of what the program calls the same. The plugin goes by the name, so these cases are in no fixture.
+
+test "wait, delay and spawn of the program are left alone" {
+    provide { std.sys.Host } {
+        assert tells(bloodmoon.installed()?, "roblox-ts/prefer-task-library", [
+            "wait(1);",
+            "(delay)(1, () => {});",
+            "spawn(() => {});",
+            // It is still Roblox's.
+            "declare global { function wait(why: string): void } wait(\"a\");",
+            "const task = { name: \"a\" }; wait(); use(task);"
+        ], [
+            "let now = 0; function wait() { now++; } wait(); use(now);",
+            "const { wait } = { wait: () => 1 }; wait();",
+            "const spawn = (run: () => void) => run(); spawn(() => {});",
+            "function f(delay: (n: number) => void) { delay(1); } use(f);",
+            // The file is not there: so it looks to an editor too, which reads one file.
+            "import { wait } from \"./b\"; wait();",
+            "namespace Own { export function wait() {} wait(); } use(Own);"
+        ])
+    }
+}
+
+test "pairs and ipairs of the program are left alone" {
+    provide { std.sys.Host } {
+        assert tells(bloodmoon.installed()?, "roblox-ts/no-array-pairs", [
+            "for (const [i, v] of pairs(numbers)) use(i, v);",
+            "use(ipairs(numbers));"
+        ], [
+            "function pairs(list: Array<number>) { return list; } pairs(numbers);",
+            "const { ipairs } = { ipairs: (list: Array<number>) => list }; ipairs(numbers);",
+            "function f(pairs: (list: Array<number>) => void) { pairs(numbers); } use(f);",
+            "import { pairs } from \"./b\"; pairs(numbers);"
+        ])
+    }
+}
+
+test "only what may be Roblox's Players is asked for its players" {
+    provide { std.sys.Host } {
+        assert tells(bloodmoon.installed()?, "roblox-ts/prefer-get-players", [
+            "const Players = game.GetService(\"Players\"); use(Players.GetChildren());",
+            "declare const Players: Players | undefined; use(Players?.GetChildren());",
+            "declare const Players: Players & { extra: Folder }; use(Players.GetChildren());",
+            "declare const Players: Instance; use(Players.GetChildren());",
+            "declare const Players: any; use(Players.GetChildren());",
+            "interface Holder { GetChildren(): Array<Instance> } declare const Players: Holder; use(Players.GetChildren());"
+        ], [
+            "const Players = { GetChildren: () => [1] }; use(Players.GetChildren());",
+            "const Players = { GetChildren(): Array<Instance> { return []; } }; use(Players.GetChildren());",
+            "class Roster { GetChildren(): Array<Instance> { return []; } } const Players = new Roster(); use(Players.GetChildren());",
+            "class Players { static GetChildren() { return 1; } } use(Players.GetChildren());",
+            "namespace Players { export function GetChildren() { return 1; } } use(Players.GetChildren());",
+            "declare const Players: Folder; use(Players.GetChildren());"
+        ])
+    }
+}
+
+test "math on types of the program is left alone" {
+    provide { std.sys.Host } {
+        assert tells(bloodmoon.installed()?, "roblox-ts/no-object-math", [
+            "declare const v: Vector3; use(v + v);",
+            "declare const v: Vector3; use(-v);",
+            "namespace Mine { export interface Vector3 { X: number } } declare const v: Vector3; declare const own: Mine.Vector3; use(v * own);",
+            "namespace Mine { export interface Vector3 { X: number } } declare const v: Vector3 | Mine.Vector3; use(v * 2);"
+        ], [
+            "interface Vector3 { x: number } declare const v: Vector3; use(v + v, -v, v * 2, (v + v) * 2);",
+            "class CFrame { x = 1; } use(new CFrame() * new CFrame(), CFrame + 1, -new CFrame());",
+            "enum Kind { UDim = 1, Other = 2 } use(Kind.UDim + 1, Kind.Other + 1);",
+            "function f<UDim2 extends number>(a: UDim2) { return a * 2; } use(f);"
+        ])
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-object-math", "namespace Mine { export interface Vector3 { X: number } }\nexport function all(v: Vector3, own: Mine.Vector3) {", [
+            left("print(v * own);")
+        ])
+    }
+}
+
+test "a LuaTuple of the program is left alone" {
+    provide { std.sys.Host } {
+        assert tells(bloodmoon.installed()?, "roblox-ts/no-user-defined-lua-tuple", [
+            "use($$tuple(1));",
+            "let held: LuaTuple<[number]> | undefined; use(held);",
+            // The compiler takes these for Roblox's.
+            "type LuaTuple<T extends Array<any>> = T & { readonly _nominal_LuaTuple: unique symbol }; use(1);",
+            "type LuaTuple<T extends Array<any>> = globalThis.LuaTuple<T>; use(1);",
+            "const own = { $$tuple }; function f() { const { $$tuple } = own; return $$tuple(1); } use(f);"
+        ], [
+            "type LuaTuple<T> = { first: T }; function f(a: LuaTuple<number>): LuaTuple<number> { return a; } use(f);",
+            "interface LuaTuple { a: 1 } function f(a: LuaTuple) { return a; } use(f);",
+            "function $$tuple(n: number) { return [n]; } use($$tuple(1));",
+            "const { $$tuple } = { $$tuple: (n: number) => [n] }; use($$tuple(1));"
+        ])
+        // The type is said of where it is declared and where it is used.
+        assert counts(bloodmoon.installed()?, "roblox-ts/no-user-defined-lua-tuple", [
+            "type LuaTuple<T extends Array<any>> = T & { readonly _nominal_LuaTuple: unique symbol }; let held: LuaTuple<[number]> | undefined; use(held);",
+            "type LuaTuple<T extends Array<any>> = globalThis.LuaTuple<T>; let held: LuaTuple<[number]> | undefined; use(held);",
+            "interface LuaTuple<T extends Array<any>> extends globalThis.LuaTuple<[number]> { own?: T } let held: LuaTuple<[number]> | undefined; use(held);"
+        ]) == [2, 2, 1]
+    }
+}
