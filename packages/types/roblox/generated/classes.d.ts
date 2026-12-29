@@ -1654,7 +1654,7 @@ interface BasePart extends PVInstance {
 	/** Indicates the current physical properties of the part. */
 	readonly CurrentPhysicalProperties: PhysicalProperties;
 	/** Determines several physical properties of a part. */
-	CustomPhysicalProperties: PhysicalProperties;
+	CustomPhysicalProperties: PhysicalProperties | undefined;
 	/** Used to control the Elasticity of the part, but it no longer does anything. @deprecated This is only one of multiple physics-related properties. It has been deprecated in favor of `BasePart.CustomPhysicalProperties`, which combines these properties into one. */
 	Elasticity: number;
 	/** Used to enable or disable aerodynamic forces on parts and assemblies. */
