@@ -99,7 +99,7 @@ function kernel({ protections, largePages }) {
 }
 
 /** The turns of a series, each with its own load and speed of the machine. */
-function turns({ turns, steady }) {
+function turns({ turns, steady, versions }) {
 	if (!turns) return [];
 	const size = steady?.size;
 	return [
@@ -109,6 +109,8 @@ function turns({ turns, steady }) {
 		"|---|---|---|---|---|---|---|",
 		...turns.map(t => `| ${t.size} | ${SCENARIOS[t.kind] ?? t.kind} | ${t.started.slice(0, 16).replace("T", " ")} | ${t.load.before.one.toFixed(2)}, ${t.load.after.one.toFixed(2)} | ${t.others?.toFixed(2) ?? "—"} | ${t.builds > 0 ? `${t.builds}, ${t.again}` : "—"} | ${t.steady?.length ? t.steady.map(p => `${s(p.wall)} s${p.ghz ? ` at ${p.ghz.toFixed(2)} GHz` : ""}`).join(", ") : "—"} |`),
 		"",
+		...turns.filter(t => t.folders).flatMap(t => Object.entries(t.folders).map(([variant, of]) =>
+			`Before the ${t.size} builds without a change, ${variant}: files of the project that changed less than 2 s before the last build that had something to do, so that a compiler may have to read them again: ${Object.entries(of).map(([id, { files, young }]) => `${versions[id].label} ${young} of ${files}`).join(", ")}.`)).flatMap(line => [line, ""]),
 	];
 }
 

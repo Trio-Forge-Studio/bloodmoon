@@ -313,7 +313,12 @@ The source is the same, and so is what surrounds it, but for what a stack of you
 For each size, variant and compiler, in its own copy of the project:
 
 - **Full build**: `out/` and `include/` deleted, then a build.
-- **No change**: a build right after another.
+- **No change**: a build that finds nothing to do. Bloodmoon trusts a file by its size and time only when it
+  was at least 2 seconds old as the last build with real work began. Right after a full build that holds
+  for none of the output, and each build without a change reads all of it again. So before the first timed
+  build every compiler's project goes through the same steps, untimed: a build, a pause until the files are
+  old enough, a build with the leaf edited, and a build with the edit taken back. The results say how many
+  files were still too young after that.
 - **Leaf edited**: the file the fewest others depend on, among those of every variant, gets a
   constant of its own that changes its Luau but none of its types (`const benchmarkEdit = N`),
   then a build. That is what a change inside a function body costs.
