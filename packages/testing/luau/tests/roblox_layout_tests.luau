@@ -273,6 +273,33 @@ tests["a size that nobody can say keeps no other from being told"] = function()
 	same(size(on_board), "5x5")
 end
 
+tests["a screen in a screen, whose size nobody can say"] = function()
+	local all, make, frame = begin()
+	local env = all.env
+	local screen = frame.Parent
+	local board = make("BillboardGui", { Size = env.UDim2.fromScale(1, 1) }, screen)
+	local on_board = make("Frame", { Size = env.UDim2.fromScale(1, 1) }, board)
+	for _, object in { on_board, board } do
+		assert(string.find(refused(function()
+			return object.AbsoluteSize
+		end), "a BillboardGui whose Size has a scale", 1, true))
+		same(size(screen), "1280x662")
+		same(size(frame), "200x100")
+	end
+	board.Size = env.UDim2.fromOffset(60, 50)
+	same(size(on_board), "60x50")
+end
+
+tests["a value that is not known here, and then the default"] = function()
+	local all = begin()
+	local screen = all.build({ class = "ScreenGui", name = "s", properties = { ScreenInsets = { Enum = 99999 } } })
+	refused(function()
+		return screen.AbsoluteSize
+	end)
+	screen.ScreenInsets = "CoreUISafeInsets"
+	same(size(screen), "1280x662")
+end
+
 tests["a canvas is scrolled no further than it goes"] = function()
 	local all, make, frame = begin()
 	local env = all.env

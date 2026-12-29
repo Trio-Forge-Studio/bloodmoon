@@ -182,24 +182,35 @@ priv fn lines_in(height: f64, size: f64, line_height: f64) -> u64 {
 pub fn Font.scaled(f: Font, words: str, room: Size, line_height: f64, least: f64, most: f64) -> f64 {
     let letters = letters_of(words)
     let size = std.num.min(most, std.num.max(least, room.h.floor()))
-    while size > least {
-        let pens = f.pens(letters, f.em(size))
-        let lines: Vec<Line> = []
-        let is_whole = true
-        let begin: u64 = 0
-        loop {
-            let end = begin
-            while end < letters.len() && letters[end] != BREAK { end += 1 }
-            if !wrap(letters, pens, begin, end, room.w, mut lines) { is_whole = false }
-            if end >= letters.len() || !is_whole { break }
-            begin = end + 1
-        }
-        if is_whole {
-            for l in lines { if l.width > room.w { is_whole = false } }
-            if is_whole && height_of(lines.len(), size, line_height) <= room.h { return size }
-        }
+    // What is known not to fit.
+    let above = size
+    while size > least && !f.has_room(letters, room, line_height, size) {
+        above = size
         // One at a time, as Roblox. A UIScale can make the size so large that one less is the same number.
         size -= std.num.max(1.0, (size / 4096.0).floor())
     }
-    least
+    size = std.num.max(least, size)
+    // Of those a large step went past.
+    while above - size > 1.0 {
+        let middle = size + ((above - size) / 2.0).floor()
+        if middle <= size || middle >= above { break }
+        if f.has_room(letters, room, line_height, middle) { size = middle } else { above = middle }
+    }
+    size
+}
+
+/// Whether a text of this size fits without a word taken apart.
+priv fn Font.has_room(f: Font, letters: Vec<u32>, room: Size, line_height: f64, size: f64) -> bool {
+    let pens = f.pens(letters, f.em(size))
+    let lines: Vec<Line> = []
+    let begin: u64 = 0
+    loop {
+        let end = begin
+        while end < letters.len() && letters[end] != BREAK { end += 1 }
+        if !wrap(letters, pens, begin, end, room.w, mut lines) { return false }
+        if end >= letters.len() { break }
+        begin = end + 1
+    }
+    for l in lines { if l.width > room.w { return false } }
+    height_of(lines.len(), size, line_height) <= room.h
 }

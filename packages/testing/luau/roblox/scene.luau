@@ -330,15 +330,12 @@ return function(parts: any): any
 		end
 	end
 
-	-- The object with which a scene begins that has this one in it: the screen, or the last that has a place.
+	-- The object with which a scene begins that has this one in it: the nearest screen, itself if it is one, or the last that has a place.
 	local function top(object: any): any
 		local found, above = object, object.Parent
-		while above do
+		while above and not instances.is_a(found, "LayerCollector") do
 			if instances.is_a(above, "GuiBase2d") then
 				found = above
-				if instances.is_a(above, "LayerCollector") then
-					return above
-				end
 			end
 			above = above.Parent
 		end
@@ -387,6 +384,14 @@ return function(parts: any): any
 		end
 		table.clear(changed)
 		table.clear(is_changed)
+		-- A value that could not be read may be the default now, and nothing says so.
+		if next(unknown) then
+			for object, about in table.clone(unknown) do
+				if about.thrown then
+					tell(object, ids[object])
+				end
+			end
+		end
 	end
 
 	-- Has the scene know this object, and everything worked out.
