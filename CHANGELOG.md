@@ -47,6 +47,10 @@
 
 - An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
   `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
+- **What `const { id, ...rest } = value` leaves of a union has the fixed order of TypeScript 7.1 too.** The order of `rest` could still hang on which
+  member of the union was read first, in error messages, in `.d.ts` files and in what Flamework writes for `typeof rest`. A guard accepts the same as
+  before. If your game packs data of such a type, read "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more, and
+  the first build with this version warns of it.
 
 #### Builds, `--watch` and the command line
 
