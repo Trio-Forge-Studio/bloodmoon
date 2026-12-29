@@ -67,11 +67,11 @@ function f() { print(...arguments); }
 function f() { arguments++; }
 const arguments = 1;
 let arguments = [1]; print(arguments);
-for (let end = 0; end < 1; end++) {} // differs: roblox-ts crashes
+for (let end = 0; end < 1; end++) {} // missed: roblox-ts crashes, and here it goes by another name
 for (let end = 0; ; ) {} // missed: it goes by another name in Luau
 for (let and = n; and < 1; and++) {} // missed: it goes by another name in Luau
 for (let { end } = { end: 1 }; end < 1; end++) {} // missed: it goes by another name in Luau
 for (let i = 0, end = 3; i < end; i++) {} // missed: it goes by another name in Luau
 for (let i = 0, next = 3; i < next; i++) {} // missed: it goes by another name in Luau
 for (const end of numbers) {} // missed: it goes by another name in Luau
-for (let end = 0; end < 3; end++) { print(() => end); } // differs: roblox-ts crashes
+for (let end = 0; end < 3; end++) { print(() => end); } // missed: roblox-ts crashes, and here it goes by another name

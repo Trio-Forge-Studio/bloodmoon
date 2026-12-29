@@ -16,6 +16,7 @@ export const examples = {
 	"roblox-ts/no-for-in": { what: "`for … in` loops, which do not compile", bad: "for (const key in stats) print(key);", good: "for (const [key] of pairs(stats)) print(key);", setup: "declare const stats: { health: number };" },
 	"roblox-ts/no-function-expression-name": { what: "Names of function expressions, which do not compile", bad: "const greet = function hello() {};", good: "const greet = function () {};" },
 	"roblox-ts/no-implicit-self": { what: "Calling a method with `:` as in Luau", bad: "game:GetService(\"Players\");", good: "game.GetService(\"Players\");" },
+	"roblox-ts/no-invalid-identifier": { what: "Names such as `end` and `string`, which roblox-ts refuses. Bloodmoon gives them another name in the Luau, so you only need this rule if your project also has to build with roblox-ts", bad: "const end = 5;\nprint(end);", good: "const last = 5;\nprint(last);" },
 	"roblox-ts/no-null": { what: "`null`, which does not compile", bad: "let target: Player | null = null;", good: "let target: Player | undefined;" },
 	"roblox-ts/no-object-math": { what: "Operators on `Vector3`, `CFrame` and other Roblox types", bad: "const middle = a + b;", good: "const middle = a.add(b);", setup: "declare const a: Vector3, b: Vector3;" },
 	"roblox-ts/no-post-fix-new": { what: "Calling `.new()` as in Luau", bad: "const part = Instance.new(\"Part\");", good: "const part = new Instance(\"Part\");" },

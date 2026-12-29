@@ -435,8 +435,8 @@ return function()
 				failures[_length] = nil
 				-- ▲ Array.pop ▲
 				error(_result)
-			end, function(error)
-				expect(error).to.equal(failure)
+			end, function(error_1)
+				expect(error_1).to.equal(failure)
 				-- ▼ Array.pop ▼
 				local _length = #values
 				local _result = values[_length]

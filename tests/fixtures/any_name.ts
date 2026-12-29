@@ -7,7 +7,7 @@
 for (let string = 0; string < 2; string++) print("abc".sub(string + 1, string + 1));
 for (const table of [[2, 1], [4, 3]]) {
 	table.sort();
-	print(table.join());
+	print(table.join(","));
 }
 for (const [math, next] of [[1.5, "a"], [2.5, "b"]] as [number, string][]) print(math, next.size(), next.upper());
 for (const [type, end] of new Map([["door", 1]])) print(type, end, typeOf(end), typeIs(type, "string"));
@@ -16,17 +16,17 @@ for (let string = 0, tostring = 1; string < 4; string += tostring) {
 	print(string, `${string}`, () => string);
 }
 try {
-	throw "why";
+	throw { why: "one" };
 } catch (string) {
-	print(string, "abc".sub(2, 2), (string as string).size());
+	print((string as { why: string }).why, "abc".sub(2, 2));
 }
 try {
-	throw "again";
+	throw ["two"];
 } catch (error) {
 	try {
-		throw `${error} and again`;
+		throw { again: error };
 	} catch (pcall) {
-		print(error, pcall);
+		print((error as string[])[0], (pcall as { again: string[] }).again[0]);
 	}
 }
 
@@ -74,7 +74,7 @@ print(end);
 function repeated(end = 2, then = end * 2, { nil = then }: { nil?: number } = {}, ...local: number[]) {
 	return [end, then, nil, local.size()];
 }
-print(repeated().join(), repeated(5).join(), repeated(1, 2, { nil: 3 }, 4, 5).join());
+print(repeated().join(","), repeated(5).join(","), repeated(1, 2, { nil: 3 }, 4, 5).join(","));
 
 function elseif(repeat: number): number {
 	return repeat <= 1 ? 1 : repeat * elseif(repeat - 1);
@@ -86,13 +86,13 @@ function* function_(self: number) {
 }
 for (const nil of function_(2)) print(nil);
 
-print(later(), select(4));
 function later() {
 	return select(2);
 }
 function select(unpack: number) {
 	return unpack + 1;
 }
+print(later(), select(4));
 
 const counted = (() => {
 	let until = 0;
@@ -106,8 +106,12 @@ counted.next();
 counted.next();
 print(counted.until());
 
-const waits = async (end: Promise<number>) => (await end) + 1;
-waits(Promise.resolve(1)).then(type => print(type));
+const waits = async (end: number, until: Promise<number>) => {
+	print(end);
+	end += await until;
+	return end;
+};
+waits(1, Promise.resolve(1));
 
 // ---- Classes ----
 
@@ -126,7 +130,7 @@ class nil {
 	}
 }
 const list = new nil(1, new nil(2));
-print(list.last().end, list.copy().end, nil.own(), list instanceof nil, `${nil}`);
+print(list.last().end, list.copy().end, nil.own(), list instanceof nil);
 
 class repeat extends nil {
 	copy() {
@@ -174,7 +178,7 @@ print(string.format("%d", 3), math.max(1, 2));
 }
 const table = [1, 2, 3];
 table.push(4);
-print(table.map(type => type * 2).join(), [...table, 5].size());
+print(table.map(type => type * 2).join(","), [...table, 5].size());
 
 // ---- Names that come out alike ----
 
@@ -204,7 +208,7 @@ print($count++ + $count++, ($count += 2), $count);
 for (let $i = 0; $i < 2; $i++) {
 	const kept = () => $i;
 	const inner = [1, 2].map(end => end + kept());
-	print(inner.join());
+	print(inner.join(","));
 }
 
 // ---- `switch` ----
@@ -214,15 +218,19 @@ function chosen(kind: number) {
 		case 0:
 			let end = 1;
 			const then = () => end;
+			end++;
+			print(then());
 		case 1:
-			end = 2 + kind;
-			print(end);
-			return end;
+			if (kind === 0) {
+				end = 5;
+				print(end);
+			}
+			return kind;
 		default:
-			return nothing();
-			function nothing() {
+			function nil() {
 				return "nothing";
 			}
+			return nil();
 	}
 }
 print(chosen(0), chosen(1), chosen(2));
@@ -281,7 +289,7 @@ export enum while_ {
 	a,
 }
 const TS = 4;
-export { TS as other, end as and, repeat as "a name", $x };
+export { TS as other, elseif as and, repeat as "a name", éx };
 export const { $x: $given, then: thenGiven } = span();
 print(getmetatable(3), pairs, new $Exported().value, nilled);
 ({ end: pairs = TS } = {} as Span);

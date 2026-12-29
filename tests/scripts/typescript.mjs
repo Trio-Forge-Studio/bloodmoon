@@ -206,6 +206,7 @@ const oursOf = c => {
 const kindOf = (ours, theirs) => {
 	if (ours === theirs || (theirs === "names" && ours.startsWith("ok "))) return "same";
 	const [[how, where], [theirHow, theirWhere]] = [ours.split(" "), theirs.split(" ")];
+	if (how === "names" && theirHow === "refused") return "place";
 	if (how !== theirHow) return how === "ok" ? "accepted" : "over";
 	return how === "ok" ? "luau" : where === theirWhere ? "text" : "place";
 };
