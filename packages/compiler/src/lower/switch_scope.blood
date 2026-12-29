@@ -1,0 +1,171 @@
+namespace lower
+
+// The clauses of a `switch` are one scope: each sees what the others declare, and a function is there from the start. In
+// Luau a clause is a block of its own. So a name that another clause uses is declared before the first clause that does,
+// and a function that one uses stands with its body before them all. What only its own clause uses stays in it.
+
+/// What stands before the clauses of a `switch`.
+pub struct Ahead {
+    /// The names to declare there, which get their values later.
+    pub syms: Vec<u32> = []
+    /// The function statements that stand there and not in their clause.
+    pub funcs: Vec<u32> = []
+    /// Each name that is declared outside its clause, here or before a later one.
+    pub names: Set<str> = Set.new()
+}
+
+/// A name that a clause of a `switch` declares.
+@derive(Copy)
+priv struct ClauseName { sym: u32, name: u32, statement: u32, clause: u64 }
+
+priv fn Lower.clause_names(l: Lower, a: syntax.Ast, cases: Vec<u32>) -> Vec<ClauseName> {
+    let out: Vec<ClauseName> = []
+    for i in 0..cases.len() {
+        let .Case { stmts, .. } = a.nodes[cases[i]].data else { continue }
+        for s in stmts {
+            let names: Vec<u32> = []
+            match a.nodes[s].data {
+                .Var { decls, mods, .. } => {
+                    if mods.declared { continue }
+                    for d in decls {
+                        if a.nodes[d].data is .Decl { name, .. } { names.append_move(declared_names(a, name)) }
+                    }
+                }
+                .Func { name: .Some(name), body: .Some(_), mods, .. } => { if !mods.declared { names.push(name) } }
+                .Class { name: .Some(name), mods, .. } => { if !mods.declared { names.push(name) } }
+                .Enum { name, .. } => { if emits_enum(a, s) { names.push(name) } }
+                _ => {}
+            }
+            for name in names {
+                if !(a.nodes[name].data is .Ident(_)) { continue }
+                let sym = l.c.b.of[name]
+                if sym != check.NO_SYM { out.push(ClauseName { sym, name, statement: s, clause: i }) }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the name `id` stands for its value where the program runs: not in a type, and not where it is declared.
+priv fn reads_value(a: syntax.Ast, id: u32) -> bool {
+    let at = a.parent(id)
+    match a.nodes[at].data {
+        .Func { name, .. } => { if name == .Some(id) { return false } }
+        .Class { name, .. } => { if name == .Some(id) { return false } }
+        .Enum { name, .. } => { if name == id { return false } }
+        _ => {}
+    }
+    while a.nodes[at].data is .Member { .. } { at = a.parent(at) }
+    if a.nodes[at].data is .TTypeof { .. } | .TQualified { .. } { return false }
+    !check.never_runs(a, id)
+}
+
+/// Whether `id` is in the label of `clause`, which is no part of its block.
+priv fn in_label(a: syntax.Ast, id: u32, clause: u32) -> bool {
+    let .Case { cond: .Some(label), .. } = a.nodes[clause].data else { return false }
+    a.within(id, label)
+}
+
+priv fn is_in_any(a: syntax.Ast, id: u32, roots: Vec<u32>) -> bool {
+    for root in roots {
+        if a.within(id, root) { return true }
+    }
+    false
+}
+
+/// Finds what the clauses `cases` use of each other, and has each name of it declared where all of them see it.
+pub fn Lower.share_names(mut l: Lower, a: syntax.Ast, cases: Vec<u32>) -> Ahead {
+    let out = Ahead {}
+    let all = l.clause_names(a, cases)
+    if all.len() == 0 { return out }
+    let root = a.parent(cases[0])
+    let uses: Vec<Vec<u32>> = []
+    for n in all {
+        let own: Vec<u32> = []
+        for r in l.uses(a, n.sym, root) {
+            if reads_value(a, r) { own.push(r) }
+        }
+        uses.push(move own)
+    }
+    // A function that another clause uses, and what such a function calls.
+    let moved: Vec<u32> = []
+    loop {
+        let before = moved.len()
+        for i in 0..all.len() {
+            let n = all[i]
+            if !(a.nodes[n.statement].data is .Func { .. }) || moved.contains(n.statement) { continue }
+            for r in uses[i] {
+                if !a.within(r, cases[n.clause]) || in_label(a, r, cases[n.clause]) || is_in_any(a, r, moved) {
+                    moved.push(n.statement)
+                    break
+                }
+            }
+        }
+        if moved.len() == before { break }
+    }
+    for i in 0..all.len() {
+        let n = all[i]
+        let text = l.c.b.syms[n.sym].name.clone()
+        if a.nodes[n.statement].data is .Func { .. } {
+            if !moved.contains(n.statement) { continue }
+            // One that stands before it can call it.
+            if uses[i].any({ r => is_in_any(a, r, out.funcs) }) {
+                let _ = l.hoisted.insert(n.sym)
+                out.syms.push(n.sym)
+            }
+            out.funcs.push(n.statement)
+            let _ = out.names.insert(move text)
+            continue
+        }
+        let at = n.clause
+        let is_shared = false
+        let is_first = false
+        for r in uses[i] {
+            if is_in_any(a, r, moved) { is_first = true }
+            for c in 0..cases.len() {
+                if !a.within(r, cases[c]) { continue }
+                if in_label(a, r, cases[c]) { is_first = true }
+                if c != n.clause { is_shared = true }
+                if c < at { at = c }
+            }
+        }
+        // As roblox-ts has it, `typeof held` in another clause is a use of a variable too.
+        if !is_shared && a.nodes[n.statement].data is .Var { .. } && is_block_clause(a, cases[n.clause]) {
+            is_shared = l.uses(a, n.sym, root).any({ r => !a.within(r, cases[n.clause]) })
+        }
+        if !is_shared && !is_first { continue }
+        l.check_name(a, n.name)
+        let _ = l.hoisted.insert(n.sym)
+        let _ = out.names.insert(move text)
+        if is_first { out.syms.push(n.sym) } else { l.hoist_at(cases[at], n.sym) }
+    }
+    out
+}
+
+/// What stands before the clauses.
+pub fn Lower.start_clauses(mut l: Lower, a: syntax.Ast, ahead: Ahead) -> Vec<luau.Stmt> {
+    let out: Vec<luau.Stmt> = []
+    if ahead.syms.len() > 0 {
+        let names: Vec<luau.Expr> = []
+        for sym in ahead.syms { names.push(luau.name(l.c.b.syms[sym].name)) }
+        out.push(.Local { names: move names, values: [] })
+    }
+    for f in ahead.funcs {
+        out.append_move(l.statements(a, a.parent(f), [f]))
+        // Nothing declares it once more where a clause uses it before its line.
+        if a.nodes[f].data is .Func { name: .Some(name), .. } { let _ = l.hoisted.insert(l.c.b.of[name]) }
+    }
+    out
+}
+
+/// Whether one of the names hides `subject`, what is switched over, from the comparisons.
+pub fn Ahead.hides(h: Ahead, subject: luau.Expr) -> bool { subject is .Name { name, .. } && h.names.contains(name) }
+
+/// The statements of a clause that stay in it.
+pub fn Ahead.others(h: Ahead, stmts: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for s in stmts {
+        if !h.funcs.contains(s) { out.push(s) }
+    }
+    out
+}

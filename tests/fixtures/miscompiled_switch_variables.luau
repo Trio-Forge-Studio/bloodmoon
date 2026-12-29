@@ -10,13 +10,13 @@ tell("read by a function of the clause before", function()
 	end
 	repeat
 		local _fallthrough = false
+		local late
 		if one == 1 then
 			read = function()
 				return late
 			end
 			_fallthrough = true
 		end
-		local late
 		if _fallthrough or one == 2 then
 			late = "late"
 		end
@@ -25,14 +25,15 @@ tell("read by a function of the clause before", function()
 end)
 tell("the name of what is switched over", function()
 	local key = one
+	local _exp = key
 	repeat
 		local _fallthrough = false
 		local key
-		if key == 1 then
+		if _exp == 1 then
 			key = "inside"
 			_fallthrough = true
 		end
-		if _fallthrough or key == 2 then
+		if _fallthrough or _exp == 2 then
 			return key
 		end
 	until true
@@ -42,8 +43,8 @@ tell("the name of one outside", function()
 	local held = "outside"
 	repeat
 		local _fallthrough = false
+		local held
 		if one == 1 then
-			local held
 			local read = function()
 				return held
 			end

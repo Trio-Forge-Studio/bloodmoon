@@ -52,10 +52,9 @@ pub struct Checker {
     pub jsx_asked: Set<u32> = Set.new()
     /// By property of an object literal: the type its context wants there.
     pub node_want: Map<u32, u32>
-    /// By enum member: its value. `valued` holds the enums whose members are all there.
+    /// By enum member: its value, unknown while it is worked out. A `const` is here only while it is read for one.
     pub constants: Map<u32, Const>
-    pub valued: Set<u32>
-    /// By enum: what is wrong with its members.
+    /// By enum member: what is wrong with it.
     pub enum_said: Map<u32, Vec<Diag>>
     /// What evaluating types remembers.
     pub ops: Ops
@@ -103,6 +102,7 @@ pub struct Checker {
     pub promise_sym: u32
     pub readonly_sym: u32 = NO_SYM
     pub making: Moments = Moments {}
+    pub long: LongList = LongList {}
     /// The global types that decorators miss, once each.
     pub contexts: Set<str> = Set.new()
 }
@@ -129,7 +129,7 @@ pub fn start(a: syntax.Ast) -> Checker {
         fl: FlowState.new(move graph, a.nodes.len()), sym_ty: Map.new(), declared: Set.new(), done: Set.new(), entered: Map.new(), busy: Set.new(), shapes: Map.new(),
         bases: Bases {}, statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), funcs: [],
         chained: Map.new(), auto_array: ANY,
-        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), valued: Set.new(), enum_said: Map.new()
+        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), enum_said: Map.new()
     }
     for f in a.files {
         if f.origin == syntax.Origin.Module && f.rules.unchecked { c.unchecked = true }
@@ -559,7 +559,7 @@ pub fn Checker.declaration(mut c: Checker, a: syntax.Ast, id: u32) {
     c.read_skimmed(a, id)
     let .Decl { name, ty: .Some(_), init: .Some(e), .. } = a.nodes[id].data else { return }
     let declared = c.node_ty[name]
-    let given = c.expr(a, e, .Some(declared))
+    let given = if a.nodes[name].data is .Ident(_) { c.expr_held(a, e, declared, declared) } else { c.expr(a, e, .Some(declared)) }
     c.fl.settled.insert(e, given)
     c.expect_given(a, name, name, e, given, declared)
 }

@@ -3,27 +3,167 @@ namespace lint
 // Where the files of a project end up in Roblox, and so who runs them and how often.
 
 /// The rules that ask for it.
-const ASK_FOR_HOMES: [str; 2] = [STALE_CHARACTER, PLAYER_MAP]
+const ASK_FOR_HOMES: [str; 5] = [STALE_CHARACTER, PLAYER_MAP, SERVER_ONLY, MISSING_WAIT, UNKNOWN_CHILD]
 
 /// Whether a rule wants to know where files end up. A comment can switch one on.
 priv fn asks_for_homes(a: syntax.Ast, config: Config) -> bool {
     config.active.any({ r => r.level != Level.Off && project.one_of(ASK_FOR_HOMES, r.rule.about().name) }) || a.files.any({ f => f.origin == syntax.Origin.Module && ASK_FOR_HOMES.any({ name => f.text.contains(name) }) })
 }
 
-/// Notes where the files of `a` end up. The server runs those that only it can see, and what they import.
+/// Notes where the files of `a` end up. The server runs those that only it can see, and what they import. Only players run those that
+/// Roblox gives to each of them, and what nothing else imports. Tools and characters have scripts of the server, too, which can load a module
+/// that stands beside them, so there the place alone only tells for a `.client.ts`. In an editor not all who import a file are known: it
+/// goes by the place.
 pub fn Config.settle(mut c: Config, a: syntax.Ast, move homes: Map<str, Vec<str>>) {
-    let left: Vec<u64> = []
+    let servers: Vec<u64> = []
+    let players: Vec<u64> = []
+    // A script of the server runs there wherever it stands, also in what every player is given.
+    let scripts: Vec<u64> = []
+    let imported: Set<u64> = Set.new()
     for i in 0..a.files.len() {
+        if a.files[i].origin != syntax.Origin.Module { continue }
+        for to in linked_from(a, i) { if to != i { let _ = imported.insert(to) } }
+        let path = a.files[i].path
+        let is_script = path.ends_with(".server.ts") || path.ends_with(".server.tsx")
+        if is_script { scripts.push(i) }
         let .Some(home) = homes.lookup(a.files[i].path) else { continue }
-        if home.len() > 0 && (home[0] == "ServerScriptService" || home[0] == "ServerStorage") { left.push(i) }
+        if home.len() == 0 { continue }
+        if home[0] == "ServerScriptService" || home[0] == "ServerStorage" { servers.push(i) }
+        let is_shared = home[0] == "StarterPack" || (home[0] == "StarterPlayer" && home.len() > 1 && home[1].starts_with("StarterCharacter"))
+        let is_players = is_shared || home[0] == "StarterPlayer" || home[0] == "StarterGui" || home[0] == "ReplicatedFirst"
+        if is_players && !is_script && (!is_shared || path.ends_with(".client.ts") || path.ends_with(".client.tsx")) { players.push(i) }
     }
-    let seen: Set<str> = Set.new()
-    while (try left.pop()).ok() is .Some(i) {
-        if a.files[i].origin != syntax.Origin.Module || !seen.insert(a.files[i].path.clone()) { continue }
-        for name in a.files[i].links.keys_view() {
-            if a.files[i].links.lookup(name) is .Some(to) && to != check.NO_SYM { left.push(to.to_u64()) }
+    let on_server = reached_from(a, servers)
+    let of_scripts = reached_from(a, scripts)
+    let on_client: Set<str> = Set.new()
+    for i in players {
+        let path = a.files[i].path
+        if !on_server.contains(path) && !of_scripts.contains(path) { let _ = on_client.insert(path.clone()) }
+    }
+    if c.is_whole {
+        // Whoever runs a file that nothing imports is not known, unless it is one of the players'.
+        let others = servers.clone()
+        others.append_copy(scripts)
+        for i in 0..a.files.len() {
+            if a.files[i].origin == syntax.Origin.Module && !imported.contains(i) && !on_client.contains(a.files[i].path) { others.push(i) }
+        }
+        let elsewhere = reached_from(a, others)
+        // All that an answered file imports is answered as well, or runs by itself, so the way ends there.
+        let left = players.clone()
+        while (try left.pop()).ok() is .Some(i) {
+            for to in run_by(a, i, elsewhere, on_client) { if on_client.insert(a.files[to].path.clone()) { left.push(to) } }
         }
     }
     c.homes = move homes
-    c.on_server = move seen
+    c.on_server = move on_server
+    c.on_client = move on_client
+}
+
+/// Every name on the way to a file of the project: that of the script, and those of the folders around it.
+pub fn Config.names_of_scripts(c: Config) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for path in c.homes.keys_view() { for name in c.homes.lookup(path) ?? [] { let _ = out.insert(name.clone()) } }
+    out
+}
+
+/// The files that the file at `i` imports, by their places among `Ast.files`, also those that it only has types from.
+priv fn linked_from(a: syntax.Ast, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for name in a.files[i].links.keys_view() {
+        if a.files[i].links.lookup(name) is .Some(to) && to != check.NO_SYM { out.push(to.to_u64()) }
+    }
+    out
+}
+
+/// The files of the project that run when the one at `i` does, but for those in `elsewhere` or `known`. An import that is only used in types
+/// leaves nothing in the Luau.
+priv fn run_by(a: syntax.Ast, i: u64, elsewhere: Set<str>, known: Set<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    // By the name in this file: where it comes from.
+    let names: Map<str, u64> = Map.new()
+    let .File(stmts) = a.nodes[a.files[i].root].data else { return out }
+    for s in stmts {
+        let own: Vec<u32> = []
+        let from: u32 = match a.nodes[s].data {
+            .Import { spec, name, space, items, type_only: false, bare, .. } => {
+                if name is .Some(n) { own.push(n) }
+                if space is .Some(n) { own.push(n) }
+                for item in items { if a.nodes[item].data is .Specifier { name: n, type_only: false, .. } { own.push(n) } }
+                if own.len() == 0 && !bare { continue }
+                spec
+            }
+            .ImportRequire { name, spec, type_only: false, .. } => {
+                own.push(name)
+                spec
+            }
+            .ExportAll { spec, type_only: false, .. } => spec
+            .ExportList { items, spec: .Some(spec), type_only: false } => {
+                let to = check.linked(a, spec)
+                let gives = items.len() == 0
+                for item in items {
+                    let .Specifier { name, from: source, type_only: false } = a.nodes[item].data else { continue }
+                    if to == check.NO_SYM || !is_only_type(a, to.to_u64(), a.text(source ?? name)) { gives = true }
+                }
+                if !gives { continue }
+                spec
+            }
+            _ => { continue }
+        }
+        let to = check.linked(a, from)
+        if !is_unanswered(a, to, elsewhere, known) { continue }
+        if own.len() == 0 { out.push(to.to_u64()) }
+        for n in own { names.insert(a.text(n).clone(), to.to_u64()) }
+    }
+    // To look at each node is only worth it where something is left to find.
+    if names.len() == 0 && !a.files[i].text.contains("import(") { return out }
+    for id in a.files[i].first..a.files[i].root {
+        if a.nodes[id].data is .ImportCall(args) && args.len() > 0 && a.nodes[args[0]].data is .Str(_) {
+            let to = check.linked(a, args[0])
+            if is_unanswered(a, to, elsewhere, known) { out.push(to.to_u64()) }
+            continue
+        }
+        let .Ident(name) = a.nodes[id].data else { continue }
+        let .Some(to) = names.lookup(name) else { continue }
+        if out.contains(to) { continue }
+        if !(a.nodes[a.parent(id)].data is .Import { .. } | .ImportRequire { .. }) && is_value_use(a, id) { out.push(to) }
+    }
+    out
+}
+
+/// Whether `to` is a file of the project that neither list has.
+priv fn is_unanswered(a: syntax.Ast, to: u32, elsewhere: Set<str>, known: Set<str>) -> bool {
+    if to == check.NO_SYM || a.files[to].origin != syntax.Origin.Module { return false }
+    let path = a.files[to].path
+    !elsewhere.contains(path) && !known.contains(path)
+}
+
+/// Whether the file at `i` itself declares `name` as a type and as nothing else.
+priv fn is_only_type(a: syntax.Ast, i: u64, name: str) -> bool {
+    let .File(stmts) = a.nodes[a.files[i].root].data else { return false }
+    let is_type = false
+    for s in stmts {
+        let names: Vec<u32> = []
+        if a.nodes[s].data is .Var { decls, .. } { for d in decls { names_in_pattern(a, declared_name(a, d), mut names) } } else { names.push(type_declared_by(a, s) ?? declared_name(a, s)) }
+        if !names.any({ n => n != s && a.text(n) == name }) { continue }
+        if type_declared_by(a, s) is .None { return false }
+        is_type = true
+    }
+    is_type
+}
+
+priv fn type_declared_by(a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .Interface { name, .. } | .Alias { name, .. } => .Some(name)
+        _ => .None
+    }
+}
+
+/// The paths of the files `from` and of all that they import.
+priv fn reached_from(a: syntax.Ast, from: Vec<u64>) -> Set<str> {
+    let left = from.clone()
+    let seen: Set<str> = Set.new()
+    while (try left.pop()).ok() is .Some(i) {
+        if a.files[i].origin == syntax.Origin.Module && seen.insert(a.files[i].path.clone()) { left.append_move(linked_from(a, i)) }
+    }
+    seen
 }

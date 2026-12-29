@@ -801,7 +801,6 @@ pub fn Checker.body_here(mut c: Checker, a: syntax.Ast, sig: u32) {
     if is_generator(a, c.t.sigs[sig].node) { let _ = c.ret_of(a, sig) }
     c.body(a, sig)
     let _ = c.ret_of(a, sig)
-    let _ = c.guard_of(a, sig)
     c.site = site
     c.i.at = at
     c.i.mode = mode
@@ -831,7 +830,6 @@ pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
             progress = true
             let _ = c.ret_of(a, sig)
             c.body(a, sig)
-            let _ = c.guard_of(a, sig)
         }
         c.f.waiting = []
         if !progress && later.len() > 0 { let _ = c.done.insert(whole_func(a, later[0])) }
@@ -1131,7 +1129,8 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32) {
         if declared is .Some(to) && falls && !a.is_absent(body) { c.lacks_return(a, func, ret ?? accessor_name(a, func), to) }
         if falls && !a.is_absent(body) { c.check_returns(a, sig, declared) }
     } else {
-        let raw = c.expr(a, body, c.return_context(a, func, body, if declared is .Some(_) { declared } else { wanted }))
+        let asked = c.return_context(a, func, body, if declared is .Some(_) { declared } else { wanted })
+        let raw = if declared is .Some(to) && asked == declared { c.expr_held(a, body, to, to) } else { c.expr(a, body, asked) }
         if declared is .Some(to) {
             let given = c.settled_return(a, func, body, raw)
             c.expect_returned(a, func, checked_node(a, body), body, given, to)
@@ -1280,7 +1279,8 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
             c.misfit(a, id, .Some(e), given, made, 2322)
             return c.report(id, 2409, "Return type of constructor signature must be assignable to the instance type of the class.")
         }
-        let raw = c.expr(a, e, c.return_context(a, func, e, if declared is .Some(_) { declared } else { c.funcs[top - 1].wanted }))
+        let asked = c.return_context(a, func, e, if declared is .Some(_) { declared } else { c.funcs[top - 1].wanted })
+        let raw = if declared is .Some(to) && asked == declared { c.expr_held(a, e, to, to) } else { c.expr(a, e, asked) }
         let given = if declared is .Some(_) { c.settled_return(a, func, id, raw) } else { c.return_value(a, func, raw) }
         if declared is .Some(to) { c.expect_returned(a, func, id, e, given, to) }
     } else if declared is .Some(to) && !c.assignable(a, UNDEFINED, to) {

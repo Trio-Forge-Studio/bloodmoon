@@ -11,6 +11,8 @@
 local failure = require("./failure")
 local json = require("./roblox/json")
 local make_world = require("./roblox")
+local missing = require("./roblox/missing")
+local opening = require("./modules").opening
 local spec = require("./spec")
 local machine = host
 
@@ -27,7 +29,7 @@ local LANGUAGE: { [string]: any } = {
 	-- Frozen, as in Roblox: what one spec changes would still be so in the next.
 	bit32 = table.freeze(table.clone(bit32)), buffer = table.freeze(table.clone(buffer)),
 	math = table.freeze(table.clone(math)), string = table.freeze(table.clone(string)),
-	table = table.freeze(table.clone(table)), utf8 = table.freeze(table.clone(utf8)),
+	table = table.freeze(table.clone(table)),
 }
 -- Roblox's own part of `debug` is for its profiler, where nothing is to be seen here.
 do
@@ -36,6 +38,14 @@ do
 		library[name] = function() end
 	end
 	LANGUAGE.debug = table.freeze(library)
+	-- These need the tables of Unicode, which Luau does not have.
+	library = table.clone(utf8)
+	for _, name in { "graphemes", "nfcnormalize", "nfdnormalize" } do
+		library[name] = function()
+			missing.raise(`utf8.{name}`, nil, 2)
+		end
+	end
+	LANGUAGE.utf8 = table.freeze(library)
 end
 
 -- Read when a spec first asks for it, and once. `false` is none.
@@ -140,9 +150,10 @@ local function place_of(path: string): spec.Place
 			output = {}
 			return all
 		end,
-		listen = function(thrown_aside: (any, string) -> ())
-			world.on_error = thrown_aside
+		listen = function(thrown_aside: (any, string) -> (), running: () -> any)
+			world.on_error, world.whose = thrown_aside, running
 		end,
+		owner = world.owner,
 		module_of = function(): any
 			-- The tree has only `/`, on Windows too.
 			local is_windows = string.match(path, "^%a:") or string.match(path, "^\\\\")
@@ -166,7 +177,7 @@ local function place_of(path: string): spec.Place
 				error(`cannot read {if type(source) == "string" then source else tree.code}`, 0)
 			end
 			-- On the first line, so that every line keeps its number.
-			compiled[source] = compiled[source] or machine.compile("local script = ...; " .. text, counts[source] ~= nil)
+			compiled[source] = compiled[source] or machine.compile(opening(text) .. text, counts[source] ~= nil)
 			local run, why = machine.load(compiled[source], "=" .. name, env)
 			if not run then
 				failure.raise(why, nil, nil, string.match(why, "^(.-:%d+): ") or `{name}:1`)

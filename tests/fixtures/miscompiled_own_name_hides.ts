@@ -1,5 +1,6 @@
-// `_exp` and `_result` are names of the program, and Bloodmoon gives variables of its own these names in the same place: the
-// program's are hidden. That is so in the body of a loop without braces, and for a function that the program declares.
+// `_exp` and `_result` are names of the program, and Bloodmoon needs variables of its own in the same place: those have a number
+// then. roblox-ts gives them these names, and hides the program's, in the body of a loop without braces and for a function that the
+// program declares.
 const list = [4];
 const given = () => list;
 print(

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { asStock } from "../scripts/stock-words.mjs";
 
 const binary = process.env.BLOODMOON ?? path.join(import.meta.dirname, "../../bloodmoon.exe");
 if (!fs.existsSync(binary)) throw new Error("run `blood build bloodmoon.main -o bloodmoon.exe` first");
@@ -39,7 +40,7 @@ export function build(programs, { ext = ".ts", modules = {} } = {}) {
 	if (done.status === 0) return programs.map((_, i) => ({ code: fs.readFileSync(path.join(project, "out", `p${i}.luau`), "utf8") }));
 	// One that is refused stops the others: leave out those that are named.
 	const said = new Map();
-	for (const [line, i] of `${done.stdout}\n${done.stderr}`.matchAll(/^.*?\bp(\d+)\.tsx?:\d+:\d+: .*$/gm)) if (!said.has(+i)) said.set(+i, line);
+	for (const [line, i] of `${done.stdout}\n${done.stderr}`.matchAll(/^.*?\bp(\d+)\.tsx?:\d+:\d+: .*$/gm)) if (!said.has(+i)) said.set(+i, asStock(line));
 	if (said.size > 0) {
 		const rest = build(programs.filter((_, i) => !said.has(i)), { ext, modules });
 		let next = 0;
@@ -64,7 +65,7 @@ function answers(stdout) {
 		const end = stdout.indexOf(10, at);
 		const [, taken, size] = /^@@ \d+ (ok|no) (\d+)$/.exec(stdout.toString("utf8", at, end));
 		const text = stdout.toString("utf8", end + 1, end + 1 + +size);
-		out.push(taken === "ok" ? { code: text } : { refused: text.trim() });
+		out.push(taken === "ok" ? { code: text } : { refused: asStock(text.trim()) });
 		at = end + 1 + +size + 1;
 	}
 	return out;
@@ -106,6 +107,6 @@ export function run(programs) {
 	return programs.map((_, i) => {
 		const said = fs.readFileSync(path.join(dir, `${i}.out`), "utf8");
 		const at = said.indexOf("\n");
-		return said.slice(0, at) === "ok" ? { code: said.slice(at + 1) } : { refused: said.slice(at + 1).trim().replaceAll(/^\d+\.ts:/gm, "p.ts:") };
+		return said.slice(0, at) === "ok" ? { code: said.slice(at + 1) } : { refused: asStock(said.slice(at + 1).trim()).replaceAll(/^\d+\.ts:/gm, "p.ts:") };
 	});
 }

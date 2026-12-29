@@ -124,7 +124,8 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
     let inside: Vec<luau.Stmt> = []
     let next: luau.Expr = .None
     if compound && item.call_opt {
-        if l.called_macro(a, item.access) is .Some(_) || l.kit_method(a, item.access) is .Some(_) {
+        let is_macro = l.seen_as_is(a, item.access) && !(l.choice(a, item.access) is .Call)
+        if is_macro || l.kit_method(a, item.access) is .Some(_) {
             l.refuse(item.node, rbxts.NO_OPTIONAL_MACRO_CALL)
             return .None
         }
@@ -311,24 +312,16 @@ pub fn Lower.macro_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
         let sigs = l.c.calls_of(a, l.c.non_null(l.type_of(a, callee)))
         if sigs.len() > 0 {
             let params = l.c.t.sigs[sigs[0]].params.clone()
-            if params.len() > 0 && params[params.len() - 1].rest {
+            if params.len() > 0 && params[params.len() - 1].rest && !(found is .None && l.goes_by_place(a, callee)) {
                 l.refuse(arg, rbxts.NO_VAR_ARGS_MACRO_SPREAD)
                 return .None
             }
         }
-        let .Tuple { items: types, .. } = l.c.t.kinds[l.type_of(a, expr)] else {
+        let .Some(parts) = l.by_place(a, expr, move value, move before) else {
             l.report(arg, "roblox-ts can only spread a plain tuple into a macro")
             return .None
         }
-        if types.len() == 0 {
-            before.push(.Local { names: [l.temp("")], values: [move value] })
-            items.push(Operand { expr: .None, before: move before })
-            continue
-        }
-        let names: Vec<luau.Expr> = []
-        for i in 0..types.len() { names.push(l.temp("spread$i")) }
-        before.push(.Local { names: names.clone(), values: [move value] })
-        for name in names { items.push(Operand { expr: name.clone(), before: std.mem.take(mut before) }) }
+        items.append_move(move parts)
     }
     let p = l.plan(move items)
     let given: Vec<luau.Expr> = []
@@ -356,9 +349,21 @@ pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
     if a.nodes[access].data is .Index { index, .. } { l.not_any(a, index) }
     if a.nodes[id].data is .Call { callee, .. } { l.not_any(a, callee) }
     if a.nodes[object].data is .Super { return l.super_call(a, mut out, id, access, args) }
-    if l.called_macro(a, access) is .Some(found) { return l.macro_call(a, mut out, id, access, move base, args, .Some(found)) }
-    if l.kit_method(a, access) is .Some(found) { return l.kit_call(a, mut out, id, access, move base, args, found) }
     let from = move base
+    if l.seen_as_is(a, access) {
+        match l.choice(a, access) {
+            .One(found) => {
+                from = l.run_key(a, mut out, access, move from)
+                return l.macro_call(a, mut out, id, access, move from, args, .Some(found))
+            }
+            .Split => {
+                l.refuse_split(a, access)
+                return .None
+            }
+            .Call => {}
+        }
+    }
+    if l.kit_method(a, access) is .Some(found) { return l.kit_call(a, mut out, id, access, move from, args, found) }
     let key: luau.Expr = .None
     if a.nodes[access].data is .Member { name, .. } {
         key = luau.string(name)

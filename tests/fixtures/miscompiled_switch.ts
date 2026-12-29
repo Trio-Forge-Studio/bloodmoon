@@ -1,4 +1,4 @@
-// What roblox-ts gets wrong: declarations in a case. `bloodmoon/no-miscompiled` warns of each line that `run/miscompiled_switch.json` lets differ.
+// What roblox-ts gets wrong: declarations in a case, which the other cases use.
 /** Prints what `f` gives, or that it threw. */
 function show(name: string, f: () => unknown) {
 	const [ok, value] = pcall(f);

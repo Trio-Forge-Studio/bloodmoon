@@ -8,6 +8,7 @@ local make_coroutine = require("./coroutines")
 local make_mock = require("./mock").make
 local make_modules = require("./modules").make
 local make_show = require("./show").make
+local lunit = require("./lunit")
 local make_timers = require("./timers").make
 
 export type Job = {
@@ -30,13 +31,18 @@ export type Place = {
 	say: (event: any) -> (),
 	-- What was printed since it was last asked: { { kind, text } }.
 	printed: () -> { any },
-	-- Called once, with what takes the errors of threads that nobody waits for: thrown_aside(thrown, trace).
-	listen: ((thrown: any, trace: string) -> ()) -> (),
+	-- Called once, with what takes the errors of threads that nobody waits for, thrown_aside(thrown, trace), and with what
+	-- says which test runs.
+	listen: (thrown_aside: (thrown: any, trace: string) -> (), running: () -> any) -> (),
+	-- The test that has started the code that runs now, where that is known.
+	owner: (() -> any)?,
 
 	-- The module made of the Luau file at a path, and back.
 	module_of: (path: string) -> any,
 	file_of: (module: any) -> string?,
 	text_of: (module: any) -> string?,
+	-- Whether it is Roblox itself.
+	in_roblox: boolean?,
 	-- The function that runs a module. `name` is what errors call it. Raises when it cannot be loaded.
 	load: (module: any, name: string) -> (...any) -> ...any,
 	-- roblox-ts's runtime library, when the project has it, and whether any folder has an `init.spec`.
@@ -89,6 +95,7 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 		wait_for = place.wait_for,
 		seconds = job.seconds,
 		env = env,
+		owner = place.owner,
 	}
 	local timers = make_timers(host)
 	host.waiting = function(): { string }
@@ -119,7 +126,7 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 	local core = make_core(host)
 	local mocks = make_mock(host)
 	local failures = core.failures
-	place.listen(core.thrown_aside)
+	place.listen(core.thrown_aside, core.running)
 	env.coroutine = make_coroutine(core.thrown_aside)
 
 	local for_jest = table.clone(core.jest)
@@ -211,13 +218,17 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 		if type(value) == "function" then
 			-- TestEZ: a spec gives a function that declares its tests, `export = () => { ... }`.
 			value()
+		elseif lunit.is_class(value) then
+			lunit.declare(value, core, place.in_roblox == true)
 		elseif not uses_jest and core.count() == 0 then
-			for _, file in names do
-				if string.find(file, "/@rbxts/lunit/", 1, true) then
-					error("@rbxts/lunit is not supported. A spec can use @rbxts/jest-globals or TestEZ.", 0)
-				end
+			if type(value) == "table" and lunit.is_class(value.default) then
+				error("lunit does not find a class behind `export default`. Write `export = NAME;`", 0)
 			end
-			error("there are no tests in this file: it neither imports @rbxts/jest-globals, nor exports a function as TestEZ wants", 0)
+			error(
+				"there are no tests in this file: it neither imports @rbxts/jest-globals, nor exports a function as TestEZ wants "
+					.. "or a class with tests of @rbxts/lunit",
+				0
+			)
 		end
 		if uses_jest and core.count() == 0 then
 			error("Your test suite must contain at least one test.", 0)
