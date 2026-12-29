@@ -107,7 +107,7 @@ What a pattern takes from a variable has the type its property is known to have 
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
 
-Types follow control flow through TypeScript's own flow graph (`packages/compiler/src/check/graph.blood`, `packages/compiler/src/check/flow.blood`):
+Types follow control flow through TypeScript's own flow graph (`packages/compiler/src/check/flow/graph.blood`, `packages/compiler/src/check/flow/flow.blood`):
 loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
 optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
 type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
