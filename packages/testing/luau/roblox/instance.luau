@@ -364,7 +364,14 @@ return function(parts: any)
 		end
 	end
 
+	-- Who hears of every change, before the program does, and who of a property whose signal is asked for: `instances.watch`.
+	local watching: ((object: any, name: string) -> ())? = nil
+	local watching_signals: ((object: any, name: string) -> ())? = nil
+
 	local function changed(object: any, name: string)
+		if watching and name ~= "Parent" then
+			watching(object, name)
+		end
 		-- `Changed` comes first, whoever was connected first: seen in Studio 0.751, at once and deferred.
 		if is_value(state_of(object)) then
 			-- The values tell what they are now, and only that.
@@ -503,6 +510,9 @@ return function(parts: any)
 		if parent then
 			children_of(state_of(parent))
 			table.insert(own(state_of(parent), "children"), object)
+		end
+		if watching then
+			watching(object, "Parent")
 		end
 		if old then
 			fire(old, "ChildRemoved", object)
@@ -839,6 +849,9 @@ return function(parts: any)
 		if not found then
 			found = signal.new(name, clock, parts.is_deferred, nil, `{full_name(self)}:GetPropertyChangedSignal("{name}")`)
 			own(state, "property_signals")[name] = found
+			if watching_signals then
+				watching_signals(self, name)
+			end
 		end
 		return found
 	end
@@ -1288,6 +1301,25 @@ return function(parts: any)
 	-- Fires only for the owners that `hears` takes.
 	function instances.fire_for(found: any, hears: (any) -> boolean, ...: any)
 		signal.fire_for(found, hears, ...)
+	end
+
+	-- `given` hears of every property that changes.
+	function instances.watch(given: (object: any, name: string) -> ())
+		watching = given
+	end
+
+	-- `given` hears when a program first asks for the signal of a property.
+	function instances.watch_signals(given: (object: any, name: string) -> ())
+		watching_signals = given
+	end
+
+	-- Not a copy, so not to be changed.
+	function instances.children(object: any): { any }
+		return children_of(state_of(object))
+	end
+
+	function instances.is_destroyed(object: any): boolean
+		return state_of(object).destroyed
 	end
 
 	instances.changed = changed

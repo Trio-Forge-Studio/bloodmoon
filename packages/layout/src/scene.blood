@@ -1,0 +1,188 @@
+namespace layout
+
+pub const NOBODY: u32 = 0xffffffff
+
+/// The objects of a world, by number, and what the last `solve` found out about them.
+pub struct Scene {
+    pub kinds: Vec<u8>,
+    pub above: Vec<u32>,
+    pub kids: Vec<Vec<u32>>,
+    pub numbers: Vec<f64>,
+    pub names: Vec<str>,
+    pub words: Vec<str>,
+    pub families: Vec<str>,
+    /// What the last `solve` found out.
+    pub found: Vec<Found>,
+    measured: Vec<Measured>,
+    turn: u64,
+    /// What is worked out now stands in no screen.
+    is_loose: bool,
+}
+
+@derive(Copy)
+pub struct Rect { pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 0.0, pub h: f64 = 0.0 }
+
+@derive(Copy)
+pub struct Size { pub w: f64 = 0.0, pub h: f64 = 0.0 }
+
+/// Why a number is not certain, and for which object.
+@derive(Copy)
+pub struct Doubt { pub why: u32 = 0, pub whose: u32 = 0 }
+
+/// All in pixels of the screen, with every UIScale in it.
+@derive(Copy)
+pub struct Found {
+    pub place: Rect = Rect {},
+    pub rotation: f64 = 0.0,
+    pub scale: f64 = 1.0,
+    pub text: Size = Size {},
+    pub fits: bool = true,
+    pub canvas: Size = Size {},
+    pub window: Size = Size {},
+    /// What a list or a grid takes up.
+    pub content: Size = Size {},
+    /// Of `place`, `canvas`, `window` and `content`.
+    pub doubt: Doubt = Doubt {},
+    pub text_doubt: Doubt = Doubt {},
+}
+
+/// How large an object is. `inner` is what its children take their share of: with AutomaticSize it can be another size, that of the first of
+/// the two times that Roblox goes over them.
+@derive(Copy)
+struct Sized { size: Size = Size {}, inner: Size = Size {}, doubt: Doubt = Doubt {} }
+
+/// The last two answers of `Scene.size` for an object, each with what it was asked.
+@derive(Copy)
+priv struct Measured { a: Answer = Answer {}, b: Answer = Answer {} }
+
+@derive(Copy)
+priv struct Answer { turn: u64 = 0, room: Size = Size {}, scale: f64 = 0.0, most: Size = Size {}, sized: Sized = Sized {} }
+
+pub fn Scene.new() -> Scene {
+    Scene { kinds: [], above: [], kids: [], numbers: [], names: [], words: [], families: [], found: [], measured: [], turn: 0, is_loose: false }
+}
+
+/// Makes an object anew, without a parent, all its numbers 0. The numbers of objects have to come in order, or be used again.
+pub fn Scene.add(mut s: Scene, i: u64, kind: u8) -> bool {
+    if i > s.kinds.len() || i >= NOBODY.to_u64() { return false }
+    if i == s.kinds.len() {
+        s.kinds.push(kind)
+        s.above.push(NOBODY)
+        s.kids.push([])
+        for _ in 0..ROW { s.numbers.push(0.0) }
+        s.names.push("")
+        s.words.push("")
+        s.families.push("")
+        s.found.push(Found {})
+        s.measured.push(Measured {})
+        return true
+    }
+    s.take_out(i)
+    for k in s.kids[i].clone() { s.above[k.to_u64()] = NOBODY }
+    s.kinds[i] = kind
+    s.kids[i] = []
+    for slot in 0..ROW { s.numbers[i * ROW + slot] = 0.0 }
+    s.names[i] = ""
+    s.words[i] = ""
+    s.families[i] = ""
+    s.found[i] = Found {}
+    s.measured[i] = Measured {}
+    true
+}
+
+priv fn Scene.take_out(mut s: Scene, i: u64) {
+    let above = s.above[i]
+    if above == NOBODY { return }
+    s.above[i] = NOBODY
+    let rest: Vec<u32> = []
+    for k in s.kids[above.to_u64()] { if k.to_u64() != i { rest.push(k) } }
+    s.kids[above.to_u64()] = move rest
+}
+
+/// Puts an object after the other children of `above`, or nowhere. False when that would make a circle.
+pub fn Scene.put(mut s: Scene, i: u64, above: u32) -> bool {
+    if above != NOBODY {
+        let at = above
+        while at != NOBODY {
+            if at.to_u64() >= s.kinds.len() || at.to_u64() == i { return false }
+            at = s.above[at.to_u64()]
+        }
+    }
+    s.take_out(i)
+    if above != NOBODY {
+        s.above[i] = above
+        s.kids[above.to_u64()].push(i.to_u32())
+    }
+    true
+}
+
+pub fn Scene.at(s: Scene, i: u64, slot: u64) -> f64 { s.numbers[i * ROW + slot] }
+pub fn Scene.is(s: Scene, i: u64, slot: u64) -> bool { s.numbers[i * ROW + slot] != 0.0 }
+
+/// A share of `whole` and an offset, as a UDim has them.
+fn Scene.udim(s: Scene, i: u64, slot: u64, whole: f64, scale: f64) -> f64 { s.at(i, slot) * whole + s.at(i, slot + 1) * scale }
+
+pub fn is_gui(kind: u8) -> bool { kind == BOX || kind == TEXT || kind == SCROLL }
+
+/// The first modifier of a kind that an object has. Of two, Roblox takes the first.
+pub fn Scene.part(s: Scene, i: u64, kind: u8) -> Option<u64> {
+    for k in s.kids[i] { if s.kinds[k.to_u64()] == kind { return .Some(k.to_u64()) } }
+    .None
+}
+
+/// The layout object that places the children, if there is one.
+pub fn Scene.layout_of(s: Scene, i: u64) -> Option<u64> {
+    for k in s.kids[i] {
+        let kind = s.kinds[k.to_u64()]
+        if kind == LIST || kind == GRID || kind == STRANGE { return .Some(k.to_u64()) }
+    }
+    .None
+}
+
+/// The objects that stand directly in this one, in the order they came; what a folder holds counts as its parent's.
+pub fn Scene.inside(s: Scene, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    s.collect(i, mut out)
+    out
+}
+
+priv fn Scene.collect(s: Scene, i: u64, mut out: Vec<u64>) {
+    for k in s.kids[i] {
+        let kid = k.to_u64()
+        if is_gui(s.kinds[kid]) { out.push(kid) } else if s.kinds[kid] == OTHER { s.collect(kid, mut out) }
+    }
+}
+
+/// Puts what a layout places in its order: equals stay as they came.
+fn Scene.sorted(s: Scene, layout: u64, all: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in all { if s.is(k, VISIBLE) { out.push(k) } }
+    let by_name = s.at(layout, SORT_ORDER) == 0.0
+    let is_sorted = true
+    for a in 1..out.len() { if s.comes_after(by_name, out[a - 1], out[a]) { is_sorted = false } }
+    if is_sorted { return out }
+    // Halves that are sorted, put together: long lists are common.
+    let width: u64 = 1
+    while width < out.len() {
+        let next: Vec<u64> = []
+        let from: u64 = 0
+        while from < out.len() {
+            let half = std.num.min(from + width, out.len())
+            let end = std.num.min(from + 2 * width, out.len())
+            let a = from
+            let b = half
+            while a < half || b < end {
+                if b >= end || (a < half && !s.comes_after(by_name, out[a], out[b])) { next.push(out[a]); a += 1 } else { next.push(out[b]); b += 1 }
+            }
+            from = end
+        }
+        out = move next
+        width *= 2
+    }
+    out
+}
+
+priv fn Scene.comes_after(s: Scene, by_name: bool, a: u64, b: u64) -> bool {
+    if by_name { return s.names[a] > s.names[b] }
+    s.at(a, LAYOUT_ORDER) > s.at(b, LAYOUT_ORDER)
+}

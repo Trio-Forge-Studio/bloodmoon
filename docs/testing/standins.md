@@ -23,7 +23,7 @@ what the spec itself names and what runs when a module loads. The truth is betwe
 | + `Enum` | 82 | 144 |
 | + the usual services | 146 | 171 |
 | + interface classes, without layout | 158 | 173 |
-| Never here: layout, text sizes, physics, paths, network, badges | 174 | 174 |
+| Never here when this was counted: layout, text sizes, physics, paths, network, badges | 174 | 174 |
 
 So for **about 158 of 174 (91 %) every name they reach can be there without Roblox**. It is a count of names, not of tests that passed.
 
@@ -47,7 +47,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `DateTime` | stand-in | UTC is right; local time is UTC |
 | `Enum` | real | The enums of the excerpt of the database, old names of items too; another one raises |
 | `Instance` tree, `Find*`, `Clone`, `Destroy`, attributes, tags, `CollectionService` | real | Children, names, order, signals |
-| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read (`AbsoluteSize`). What the files of a project say is there from the beginning, attributes and tags too; a value of a type that is absent raises when it is read. `ResetPropertyToDefault` sets what a new instance of the class has, and raises for a class that code can't create. `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together, `Rotation` too; nothing moves or touches by itself |
+| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read, but for places and sizes: see "Places and sizes". What the files of a project say is there from the beginning, attributes and tags too; a value of a type that is absent raises when it is read. `ResetPropertyToDefault` sets what a new instance of the class has, and raises for a class that code can't create. `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together, `Rotation` too; nothing moves or touches by itself |
 | `WaitForChild` | real | Without a time limit and with nothing left to run, the runner says at once which child never came |
 | `BindableEvent`, `BindableFunction` | real | Tables are copied and lose their metatable, as in Roblox |
 | `RemoteEvent`, `RemoteFunction` | stand-in | Arguments are copied. See "One side or both" |
@@ -63,10 +63,29 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `Debris` | stand-in | By the clock; 10 s when no time is given; above 1000 the oldest goes at once. `MaxItems` cannot be set, as documented |
 | `Lighting` | stand-in | `ClockTime`, `TimeOfDay` and the minutes after midnight are one value. Guessed: 24 and more count from midnight for all three, and what a text that is no time says |
 | `game:BindToClose` | stand-in | Takes a function and never calls it: no place closes here |
-| Interface classes | stand-in | Properties only. `FontSize` sets `TextSize`; between two sizes it is the next one up, as in Studio. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
+| Interface classes | stand-in | Properties only. `FontSize` sets `TextSize`; between two sizes it is the next one up, as in Studio. Places and sizes: see below |
 | Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
 | `utf8.graphemes` | nearly real | All the rules of Unicode's Annex 29 (GB3 to GB999) with the data of Unicode 15.1.0; which version Roblox has is not known. Raise: a string that is not UTF-8, a place inside a character, a place that cuts a cluster in two, and a place outside the string, as `utf8.len` does. `utf8.nfcnormalize`, `utf8.nfdnormalize` absent |
 | `print`, `warn` | real | Go to the host; `typeof` and `type` know the stand-ins |
+
+## Places and sizes
+
+`AbsolutePosition`, `AbsoluteSize`, `AbsoluteRotation`, `AbsoluteContentSize`, `AbsoluteCanvasSize`, `AbsoluteWindowSize`, `TextBounds`, `TextFits`,
+`TextService:GetTextSize` and `GetTextBoundsAsync` are worked out by `packages/layout`, in a window of 1280 x 720 whose top 58 pixels are
+Roblox's. The rules come from what Studio said on 29 December 2026 to some 470 small interfaces: all but five sizes are
+the same, and those differ by one or two pixels in the width of a text.
+
+- They are right in the line after a change. The signals come when the code that made the change gives way, or at once when somebody reads
+  such a property before that. `Changed` tells of them too.
+- An object that stands in no screen has the size of its offsets, and its text has none, as in Roblox.
+- What is not known raises and names the object that is the cause: a font that is not in the program, `Builder Sans` above all, which is Roblox's
+  own; a letter that the font does not have; rich text with tags; `UIPageLayout` and `UITableLayout`; a list whose objects take a share of a side that
+  the list itself makes larger; a `SurfaceGui` with `PixelsPerStud`; a `BillboardGui` whose size has a scale. What does not depend on it still has its number.
+- **Known limit:** where one of these widths of a text differs, whatever takes its size from it differs by as much: the last line that ends in "…", a line after a
+  carriage return, a wrapped text in a box without width, and one Arimo text of three at size 8.
+- The fonts: Arimo (also `Legacy` and `Arial`), Montserrat (also `Gotham`), Source Sans Pro, Roboto, Roboto Mono and Fredoka One, in the weights of
+  `packages/layout/fonts/list.txt`, which are those that public projects use. The error names the font and the weight that is missing. Roboto follows
+  the same rule as the others, but was not compared with Studio.
 
 ## The clock
 

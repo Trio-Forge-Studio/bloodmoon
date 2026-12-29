@@ -1,0 +1,204 @@
+namespace layout
+
+/// A line of a text: from which letter to which, and how wide.
+@derive(Copy)
+pub struct Line { pub from: u64, pub to: u64, pub width: f64 = 0.0, pub is_cut: bool = false }
+
+/// How a text lies in its box.
+pub struct Laid {
+    pub letters: Vec<u32>,
+    pub lines: Vec<Line>,
+    /// The height of a line, in pixels.
+    pub size: f64,
+    pub bounds: Size,
+    pub fits: bool,
+}
+
+pub struct Wanted {
+    pub words: str,
+    /// Pixels, whole.
+    pub size: f64,
+    pub room: Size,
+    pub wraps: bool,
+    /// Whether lines that go over the height are left out.
+    pub is_low: bool,
+    /// 0 none, 1 at a word, 2 at a letter
+    pub truncate: f64,
+    pub line_height: f64,
+}
+
+priv const SPACE: u32 = 32
+priv const BREAK: u32 = 10
+priv const TAB_KEY: u32 = 9
+priv const ELLIPSIS: u32 = 0x2026
+
+/// The pixels of the em for a TextSize: Roblox's size is the height of a line. The one more fits the widths that are known,
+/// as measured in Studio.
+pub fn Font.em(f: Font, size: f64) -> f64 {
+    // Arimo's line is half a unit of 2048 higher there than its file says, by nearly all that was measured.
+    let line = if f.family == "Arimo" { f.line + 0.5 / 2048.0 } else { f.line }
+    (size + 1.0) / line
+}
+
+/// Where the pen is before each letter and after the last, for the whole text in one line. As measured in Studio, each step is a whole
+/// number of 64ths of a pixel, a line begins and ends at whole pixels of this one long line, and a tab is four spaces of whole pixels.
+priv fn Font.pens(f: Font, letters: Vec<u32>, em: f64) -> Vec<f64> {
+    let out: Vec<f64> = [0.0]
+    let pen: f64 = 0.0
+    for k in 0..letters.len() {
+        let c = letters[k]
+        if c == TAB_KEY { pen += 4.0 * (f.advance(f.glyph(SPACE)) * em).round() } else if c != BREAK {
+            let g = f.glyph(c)
+            let next = if k + 1 < letters.len() { letters[k + 1] } else { BREAK }
+            let near = if next == BREAK || next == TAB_KEY { 0.0 } else { f.kern(g, f.glyph(next)) }
+            pen += in_64ths((f.advance(g) + near) * em)
+        }
+        out.push(pen)
+    }
+    out
+}
+
+priv fn in_64ths(v: f64) -> f64 { (v * 64.0 + 0.5).floor() / 64.0 }
+
+priv fn width(pens: Vec<f64>, from: u64, to: u64) -> f64 { pens[to].round() - pens[from].round() }
+
+pub fn letters_of(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let code: u32 = c
+        if code != 13 { out.push(code) }
+    }
+    out
+}
+
+/// A letter that the font does not have, or 0.
+pub fn Font.lacks(f: Font, letters: Vec<u32>) -> u32 {
+    for c in letters { if c >= 32 && f.glyph(c) == 0 { return c } }
+    0
+}
+
+/// Puts the lines of one paragraph into `out`. False when a word had to be taken apart.
+priv fn wrap(letters: Vec<u32>, pens: Vec<f64>, begin: u64, end: u64, room: f64, mut out: Vec<Line>) -> bool {
+    let whole = true
+    let from = begin
+    let k = begin
+    // The last place to break at: where the word before it ends, and where the next line begins.
+    let has = false
+    let word_end = begin
+    let next = begin
+    while k < end {
+        if letters[k] == SPACE {
+            if k > from && letters[k - 1] != SPACE { has = true; word_end = k }
+            k += 1
+            next = k
+            continue
+        }
+        if width(pens, from, k + 1) > room && k > from {
+            if has { out.push(Line { from, to: word_end, width: width(pens, from, word_end) }); from = next } else {
+                out.push(Line { from, to: k, width: width(pens, from, k) })
+                from = k
+                whole = false
+            }
+            k = from
+            has = false
+            continue
+        }
+        k += 1
+    }
+    let to = if has && letters[end - 1] == SPACE { word_end } else { end }
+    out.push(Line { from, to, width: width(pens, from, to) })
+    whole
+}
+
+/// The start of a text that fits with a "…" after it. Such a line is measured alone.
+priv fn Font.shortened(f: Font, letters: Vec<u32>, pens: Vec<f64>, from: u64, end: u64, em: f64, room: f64, at_words: bool) -> Line {
+    let dots = in_64ths(f.advance(f.glyph(ELLIPSIS)) * em)
+    if dots.round() > room { return Line { from, to: from, width: 0.0, is_cut: true } }
+    let best = Line { from, to: from, width: dots.round(), is_cut: true }
+    let word = best
+    for k in from..end {
+        if letters[k] == SPACE && k > from && letters[k - 1] != SPACE { word = best }
+        let wide = (pens[k + 1] - pens[from] + dots).round()
+        if wide > room { break }
+        best = Line { from, to: k + 1, width: wide, is_cut: true }
+    }
+    if at_words && word.to > from { word } else { best }
+}
+
+pub fn Font.lay(f: Font, w: Wanted) -> Laid {
+    let letters = letters_of(w.words)
+    let em = f.em(w.size)
+    let pens = f.pens(letters, em)
+    let lines: Vec<Line> = []
+    // The paragraph of each line, by its end.
+    let ends: Vec<u64> = []
+    let begin: u64 = 0
+    loop {
+        let end = begin
+        while end < letters.len() && letters[end] != BREAK { end += 1 }
+        if w.wraps { let _ = wrap(letters, pens, begin, end, w.room.w, mut lines) } else { lines.push(Line { from: begin, to: end, width: width(pens, begin, end) }) }
+        while ends.len() < lines.len() { ends.push(end) }
+        if end >= letters.len() { break }
+        begin = end + 1
+    }
+    let fits = true
+    // The lines that find no room below count for the width too.
+    let wide: f64 = 0.0
+    if w.wraps { for l in lines { wide = std.num.max(wide, l.width) } }
+    if w.wraps && w.is_low {
+        let most = lines_in(w.room.h, w.size, w.line_height)
+        if lines.len() > most {
+            fits = false
+            lines.truncate(most)
+            if w.truncate != 0.0 {
+                let k = most - 1
+                lines[k] = f.shortened(letters, pens, lines[k].from, ends[k], em, w.room.w, w.truncate == 1.0)
+            }
+        }
+    }
+    for k in 0..lines.len() {
+        if lines[k].width > w.room.w && !lines[k].is_cut {
+            fits = false
+            if w.truncate != 0.0 { lines[k] = f.shortened(letters, pens, lines[k].from, lines[k].to, em, w.room.w, w.truncate == 1.0) }
+        }
+        wide = std.num.max(wide, lines[k].width)
+    }
+    let high = height_of(lines.len(), w.size, w.line_height)
+    Laid { letters: move letters, lines: move lines, size: w.size, bounds: Size { w: wide, h: high }, fits }
+}
+
+priv fn height_of(lines: u64, size: f64, line_height: f64) -> f64 { size + (lines.to_f64() - 1.0) * size * line_height }
+
+/// How many lines a height has room for, one at least.
+priv fn lines_in(height: f64, size: f64, line_height: f64) -> u64 {
+    let n: u64 = 1
+    let step = size * line_height
+    if step <= 0.0 { return 1_000_000 }
+    while n < 1_000_000 && size + n.to_f64() * step <= height { n += 1 }
+    n
+}
+
+/// The largest size, up to `most`, at which the text fits without a word taken apart.
+pub fn Font.scaled(f: Font, words: str, room: Size, line_height: f64, least: f64, most: f64) -> f64 {
+    let letters = letters_of(words)
+    let size = std.num.min(most, std.num.max(least, room.h.floor()))
+    while size > least {
+        let pens = f.pens(letters, f.em(size))
+        let lines: Vec<Line> = []
+        let is_whole = true
+        let begin: u64 = 0
+        loop {
+            let end = begin
+            while end < letters.len() && letters[end] != BREAK { end += 1 }
+            if !wrap(letters, pens, begin, end, room.w, mut lines) { is_whole = false }
+            if end >= letters.len() || !is_whole { break }
+            begin = end + 1
+        }
+        if is_whole {
+            for l in lines { if l.width > room.w { is_whole = false } }
+            if is_whole && height_of(lines.len(), size, line_height) <= room.h { return size }
+        }
+        size -= 1.0
+    }
+    least
+}
