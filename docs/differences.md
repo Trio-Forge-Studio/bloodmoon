@@ -3,8 +3,8 @@
 The Luau does what the TypeScript does as JavaScript, but for what is on this page. [AGENTS.md](../AGENTS.md) has the rule.
 Whatever is not here and comes out otherwise is a fault.
 
-An entry says what each of the two does, why, and which test shows it. A test shows it when `node golden/run.mjs NAME` runs the
-fixture and its `golden/run/NAME.json` lists the line under `"differs"`. An entry without a test needs one before anybody builds on it.
+An entry says what each of the two does, why, and which test shows it. A test shows it when `node tests/scripts/run.mjs NAME` runs the
+fixture and its `tests/fixtures/run/NAME.json` lists the line under `"differs"`. An entry without a test needs one before anybody builds on it.
 Each has a name, by which the scripts and the fixtures call it. A name stays when its text changes.
 
 ## On purpose
