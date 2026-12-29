@@ -72,6 +72,10 @@ export type World = {
 	fire: (object: any, event: string, ...any) -> (),
 	create: (class: string) -> any,
 	on_error: ((thrown: any, trace: string) -> ())?,
+	-- Whose code runs, for an error that comes late: `whose` says it when a thread is made or a handler connected, and
+	-- `owner`, asked in `on_error`, what it said then for the code that has thrown.
+	whose: (() -> any)?,
+	owner: () -> any,
 }
 
 -- Globals Roblox has and we do not, yet or ever. Naming one is harmless, using one raises.
@@ -111,6 +115,10 @@ return function(options: Options): World
 
 	function clock.say(text: string)
 		options.print("error", text)
+	end
+
+	function clock.whose(): any
+		return if world.whose then world.whose() else nil
 	end
 
 	local function warn(...: any)
@@ -165,7 +173,8 @@ return function(options: Options): World
 		clock = clock,
 		is_server = is_server,
 		is_client = is_client,
-		local_player = players.local_player,
+		client = players.client,
+		sender = players.sender,
 	})
 	make_spatial({ instances = instances, on_frame = on_frame })
 	make_lighting({ instances = instances })
@@ -261,6 +270,10 @@ return function(options: Options): World
 	world.find_source = datamodel.find_source
 	world.wait_for = clock.wait_for :: any
 	world.waiting = clock.waiting
+	world.owner = function(): any
+		local owner = clock.owner()
+		return if owner == clock.nobody then nil else owner
+	end
 	world.add_player = function(name: string?, user_id: number?): any
 		return players.add(name, user_id)
 	end

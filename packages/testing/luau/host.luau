@@ -140,9 +140,10 @@ local function place_of(path: string): spec.Place
 			output = {}
 			return all
 		end,
-		listen = function(thrown_aside: (any, string) -> ())
-			world.on_error = thrown_aside
+		listen = function(thrown_aside: (any, string) -> (), running: () -> any)
+			world.on_error, world.whose = thrown_aside, running
 		end,
+		owner = world.owner,
 		module_of = function(): any
 			-- The tree has only `/`, on Windows too.
 			local is_windows = string.match(path, "^%a:") or string.match(path, "^\\\\")

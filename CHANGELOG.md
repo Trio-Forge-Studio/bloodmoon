@@ -69,6 +69,17 @@
   that file no longer read it, nothing said that it is unused now. And with Flamework, in watch mode or with `"incremental": true`, an edit of the
   class stopped the build with TS6133, though the other file still read it. Delete `out/` once to get out of that with an older version.
 
+#### `bloodmoon test`
+
+- **`FireServer` and `InvokeServer` give your server code a player**, `Player1`, who joins with the first call. It was `undefined`, so a
+  handler that reads `player.UserId` failed. `Players.LocalPlayer` stays `undefined`.
+- **A remote in `ServerStorage` or `ServerScriptService` no longer reaches the client**, as in the game. `FireServer` and `InvokeServer` on it are an
+  error, and `FireClient` and `FireAllClients` print that nobody gets this. Put the remote in `ReplicatedStorage`.
+- When code that an earlier test started throws during another one, the message names the test that started it.
+- `bloodmoon test src/server/save.spec.ts` finds the file by the path that the report shows. It said that there are no spec files, as only the
+  path in the output counted.
+- `bloodmoon test -t NAME` warns when no test has that name. It ended as if all was well.
+
 #### The linter and the editor
 
 - `bloodmoon lint` did not end in a project whose interfaces fork and meet again over many levels.
