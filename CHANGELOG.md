@@ -78,6 +78,8 @@
   `\` at the end the Luau did not load, or Bloodmoon refused the template.
 - A value in a template that begins with a new list or set, as in `` `${new Set<number>() !== undefined}` ``, no longer makes a file that Luau does not
   load, as with roblox-ts.
+- `match` of `bloodmoon` takes a case whose name is a text with an escape, such as `"a\nb"`, where the value has that text as its type, and a name
+  in backticks. Both were refused.
 
 #### Names
 
