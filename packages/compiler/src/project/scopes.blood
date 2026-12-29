@@ -36,6 +36,18 @@ priv fn needs_of(about: std.json.Value) -> Vec<str> {
     out
 }
 
+/// Whether the project's `patterns` leave the output file `path` out of the game, wherever a `$$path` would have it.
+priv fn Router.is_left_out(r: Router, patterns: place.files.Rules, path: str) -> bool {
+    if r.resolver.files.lookup(if rojo.ext(path) == ".lua" { "${path}u" } else { path.clone() }) is .Some(_) { return false }
+    let is_known = false
+    for p in r.resolver.partitions {
+        if !rojo.is_under(path, p.fs) { continue }
+        if !patterns.leaves_out(p.fs, path) { return false }
+        is_known = true
+    }
+    is_known
+}
+
 /// A warning for each scope that a package of the game asks for in its Luau, and that the Rojo project at `config` leaves out.
 ///
 /// The import itself is right, so nothing else says it: in Roblox the package waits for the folder of that scope for ever.
@@ -43,13 +55,15 @@ priv fn needs_of(about: std.json.Value) -> Vec<str> {
 /// line of the project could name the scope of another.
 pub fn Router.lost_scopes(r: Router, config: str) -> Vec<str> needs { std.sys.Fs } {
     let turns: Vec<str> = []
+    // The project of a test build lies in the packages. The specs run there, whatever the patterns say.
+    let is_test = rojo.is_under(config, r.modules)
     let patterns = place.files.patterns_at(config)
     for key in r.shown.keys_view() {
         // The declarations of all packages are in the program, also of those that no file of the project imports.
         let from = key[0..key.find("\n") ?? 0]
         if from.contains("/node_modules/") { continue }
         // Many games leave their specs out. What only those import is not in the game.
-        if r.shown.lookup(key) is .Some(path) && package_in(r.modules, path) is .Some(name) && !patterns.leaves_out(r.translator.output(from)) { turns.push(name) }
+        if r.shown.lookup(key) is .Some(path) && package_in(r.modules, path) is .Some(name) && (is_test || !r.is_left_out(patterns, r.translator.output(from))) { turns.push(name) }
     }
     turns.sort()
     let seen: Set<str> = Set.new()
@@ -72,9 +86,12 @@ pub fn Router.lost_scopes(r: Router, config: str) -> Vec<str> needs { std.sys.Fs
             let scope = other.split("/")[0].clone()
             if told.contains(scope) || !has_luau(to, "") || !has_luau(dir, scope) { continue }
             told.insert(scope.clone())
-            // The project of a test build lies in the packages. The line is for that of the user.
-            let home = if rojo.is_under(config, r.modules) { rojo.parent(r.modules) } else { rojo.parent(config) }
-            let folder = rojo.relative(home, rojo.join(r.modules, scope))
+            if is_test {
+                // Which file is the user's own is not known here.
+                out.push("warning bloodmoon: $name needs $scope in the game, and your Rojo project does not have all of it: Roblox would wait for it forever. Give it the whole folder node_modules/$scope")
+                continue
+            }
+            let folder = rojo.relative(rojo.parent(config), rojo.join(r.modules, scope))
             let own = name.split("/")[0].clone()
             out.push("warning bloodmoon: $name needs $scope in the game, and ${rojo.base_name(config)} leaves it out: Roblox would wait for it forever. Add this beside \"$own\": \"$scope\": { \"$$path\": \"$folder\" }")
         }

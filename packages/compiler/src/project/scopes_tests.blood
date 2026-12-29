@@ -83,6 +83,28 @@ test "a scope is no warning when only files need it that the project leaves out"
     }
 }
 
+test "what the project names itself is in the game whatever a pattern says, and a folder outside of the project's own counts too" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_scopes("")?
+        let laid = std.sys.Fs.read_text("$HOME/default.project.json")?.replace("{ \"name\": \"game\",", "{ \"name\": \"game\", \"globIgnorePaths\": [\"**/tests\"],")
+        let code = std.sys.Fs.read_text("$HOME/src/view.ts")?
+        write_at("src/view.ts", "export const twice = 2;\n")?
+        write_at("src/tests/view.ts", code)?
+        write_at("default.project.json", laid)?
+        assert said_twice()? == ""
+        write_at("default.project.json", laid.replace("\"TS\":", "\"T\": { \"$$path\": \"out/tests\" }, \"TS\":"))?
+        assert said_twice()?.contains("@rbxts/view needs @rbxts-js")
+        // The same from a project file in a folder of its own.
+        std.sys.Fs.remove("$HOME/default.project.json")?
+        for (pattern, is_silent) in [("**/tests", true), ("out/tests", false)] {
+            write_at("places/a.project.json", laid.replace("**/tests", pattern).replace("\"$$path\": \"", "\"$$path\": \"../"))?
+            let held = Held { given: .Some(syntax.Ast.new()), is_kept: true }
+            let said = build_with(command(["-p", HOME.clone(), "--rojo", "$HOME/places/a.project.json"], "/work")?, mut held)?.show(.Plain)
+            assert if is_silent { said == "" } else { said.contains("a.project.json leaves it out") && said.contains("\"../node_modules/@rbxts-js\"") }
+        }
+    }
+}
+
 test "a scope that is only needed by a package of a package is a warning too" {
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
         lay_scopes("")?
