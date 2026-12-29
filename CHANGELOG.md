@@ -80,6 +80,8 @@
 - **The compiler crashed when an enum read a `const` that leads back to itself through another file.**
 - A variable, function or loop variable of yours named as one that the compiler makes, such as `_exp`, `_continue` or `_fallthrough`, no longer
   stands in for it. As with roblox-ts, a `switch` then compared the wrong value or went on with the wrong case, without an error.
+- `text[key]` with a key that can be a text, such as a `${number}`, called your own `tonumber` where a file has a variable of that name. It gave `undefined`
+  or stopped with an error, as with roblox-ts.
 
 #### Types and errors
 
