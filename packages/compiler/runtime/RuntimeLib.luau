@@ -261,6 +261,38 @@ function TS.generator(callback)
 	}
 end
 
+-- Where the index `index`, which counts from 0, stands in a list of `length` entries, or `default` without one: cut to a
+-- whole number, counted from the end below 0, and never outside the list. `NaN` is 0.
+local function place(index, length, default)
+	if index == nil then
+		return default
+	elseif index ~= index then
+		return 0
+	end
+	local whole = math.modf(index)
+	if whole < 0 then
+		return math.max(length + whole, 0)
+	end
+	return math.min(whole, length)
+end
+
+-- `list.at(index)` of an index that is not written out.
+function TS.at(list, index)
+	local whole = if index == index then math.modf(index) else 0
+	if whole < 0 then
+		whole += #list
+	end
+	return list[whole + 1]
+end
+
+-- `list.slice(start, finish)`, as JavaScript has it.
+function TS.slice(list, start, finish)
+	local length = #list
+	local from = place(start, length, 0)
+	local to = place(finish, length, length)
+	return table.move(list, from + 1, to, 1, table.create(math.max(to - from, 0)))
+end
+
 -- How many entries are put in order one by one, before they are merged.
 local SORT_RUN = 8
 

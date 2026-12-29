@@ -233,6 +233,7 @@
 		table: {
 			sort: (list, before) => void list.sort(before),
 			create: (n, v) => Array.from({ length: n }, () => v),
+			freeze: value => Object.freeze(value),
 			clone: list => (Array.isArray(list) ? [...list] : { ...list }),
 			concat: (list, by = "") => list.join(by),
 			clear: list => void list.clear(),
