@@ -149,6 +149,17 @@ the files that a game gets, which GitHub does for every entry of the queue.
 
 A project that imports nothing of it pays for one question to the file system: whether `include/bloodmoon` is there.
 
+### The runtime library in the output
+
+A Rojo project without a place for `include`, and with an entry for `out/.bloodmoon`, has the runtime library there, and
+it holds what the game uses of it. `project/runtime_layout.blood` decides which of the two it is, after the Rojo project
+is read, and writes the library after the build. `project/runtime_used.blood` finds what is used in every Luau file and
+model that the project puts into the game, and `project/runtime_cut.blood` cuts the library into its parts, by the blank
+lines before a line that is not indented, and keeps those that the wanted names lead to. So a change of
+`runtime/RuntimeLib.luau` needs no list of what depends on what, but its functions have to stay apart by a blank line,
+with nothing indented after one outside a function. Our own library's modules lie directly in that folder, which is
+`ReplicatedStorage.bloodmoon` in the game.
+
 ### Several cores
 
 `packages/compiler/src/project/groups.blood` splits the files of a larger program into groups, and each group is
