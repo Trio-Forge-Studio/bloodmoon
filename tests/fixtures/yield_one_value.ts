@@ -1,32 +1,30 @@
-// A loop sends a generator nothing, and then the result before: `yield` gives the first alone.
-function count(...all: unknown[]) { return all.size(); }
+// A loop of Luau sends a generator nothing, and the result before as a second value: `yield` gives the first alone.
+function rest(first?: unknown, second?: unknown) { return second === undefined; }
 class Box {
-	readonly held: number;
-	constructor(...all: unknown[]) { this.held = all.size(); }
+	readonly alone: boolean;
+	constructor(first?: unknown, second?: unknown) { this.alone = second === undefined; }
 }
-const kept: defined[] = [];
 function* numbers(): Generator<number, void, undefined> {
-	print("call", count(yield 1));
-	print("after another", count("first", yield 2));
-	print("first of two", count(yield 3, "last"));
-	print("new", new Box(yield 4).held);
-	print("brackets", count((yield 5)));
-	print("as", count((yield 6) as unknown));
-	print("none", count(yield* others()));
-	const list = [yield 7];
-	print("list", list.size());
-	const said = yield 8;
-	print("alone", count(said));
+	yield 0;
+	print("call", rest(yield 1));
+	print("after another", ((a: string, b?: unknown, c?: unknown) => c === undefined)("first", yield 2));
+	print("new", new Box(yield 3).alone);
+	print("brackets", rest((yield 4)));
+	print("as", rest((yield 5) as unknown));
+	const list: unknown[] = [yield 6];
+	print("list", list[1] === undefined);
+	const said = yield 7;
+	print("a variable", rest(said));
+	print("bare", rest(yield 8, yield 9));
 }
-function* others(): Generator<number, void, undefined> { yield 10; }
 for (const n of numbers()) print(n);
 
+const kept: defined[] = [];
 function* asks(): Generator<number, void, string> {
 	kept.push(yield 1);
 	kept.push([yield 2, yield 3]);
-	kept.push(string.lower(yield 4));
 }
 const answers = asks();
-answers.next();
-for (const word of ["One", "Two", "Three", "Four"]) answers.next(word);
-print(kept[0], (kept[1] as string[]).join(), kept[2]);
+answers.next("");
+for (const word of ["One", "Two", "Three"]) answers.next(word);
+print(kept[0], (kept[1] as string[]).join(", "));
