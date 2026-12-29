@@ -28,6 +28,9 @@
 
 #### The linter and the editor
 
+- `roblox-ts/misleading-lua-tuple-checks` no longer reports a type of your own called `LuaTuple` that is one value in Luau, such as
+  `type LuaTuple<T> = { first: T }`. eslint-plugin-roblox-ts does.
+
 ### Faster
 
 ## 0.1.0-alpha.11
