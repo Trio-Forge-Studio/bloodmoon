@@ -1,9 +1,11 @@
 // What a program says about the members of a class as a whole. By hand.
 
-/** The names of an instance's properties. */
-type InstancePropertyNames<T extends Instance> = {
+/** The names of the properties that a value of a class has. */
+type PropertyNames<T extends RBXObject> = {
 	[K in keyof T]-?: K extends "Changed" | `_nominal_${string}` ? never : T[K] extends Callback | RBXScriptSignal ? never : K;
 }[keyof T];
+/** The names of an instance's properties. */
+type InstancePropertyNames<T extends Instance> = PropertyNames<T>;
 /** The names of an instance's methods and callbacks. */
 type InstanceMethodNames<T extends Instance> = { [K in keyof T]-?: T[K] extends Callback ? K : never }[keyof T];
 /** The names of an instance's events. */

@@ -128,7 +128,8 @@ function operators(d) {
 		.join("");
 }
 
-let dataText = HEAD;
+if (reference.brick_colors.length < 200) throw new Error("the page of BrickColor has another table");
+let dataText = `${HEAD}/** The names of the brick colors. */\ntype BrickColorName = ${reference.brick_colors.map(n => JSON.stringify(n)).join(" | ")};\n`;
 for (const d of reference.datatypes) {
 	if (known.isOut(d.name)) continue;
 	const [head] = known.lines(d.name) ?? [`interface ${d.name}`];

@@ -251,7 +251,7 @@ interface AnimationClipProvider extends Instance {
 	GetAnimatedImageClipFramesAsync(content: Content, clipName: string): { FrameName: string; Duration: number }[];
 	/** @yields */
 	GetAnimatedImageClipsAsync(content: Content): string[];
-	GetAnimatedImageClipsChangedSignal(content: Content): RBXScriptSignal;
+	GetAnimatedImageClipsChangedSignal(content: Content): RBXScriptSignal<(names: string[]) => void>;
 	/** @yields */
 	GetAnimatedImageFrameIndexAtTimeAsync(content: Content, clipName: string, timePosition: number): number;
 	/** Returns a `AnimationClip` based on the specified assetId asynchronously. @yields */
@@ -372,7 +372,7 @@ interface AnimationTrack extends Instance {
 	/** Changes the weight of an animation, with the optional `fadeTime` parameter determining how long it takes for `AnimationTrack.WeightCurrent` to reach `AnimationTrack.WeightTarget`. */
 	AdjustWeight(weight?: number, fadeTime?: number): void;
 	/** Returns an `RBXScriptSignal` (event) that fires when a specified `KeyframeMarker` has been hit in an `animation`. */
-	GetMarkerReachedSignal(name: string): RBXScriptSignal;
+	GetMarkerReachedSignal(name: string): RBXScriptSignal<(value: string) => void>;
 	/** Returns the value of a parameter on the animation graph by key. Returns nil if the parameter has not been set. */
 	GetParameter(key: string): unknown;
 	/** Returns a dictionary of parameter values initially set as instance attributes on the `AnimationGraphDefinition` instance used to build the animation graph inside this track. */
@@ -2642,9 +2642,9 @@ interface CollectionService extends Instance {
 	/** Gets an array of every `Collection` the given instance is currently a member of. */
 	GetCollections(instance: Instance): Collection[];
 	/** Returns a signal that fires when a given tag is added to an instance. */
-	GetInstanceAddedSignal(tag: string): RBXScriptSignal;
+	GetInstanceAddedSignal(tag: string): RBXScriptSignal<(instance: Instance) => void>;
 	/** Returns a signal that fires when a given tag is removed from an instance. */
-	GetInstanceRemovedSignal(tag: string): RBXScriptSignal;
+	GetInstanceRemovedSignal(tag: string): RBXScriptSignal<(instance: Instance) => void>;
 	/** Returns an array of instances in the game with a given tag. */
 	GetTagged(tag: string): Instance[];
 	/** Gets an array of all tags applied to a given instance. */
@@ -2769,7 +2769,7 @@ interface ConfigSnapshot extends RBXObject {
 	/** Returns the value for the given key. */
 	GetValue(key: string): unknown;
 	/** Returns a signal that fires when the value for the given key changes due to a refresh. */
-	GetValueChangedSignal(key: string): RBXScriptSignal;
+	GetValueChangedSignal(key: string): RBXScriptSignal<() => void>;
 	/** Refreshes the snapshot to the latest configuration values. */
 	Refresh(): void;
 	/** Fires when a newer version of the configuration is available. */
@@ -2813,7 +2813,7 @@ interface ContentProvider extends Instance {
 	/** Gets the current `AssetFetchStatus` of the `contentId` provided. */
 	GetAssetFetchStatus(contentId: string): Enum.AssetFetchStatus;
 	/** A signal that fires when the `AssetFetchStatus` of the provided content changes. */
-	GetAssetFetchStatusChangedSignal(contentId: string): RBXScriptSignal;
+	GetAssetFetchStatusChangedSignal(contentId: string): RBXScriptSignal<(status: Enum.AssetFetchStatus) => void>;
 	/** Returns an array of the asset IDs that currently have a registered encryption key. */
 	ListEncryptedAssets(): string[];
 	/** Queues an asset to be downloaded by the `ContentProvider`. @deprecated This item has been superseded by `ContentProvider:PreloadAsync()` which should be used in all new work. */
@@ -4362,7 +4362,8 @@ interface GlobalDataStore extends Instance {
 	/** Sets the value of the data store for the given key. @yields */
 	SetAsync(key: string, value: unknown, userIds?: readonly number[], options?: DataStoreSetOptions): string;
 	/** Updates a key's value with a new value from the specified callback function. @yields */
-	UpdateAsync<Old = unknown, New = Old>(key: string, transformFunction: (value: Old | undefined, keyInfo: DataStoreKeyInfo | undefined) => LuaTuple<[newValue: New | undefined, userIds?: readonly number[], metadata?: object]> | New | undefined): LuaTuple<[value: New | undefined, keyInfo: DataStoreKeyInfo | undefined]>;
+	UpdateAsync<Old = unknown, New = Old>(key: string, transformFunction: (value: Old | undefined, keyInfo: DataStoreKeyInfo | undefined) => LuaTuple<[newValue: New | undefined]> | LuaTuple<[newValue: New | undefined, userIds: readonly number[] | undefined]> | LuaTuple<[newValue: New | undefined, userIds: readonly number[] | undefined, metadata: object | undefined]>): LuaTuple<[value: New | undefined, keyInfo: DataStoreKeyInfo | undefined]>;
+	UpdateAsync<Old = unknown, New = Old>(key: string, transformFunction: (value: Old | undefined, keyInfo: DataStoreKeyInfo | undefined) => New | undefined): LuaTuple<[value: New | undefined, keyInfo: DataStoreKeyInfo | undefined]>;
 }
 /** Collection of menu settings for Roblox Studio. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/GlobalSettings) */
 interface GlobalSettings extends GenericSettings {
@@ -5768,7 +5769,7 @@ interface Instance extends RBXObject {
 	/** Returns the value which has been assigned to the given attribute name. */
 	GetAttribute(attribute: string): AttributeValue | undefined;
 	/** Returns an event that fires when the given attribute changes. */
-	GetAttributeChangedSignal(attribute: string): RBXScriptSignal;
+	GetAttributeChangedSignal(attribute: string): RBXScriptSignal<() => void>;
 	/** Returns a dictionary of the instance's attributes. */
 	GetAttributes(): Map<string, AttributeValue>;
 	/** Returns an array containing all of the instance's children. */
@@ -5780,7 +5781,7 @@ interface Instance extends RBXObject {
 	/** Returns the styled or explicitly modified value of the specified property, or else the default property value if it hasn't been styled/modified. */
 	GetStyled(name: string, selector?: string): unknown;
 	/** Returns an event that fires when the given style property changes on the instance. */
-	GetStyledPropertyChangedSignal(property: string): RBXScriptSignal;
+	GetStyledPropertyChangedSignal(property: string): RBXScriptSignal<() => void>;
 	/** Gets an array of all tags applied to the instance. */
 	GetTags(): string[];
 	/** Check whether the instance has a given tag. */
@@ -5805,8 +5806,6 @@ interface Instance extends RBXObject {
 	/** Returns the child of the `Instance` with the given name. If the child does not exist, it will yield the current thread until it does. */
 	WaitForChild(name: string | number): Instance;
 	WaitForChild(name: string | number, timeOut: number): Instance | undefined;
-	/** Returns an array of the object's children. @deprecated This item has been superseded by `Instance:GetChildren()` which should be used in all new work. */
-	children(): Instance[];
 	/** @deprecated This deprecated function is a variant of `Instance:Clone()` which should be used instead. */
 	clone<T extends Instance>(this: T): T;
 	/** @deprecated This deprecated function is a variant of `Instance:Destroy()` which should be used instead. */
@@ -6472,7 +6471,8 @@ interface MemoryStoreSortedMap extends Instance {
 	/** Sets the value of a key. @yields */
 	SetAsync(key: string, value: unknown, expiration: number, sortKey?: number | string): boolean;
 	/** Retrieves the value and sort key of a key from a sorted map and updates it with a new value and sort key. @yields */
-	UpdateAsync<Old = unknown, New = Old>(key: string, transformFunction: (oldValue: Old | undefined, oldSortKey: number | string | undefined) => LuaTuple<[value: New | undefined, sortKey?: number | string]> | New | undefined, expiration: number): LuaTuple<[value: New | undefined, sortKey: number | string | undefined]>;
+	UpdateAsync<Old = unknown, New = Old>(key: string, transformFunction: (oldValue: Old | undefined, oldSortKey: number | string | undefined) => LuaTuple<[value: New | undefined]> | LuaTuple<[value: New | undefined, sortKey: number | string | undefined]>, expiration: number): LuaTuple<[value: New | undefined, sortKey: number | string | undefined]>;
+	UpdateAsync<Old = unknown, New = Old>(key: string, transformFunction: (oldValue: Old | undefined, oldSortKey: number | string | undefined) => New | undefined, expiration: number): LuaTuple<[value: New | undefined, sortKey: number | string | undefined]>;
 }
 /** An internal Roblox service that is responsible for fetching, parsing and caching meshes. This service cannot be used by developers. [Creator Hub](https://create.roblox.com/docs/reference/engine/classes/MeshContentProvider) */
 interface MeshContentProvider extends CacheableContentProvider {
@@ -6758,7 +6758,7 @@ interface RBXObject {
 	/** @deprecated This deprecated property is a variant of `Object.ClassName` which should be used instead. */
 	readonly className: string;
 	/** Get an event that fires when a given property of the object changes. */
-	GetPropertyChangedSignal(property: string): RBXScriptSignal;
+	GetPropertyChangedSignal<T extends RBXObject>(this: T, property: PropertyNames<T>): RBXScriptSignal<() => void>;
 	/** Returns true if an object's class matches or inherits from a given class. */
 	IsA<T extends keyof Objects>(className: T): this is Objects[T];
 	/** @deprecated This deprecated function is a variant of `Object:IsA()` which should be used instead. */
@@ -7986,9 +7986,9 @@ interface RemoteCommandService extends Instance {
 	/** Returns the `Player` for the Studio collaborator who started the command that is currently executing. */
 	GetExecutingPlayer(): Player | undefined;
 	/** Returns a signal that fires on the server each time the Studio client that started the command sends it an update. */
-	GetReceivedUpdateSignal(): RBXScriptSignal;
+	GetReceivedUpdateSignal(): RBXScriptSignal<(...values: unknown[]) => void>;
 	/** Returns a signal that fires on the server when the command that is currently executing is being stopped. */
-	GetStoppingSignal(): RBXScriptSignal;
+	GetStoppingSignal(): RBXScriptSignal<() => void>;
 	/** Sends a set of values from the running command back to the Studio client that started it. */
 	SendUpdate(...args: unknown[]): void;
 }

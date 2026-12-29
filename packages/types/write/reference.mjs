@@ -13,7 +13,10 @@ export function readReference(folder) {
 			.filter(f => f.endsWith(".yaml"))
 			.map(f => YAML.parse(fs.readFileSync(path.join(root, kind, f), "utf8")))
 			.sort(byName);
+	const colors = fs.readFileSync(path.join(root, "datatypes/BrickColor.yaml"), "utf8").matchAll(/<ColorSwatch.*\n\s*<td>([^<]+)<\/td>/g);
 	return {
+		/** The names in the table of the page of `BrickColor`, in its order. */
+		brick_colors: [...new Set([...colors].map(([, name]) => name.trim()))],
 		studio: fs.readFileSync(path.join(root, "STUDIO_VERSION"), "utf8").split("\n")[0].trim(),
 		classes: read("classes"),
 		enums: read("enums"),
@@ -43,6 +46,9 @@ export function comment(pad, thing, more = "") {
 	const text = [plain(thing.summary), more, waits, old].filter(Boolean).join(" ");
 	return text ? `${pad}/** ${text} */\n` : "";
 }
+
+/** Whether a description says what a parameter is when nothing is given for it. */
+export const saysDefault = text => /^\W*optional\b|\bdefaults? to\b/i.test(text ?? "");
 
 /** Whether a description says that there may be nothing. */
 export const saysNil = text => /\bnil\b/.test(text ?? "");

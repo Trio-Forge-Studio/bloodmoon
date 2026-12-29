@@ -2,6 +2,8 @@
 // From the engine reference of Roblox (https://github.com/Roblox/creator-docs, 544668251d73, Studio 0.751.0.7511605), (c) Roblox Corporation,
 // under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed by us: turned into TypeScript, descriptions cut
 // short, types made more exact. Roblox has no part in this file.
+/** The names of the brick colors. */
+type BrickColorName = "White" | "Grey" | "Light yellow" | "Brick yellow" | "Light green (Mint)" | "Light reddish violet" | "Pastel Blue" | "Light orange brown" | "Nougat" | "Bright red" | "Med. reddish violet" | "Bright blue" | "Bright yellow" | "Earth orange" | "Black" | "Dark grey" | "Dark green" | "Medium green" | "Lig. Yellowich orange" | "Bright green" | "Dark orange" | "Light bluish violet" | "Transparent" | "Tr. Red" | "Tr. Lg blue" | "Tr. Blue" | "Tr. Yellow" | "Light blue" | "Tr. Flu. Reddish orange" | "Tr. Green" | "Tr. Flu. Green" | "Phosph. White" | "Light red" | "Medium red" | "Medium blue" | "Light grey" | "Bright violet" | "Br. yellowish orange" | "Bright orange" | "Bright bluish green" | "Earth yellow" | "Bright bluish violet" | "Tr. Brown" | "Medium bluish violet" | "Tr. Medi. reddish violet" | "Med. yellowish green" | "Med. bluish green" | "Light bluish green" | "Br. yellowish green" | "Lig. yellowish green" | "Med. yellowish orange" | "Br. reddish orange" | "Bright reddish violet" | "Light orange" | "Tr. Bright bluish violet" | "Gold" | "Dark nougat" | "Silver" | "Neon orange" | "Neon green" | "Sand blue" | "Sand violet" | "Medium orange" | "Sand yellow" | "Earth blue" | "Earth green" | "Tr. Flu. Blue" | "Sand blue metallic" | "Sand violet metallic" | "Sand yellow metallic" | "Dark grey metallic" | "Black metallic" | "Light grey metallic" | "Sand green" | "Sand red" | "Dark red" | "Tr. Flu. Yellow" | "Tr. Flu. Red" | "Gun metallic" | "Red flip/flop" | "Yellow flip/flop" | "Silver flip/flop" | "Curry" | "Fire Yellow" | "Flame yellowish orange" | "Reddish brown" | "Flame reddish orange" | "Medium stone grey" | "Royal blue" | "Dark Royal blue" | "Bright reddish lilac" | "Dark stone grey" | "Lemon metalic" | "Light stone grey" | "Dark Curry" | "Faded green" | "Turquoise" | "Light Royal blue" | "Medium Royal blue" | "Rust" | "Brown" | "Reddish lilac" | "Lilac" | "Light lilac" | "Bright purple" | "Light purple" | "Light pink" | "Light brick yellow" | "Warm yellowish orange" | "Cool yellow" | "Dove blue" | "Medium lilac" | "Slime green" | "Smoky grey" | "Dark blue" | "Parsley green" | "Steel blue" | "Storm blue" | "Lapis" | "Dark indigo" | "Sea green" | "Shamrock" | "Fossil" | "Mulberry" | "Forest green" | "Cadet blue" | "Electric blue" | "Eggplant" | "Moss" | "Artichoke" | "Sage green" | "Ghost grey" | "Plum" | "Olivine" | "Laurel green" | "Quill grey" | "Crimson" | "Mint" | "Baby blue" | "Carnation pink" | "Persimmon" | "Maroon" | "Daisy orange" | "Pearl" | "Fog" | "Salmon" | "Terra Cotta" | "Cocoa" | "Wheat" | "Buttermilk" | "Mauve" | "Sunrise" | "Tawny" | "Cashmere" | "Khaki" | "Lily white" | "Seashell" | "Burgundy" | "Cork" | "Burlap" | "Beige" | "Oyster" | "Pine Cone" | "Fawn brown" | "Hurricane grey" | "Cloudy grey" | "Linen" | "Copper" | "Medium brown" | "Bronze" | "Flint" | "Dark taupe" | "Burnt Sienna" | "Institutional white" | "Mid gray" | "Really black" | "Really red" | "Deep orange" | "Alder" | "Dusty Rose" | "Olive" | "New Yeller" | "Really blue" | "Navy blue" | "Deep blue" | "Cyan" | "CGA brown" | "Magenta" | "Pink" | "Teal" | "Toothpaste" | "Lime green" | "Camo" | "Grime" | "Lavender" | "Pastel light blue" | "Pastel orange" | "Pastel violet" | "Pastel blue-green" | "Pastel green" | "Pastel yellow" | "Pastel brown" | "Royal purple" | "Hot pink";
 /** A reward that can be granted to users upon watching rewarded video ads. [Creator Hub](https://create.roblox.com/docs/reference/engine/datatypes/AdReward) */
 interface AdReward {
 	readonly _nominal_AdReward: unique symbol;
@@ -39,7 +41,7 @@ interface BrickColor {
 	/** The `Color3` associated with the `BrickColor`. */
 	readonly Color: Color3;
 	/** The name associated with the `BrickColor`. */
-	readonly Name: string;
+	readonly Name: BrickColorName;
 	/** The unique number that identifies the `BrickColor`. */
 	readonly Number: number;
 	/** The blue component of the `BrickColor` (between 0 and 1). */
@@ -47,7 +49,7 @@ interface BrickColor {
 	/** The green component of the `BrickColor` (between 0 and 1). */
 	readonly g: number;
 	/** The name associated with the `BrickColor`. @deprecated This property is functionally equivalent to `BrickColor.Name`. */
-	readonly name: string;
+	readonly name: BrickColorName;
 	/** The unique number that identifies the `BrickColor`. @deprecated This property is functionally equivalent to `BrickColor.Number`. */
 	readonly number: number;
 	/** The red component of the `BrickColor` (between 0 and 1). */
@@ -77,7 +79,7 @@ interface BrickColorConstructor {
 	/** Constructs the closest `BrickColor` that can be matched to the specified RGB components. */
 	new (r: number, g: number, b: number): BrickColor;
 	/** Constructs a `BrickColor` from its name. */
-	new (name: string): BrickColor;
+	new (name: BrickColorName): BrickColor;
 	/** Constructs the closest `BrickColor` that can be matched to the specified `Color3`. */
 	new (color: Color3): BrickColor;
 	/** Constructs a `BrickColor` from its palette index. */

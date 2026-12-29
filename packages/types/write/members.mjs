@@ -1,5 +1,5 @@
 // The lines of classes and data types. Every member is one line, in one of the forms that `README.md` lists.
-import { comment, saysNil } from "./reference.mjs";
+import { comment, saysDefault, saysNil } from "./reference.mjs";
 
 const RESERVED = new Set(["function", "new", "in", "class", "default", "delete", "with", "this", "enum", "import", "export", "null", "true", "false", "return", "var", "case", "for"]);
 const isName = text => /^[A-Za-z_]\w*$/.test(text);
@@ -17,7 +17,7 @@ export function memberWriter({ read, known, classes, tell }) {
 		if (by_hand) return by_hand.type;
 		const { type, isOpen, missing } = read(text);
 		if (missing.length) tell(place, `nobody declares ${missing.join(", ")}`);
-		else if (isOpen) tell(place, `only says "${text}"`);
+		else if (isOpen || type === "RBXScriptSignal") tell(place, `only says "${text}"`);
 		else if (!mayBeNil(type) && type !== "void" && (classes.has(type) || saysNil(said))) {
 			if (!can_be_emptied) tell(place, `may be nil: ${type}`);
 			return withNil(type);
@@ -62,7 +62,7 @@ export function memberWriter({ read, known, classes, tell }) {
 			}
 			let { type, may } = wanted(at, text);
 			if (!known.type(at)) {
-				may = p.default != null || mayBeNil(type) || /^\W*optional\b/i.test(p.summary ?? "");
+				may = p.default != null || mayBeNil(type) || saysDefault(p.summary);
 				if (!may && saysNil(p.summary)) type = withNil(type);
 			}
 			return { name, type, may };

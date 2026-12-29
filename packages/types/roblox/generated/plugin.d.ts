@@ -239,7 +239,7 @@ interface Plugin {
 	/** Creates a `DockWidgetPluginGui` given a `DockWidgetPluginGuiInfo`. @yields */
 	CreateDockWidgetPluginGuiAsync(pluginGuiId: string, dockWidgetPluginGuiInfo: DockWidgetPluginGuiInfo): DockWidgetPluginGui;
 	/** Creates a `PluginAction` which represents a generic performable action in Studio with no directly‑associated `PluginToolbarButton`. */
-	CreatePluginAction(actionId: string, text: string, statusTip: string, iconName: string, allowBinding?: boolean): PluginAction;
+	CreatePluginAction(actionId: string, text: string, statusTip: string, iconName?: string, allowBinding?: boolean): PluginAction;
 	/** Creates a new plugin menu. */
 	CreatePluginMenu(id: string, title?: string, icon?: string): PluginMenu;
 	/** Creates a new `PluginToolbar` with the given name. */
@@ -281,9 +281,9 @@ interface Plugin {
 	/** Opens a window in Roblox Studio that prompts the user to select an existing `AssetType.Animation` asset. The `assetType` parameter must be `Animation`; other values are not supported and cause an error. @yields */
 	PromptForExistingAssetIdAsync(assetType: string): number;
 	/** Prompts the user to save their current selection with the specified file name. @yields @deprecated This method has been superseded by `PromptSaveSelectionAsync()`. */
-	PromptSaveSelection(suggestedFileName: string): boolean;
+	PromptSaveSelection(suggestedFileName?: string): boolean;
 	/** Prompts the user to save their current selection with the specified file name. @yields */
-	PromptSaveSelectionAsync(suggestedFileName: string): boolean;
+	PromptSaveSelectionAsync(suggestedFileName?: string): boolean;
 	/** Opens an upload window for the user's current selection. */
 	SaveSelectedToRoblox(): void;
 	/** Activates the specified Roblox Studio tool. */
@@ -363,7 +363,7 @@ interface PluginMenu {
 	/** Adds the given menu as a separator. */
 	AddMenu(menu: Instance): void;
 	/** Creates a temporary action that is hidden from Studio's customize shortcuts window. */
-	AddNewAction(actionId: string, text: string, icon: string): PluginAction;
+	AddNewAction(actionId: string, text: string, icon?: string): PluginAction;
 	/** Adds a separator between items in the menu. */
 	AddSeparator(): void;
 	/** Clears the menu. */
