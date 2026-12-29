@@ -394,6 +394,7 @@ says what to write.
 | `bloodmoon/no-key-press-while-typing` | warn | yes | |
 | `bloodmoon/no-method-cast` | warn | yes | |
 | `bloodmoon/no-missed-players` | off | yes | |
+| `bloodmoon/no-missing-wait` | warn | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
 | `bloodmoon/no-server-only` | warn | yes | |
 | `bloodmoon/no-stale-character` | warn | yes | |
@@ -500,6 +501,54 @@ handler gives the player to. A handler that makes no use of the player is left a
 
 An editor shows fewer of these than `bloodmoon lint`: when the handler gives the player to a function that other files can call too, it cannot know
 whether one does.
+
+### `bloodmoon/no-missing-wait`
+
+```ts
+// The types of the game: what is in the map when it starts.
+declare const CHILDREN: unique symbol;
+interface GameMap extends Folder {
+	/** @streams */
+	readonly Shop: Model;
+	readonly [CHILDREN]: { Shop: Model };
+}
+
+// In StarterPlayerScripts
+const shop = Workspace.Map.Shop;                 // reported
+const shop = Workspace.Map.WaitForChild("Shop"); // waits until it is there
+```
+
+With [streaming](https://create.roblox.com/docs/workspace/streaming), Roblox sends the parts and models of a map to a player bit by bit. Reading one with a
+dot before it is there is an error. The server has all of them from the start.
+
+[`bloodmoon tree`](rojo.md#types-of-the-instances-in-the-game) writes these types, and marks with `@streams` what may come later. Without them the rule has
+nothing to say. If you write them yourself: children stand under `[CHILDREN]`, a global `unique symbol`. A model that comes with all that is in it has
+`@streams whole`, with no mark inside it, and a mark on an index such as `` [name: `Tile${number}`] `` counts for each name that fits.
+
+It reports a child that is read from `Workspace` when all of this is known:
+
+- only players run the file, going by your Rojo project, as for [`bloodmoon/no-server-only`](#bloodmoonno-server-only);
+- the file runs when the player starts: it is a `.client.ts`, or one of these imports it, directly or not. A file that only `require` loads may run much
+  later. With `addPaths()` of Flamework, each file counts;
+- the code runs as soon as the file does: at the top of it, in a function that is called there, or in `onInit` or `onStart` of a Flamework class.
+
+Nothing is said when the code may already have waited, in this file or in those that load together with it:
+
+- the name of the child stands in a call, a comparison, a list or a constant, as in `WaitForChild("Shop")` or `if (map.FindFirstChild("Shop"))`. A
+  template such as `` FindFirstChild(`Tile${n}`) `` counts for each name that fits;
+- something waits before it, such as `task.wait(5)`, an event or an `await`. A module that is imported before the read may do this at its top;
+- the files use `Workspace.PersistentLoaded` or `RequestStreamAroundAsync()`;
+- this file, one that imports it, the one with `addPaths()`, or a module that one of these imports before the read uses `game.Loaded` or `game.IsLoaded()`.
+  Elsewhere they don't count: parts of the map may still be missing after them.
+
+It is also quiet in a `try` or a `pcall`, also when only the call of the function stands in one, in a handler of an event, which may run long after, and in code that both sides run.
+
+The types tell what is there when the game starts. What a script adds or destroys later is not in them.
+
+In an editor the rule is silent, because a file that it has not read may wait. `bloodmoon lint` reads them all.
+
+There is no fix, since waiting stops the code behind it as well. A wait for something far away may never end, and with a time limit, as in
+`WaitForChild("Shop", 5)`, you get `undefined` when the time is over.
 
 ### `bloodmoon/no-random-past-end`
 
