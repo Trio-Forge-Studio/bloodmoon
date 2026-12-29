@@ -72,6 +72,7 @@ also what its functions are called by: `check.`, `lower.`.
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
 | `debug/`, `env/` | The same for `rbxts-transform-debug` and `rbxts-transform-env`; see `docs/transformers.md` |
+| `environment/` | What a build takes from the environment and `.env`, and stars for such a value in a problem |
 | `traces/` | What `--traces` puts into a game, to lead its errors back to lines of TypeScript |
 | `settings/`, `report/` | `bloodmoon.json`, and problems for a terminal, one per line, or as JSON |
 

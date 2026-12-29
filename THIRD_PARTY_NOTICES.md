@@ -16,8 +16,8 @@ project's license and copyright notice follows in full.
 | [roblox-lua-promise](https://github.com/evaera/roblox-lua-promise) | as in roblox-ts | MIT | `Promise.luau`, shipped with the runtime library, with changes of ours (`packages/compiler/runtime/`) |
 | [rbxts-transformer-flamework](https://github.com/rbxts-flamework/transformer) | 1.3.2 | MIT | `packages/compiler/src/flamework/`, translated from it |
 | [rbxts-transform-debug](https://github.com/roblox-aurora/rbxts-transform-debug) | main at 9cc03b5 | MIT | `packages/compiler/src/debug/`, translated from it |
-| [rbxts-transform-env](https://github.com/roblox-aurora/rbxts-transform-env) | 3.0.0 | MIT | `packages/compiler/src/env/`, translated from it |
-| [dotenv](https://github.com/motdotla/dotenv) | 8.6.0 | BSD-2-Clause | How `packages/compiler/src/env/variables.blood` reads a `.env` file, translated from it |
+| [rbxts-transform-env](https://github.com/roblox-aurora/rbxts-transform-env) | 3.0.0 | MIT | `packages/compiler/src/env/` and `packages/compiler/src/environment/`, translated from it |
+| [dotenv](https://github.com/motdotla/dotenv) | 8.6.0 | BSD-2-Clause | How `packages/compiler/src/environment/variables.blood` reads a `.env` file, translated from it |
 | [git-repo-info](https://github.com/rwjblue/git-repo-info) | 2.1.1 | MIT | `packages/compiler/src/debug/git.blood`, translated from it |
 | [Hashids](https://github.com/niieani/hashids.js) | 2.3.0 | MIT | `encode` for one number, in `packages/compiler/src/flamework/hashids.blood` |
 | [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) | 1.5.0 | MIT | What the rules `roblox-ts/…` of `bloodmoon lint` look for, and their messages |
