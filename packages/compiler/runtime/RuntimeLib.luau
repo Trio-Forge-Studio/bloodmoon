@@ -639,4 +639,87 @@ function TS.sort(list, less)
 	return table.move(from, 1, count, 1, list)
 end
 
+function TS.union(set, other)
+	local result = {}
+	for value in set do
+		result[value] = true
+	end
+	for value in other do
+		result[value] = true
+	end
+	return result
+end
+
+function TS.intersection(set, other)
+	local result = {}
+	for value in set do
+		if other[value] then
+			result[value] = true
+		end
+	end
+	return result
+end
+
+function TS.difference(set, other)
+	local result = {}
+	for value in set do
+		if not other[value] then
+			result[value] = true
+		end
+	end
+	return result
+end
+
+function TS.symmetricDifference(set, other)
+	local result = TS.difference(set, other)
+	for value in other do
+		if not set[value] then
+			result[value] = true
+		end
+	end
+	return result
+end
+
+function TS.isSubsetOf(set, other)
+	for value in set do
+		if not other[value] then
+			return false
+		end
+	end
+	return true
+end
+
+function TS.isSupersetOf(set, other)
+	return TS.isSubsetOf(other, set)
+end
+
+function TS.isDisjointFrom(set, other)
+	for value in set do
+		if other[value] then
+			return false
+		end
+	end
+	return true
+end
+
+-- `Map.groupBy(list, keyOf)`: each entry of `list` under the key that `keyOf` gives for it, in the order of the list. As in
+-- JavaScript, what is added to the list on the way is gone through too.
+function TS.groupBy(list, keyOf)
+	local groups = {}
+	local index = 1
+	local value = list[1]
+	while value ~= nil do
+		local key = keyOf(value, index - 1)
+		local group = groups[key]
+		if group then
+			table.insert(group, value)
+		else
+			groups[key] = { value }
+		end
+		index += 1
+		value = list[index]
+	end
+	return groups
+end
+
 return TS

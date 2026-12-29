@@ -341,6 +341,17 @@
 			return Math.floor(this / by);
 		},
 	});
+	// JavaScript's own ask their argument for `size` as a number, which is a method here.
+	const members_of = Object.getOwnPropertyDescriptor(Set.prototype, "size").get;
+	for (const name of ["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"]) {
+		const own = Set.prototype[name];
+		if (!own) continue;
+		methods(Set.prototype, {
+			[name](other) {
+				return own.call(this, { size: members_of.call(other), has: v => other.has(v), keys: () => other.keys() });
+			},
+		});
+	}
 	for (const on of [Map.prototype, Set.prototype]) {
 		const count = Object.getOwnPropertyDescriptor(on, "size").get;
 		methods(on, {

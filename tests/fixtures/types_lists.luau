@@ -693,11 +693,12 @@ local function made(values)
 	local copy = table.clone(values)
 	table.insert(copy, 1)
 	print(table.concat(copy, ","), table.concat(values, ","), copy == values)
+	local _arg = function(value, at)
+		return value * 10 + at
+	end
 	local _result = table.create(#values)
 	for _k, _v in values do
-		_result[_k] = (function(value, at)
-			return value * 10 + at
-		end)(_v, _k - 1)
+		_result[_k] = _arg(_v, _k - 1)
 	end
 	print(table.concat(_result, ","), table.concat(values, ","))
 	local _result_1 = {}
@@ -729,15 +730,16 @@ local function made(values)
 	table.sort(_result_4)
 	-- ▲ ReadonlyArray.toSorted ▲
 	local _exp_1 = table.concat(_result_4, ",")
+	local _arg_1 = function(value, at)
+		return value + at
+	end
 	local _result_5 = {}
 	local _length_3 = 0
 	for _v in {
 		[3] = true,
 	} do
 		_length_3 += 1
-		_result_5[_length_3] = (function(value, at)
-			return value + at
-		end)(_v, _length_3 - 1)
+		_result_5[_length_3] = _arg_1(_v, _length_3 - 1)
 	end
 	print(_exp_1, table.concat(_result_5, ","))
 	local _result_6 = {}
@@ -750,6 +752,10 @@ local function made(values)
 		_result_6[_length_4] = _result_7.value
 	end
 	print(table.concat(_result_6, ","))
+	local _arg_2 = function(value, at)
+		print("take", value, at)
+		return value * 2
+	end
 	local _result_7 = {}
 	local _length_5 = 0
 	for _result_8 in counting(3).next do
@@ -757,10 +763,7 @@ local function made(values)
 			break
 		end
 		_length_5 += 1
-		_result_7[_length_5] = (function(value, at)
-			print("take", value, at)
-			return value * 2
-		end)(_result_8.value, _length_5 - 1)
+		_result_7[_length_5] = _arg_2(_result_8.value, _length_5 - 1)
 	end
 	print(table.concat(_result_7, ","))
 	local _result_8 = {}
