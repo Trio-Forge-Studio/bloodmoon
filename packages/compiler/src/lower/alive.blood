@@ -18,6 +18,9 @@ pub fn Lower.is_settled(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
         .Cond { cond, yes, no } => l.is_settled(a, cond) && l.is_settled(a, yes) && l.is_settled(a, no)
         .Unary { op: .Not | .Typeof | .Void, expr } => l.is_settled(a, expr)
         .Unary { op: .Minus | .Plus | .BitNot, expr } => l.is_plain_value(a, expr)
+        // A variable is no state, and what changes one has to happen once.
+        .Step { expr, .. } => a.nodes[a.skip_down(expr)].data is .Ident(_)
+        .Assign { op, left, right } => a.nodes[a.skip_down(left)].data is .Ident(_) && l.is_settled(a, right) && (op is .Set || l.is_never_alive(a, l.type_of(a, right)))
         .Binary { op: .Comma | .Or | .And | .Nullish | .Eq | .Ne, left, right } => l.is_settled(a, left) && l.is_settled(a, right)
         .Binary { left, right, .. } => l.is_plain_value(a, left) && l.is_plain_value(a, right)
         .Array(items) | .Object(items) => {
@@ -71,7 +74,7 @@ priv fn Lower.is_never_alive(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
 
 /// Whether reading a field of `object` tells nobody who follows: the object is no state, and getting at it reads nothing alive.
 priv fn Lower.has_fixed_fields(mut l: Lower, a: syntax.Ast, object: u32) -> bool {
-    l.is_roblox_name(a, object) || l.is_enum_name(a, object) || l.is_written_out(a, object) || l.is_plain_value(a, object)
+    l.is_roblox_name(a, object) || l.is_enum_name(a, object) || l.is_written_out(a, object) && l.is_settled(a, object) || l.is_plain_value(a, object)
 }
 
 /// Whether `id` is one of the enums of Roblox, `Enum.Font`.

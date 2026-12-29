@@ -17,6 +17,8 @@ pub struct ElementUse {
     gives_part: bool = false
     /// The strings that stand for something else, until they are lowered.
     pub strings: Map<u32, Short> = Map.new()
+    /// The parameters that hold the props of a component.
+    tables: Set<u32> = Set.new()
 }
 
 /// Whether the elements of the file at `file` are those of our own library.
@@ -28,7 +30,7 @@ pub fn Place.has_own_elements(p: Place, a: syntax.Ast, file: u64) -> bool {
     p.kit.lookup(a.files[at].path) is .Some(m) && m.name == ELEMENTS
 }
 
-/// The element or the fragment `id`, as an instance without a parent.
+/// The element or the fragment `id`, as an instance without a parent: a variable, or the call of a component.
 pub fn Lower.element(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     // It can stand in what a word of another element is given.
     let around = l.elements.gives_part
@@ -45,8 +47,7 @@ priv fn Lower.make_element(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
         return .None
     }
     let .JsxName(name) = a.nodes[tag].data else {
-        l.report(tag, "Bloodmoon does not support a component of `bloodmoon/ui` yet")
-        return .None
+        return l.component(a, mut out, tag, attrs, children)
     }
     // Without a class, TypeScript has refused the element.
     let .Some(class) = l.element_class(a, name) else { return .None }
@@ -57,6 +58,7 @@ priv fn Lower.make_element(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
         let body: Vec<luau.Stmt> = []
         let held = l.element(a, mut body, child)
         if held is .None { continue }
+        if held.is_call() { held = l.keep(mut body, move held, component_name(a, child)) }
         body.push(.Assign { target: luau.prop(move held, "Parent"), op: "=", value: made.clone() })
         out.push(.Do { body: move body })
     }
