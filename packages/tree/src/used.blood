@@ -1,0 +1,84 @@
+namespace instances
+
+// Which lines a file keeps when there are too many for all of them: those whose name is written in the code. How a script gets to an
+// instance is not looked at, so a name may stay that nobody needs. One that is needed is never left out, as the code has to write it.
+
+/// The words and the texts of the code.
+pub struct Code {
+    words: Set<str> = Set.new()
+    texts: Vec<str> = []
+    /// What is known of names that are more than a word.
+    asked: Map<str, bool> = Map.new()
+}
+
+pub fn Code.add(mut c: Code, text: str) {
+    for word in words_in(text) { c.words.insert(word.clone()) }
+    c.texts.push(text.clone())
+}
+
+/// What stands between the signs that can be in no word, also `2nd`.
+priv fn words_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..text.len() + 1 {
+        if i < text.len() && (text.byte(i) >= 0x80 || syntax.is_word_part(text.byte(i))) { continue }
+        if i > from { out.push(text[from..i].clone()) }
+        from = i + 1
+    }
+    out
+}
+
+/// Whether the code has `name`, as a word or somewhere in it.
+pub fn Code.has(mut c: Code, name: str) -> bool {
+    if c.words.contains(name) { return true }
+    let words = words_in(name)
+    if words.len() == 1 && words[0] == name { return false }
+    if c.asked.lookup(name) is .Some(known) { return known }
+    // As it may be written in quotes. Few names get as far as a look at all the texts.
+    let quoted = std.json.Value.Str(name.clone()).encode()
+    let is_there = false
+    for way in [name.clone(), quoted[1..quoted.len() - 1].clone(), name.replace("\\", "\\\\").replace("'", "\\'")] {
+        if is_there || words_in(way).any({ w => !c.words.contains(w) }) { continue }
+        is_there = c.texts.any({ t => t.contains(way) })
+    }
+    c.asked.insert(name.clone(), is_there)
+    is_there
+}
+
+/// The shapes with only the lines that the code uses: those with its names below a parent that has a line, and every series, as the code
+/// may put a number behind any name.
+pub fn only_used(move shapes: Vec<Shape>, mut code: Code) -> Vec<Shape> {
+    let by_name: Map<str, u64> = Map.new()
+    let called: Set<str> = Set.new()
+    for i in 0..shapes.len() {
+        by_name.insert(shapes[i].name.clone(), i)
+        for line in shapes[i].lines { called.insert(line.ty.clone()) }
+    }
+    let is_kept: Vec<bool> = [false for _ in shapes]
+    for i in 0..shapes.len() {
+        if !called.contains(shapes[i].name) { let _ = keep_used(mut shapes, by_name, mut is_kept, mut code, i) }
+    }
+    let i: u64 = 0
+    let out: Vec<Shape> = []
+    for s in move shapes {
+        if is_kept[i] { out.push(move s) }
+        i += 1
+    }
+    out
+}
+
+/// Takes the lines out of shape `i` and of those below it. Answers whether any stay.
+priv fn keep_used(mut shapes: Vec<Shape>, by_name: Map<str, u64>, mut is_kept: Vec<bool>, mut code: Code, i: u64) -> bool {
+    // The copies that players get have the same shapes below them.
+    if is_kept[i] { return true }
+    let lines: Vec<Line> = []
+    let all = std.mem.take(mut shapes[i].lines)
+    for line in move all {
+        if line.end is .None && !code.has(line.name) { continue }
+        if by_name.lookup(line.ty) is .Some(below) && !keep_used(mut shapes, by_name, mut is_kept, mut code, below) { line.ty = shapes[below].base.clone() }
+        lines.push(move line)
+    }
+    is_kept[i] = !lines.is_empty()
+    shapes[i].lines = move lines
+    is_kept[i]
+}

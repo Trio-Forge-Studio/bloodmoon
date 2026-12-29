@@ -235,10 +235,13 @@ priv fn make(asked: Wish, here: str, config: str, routes: Option<str>, task: Tas
 
     let (all, written) = types
     let shapes = draw(whole, move all, w.under.view_of())
+    if lines_of(shapes) > MOST_LINES {
+        shapes = only_used(move shapes, mut names_in_code(c))
+        choices.push(USED.clone())
+    }
     refuse_twice(shapes, written, here)?
     if refuse_many(shapes) is .Some(why) { fail Failed { text: if task == .Keep { why.clone() } else { "$why. ${if old is .Some(_) { "$shown stays as it was, and may be out of date" } else { "Nothing was written" }}" } } }
-    let count: u64 = 0
-    for s in shapes { count += s.lines.len() }
+    let count = lines_of(shapes)
     let now = in_style(c, to, text_of(shapes, choices))
     Made { to, shown, old, now, lost, count, warnings: move warnings, config: c }
 }
@@ -370,15 +373,30 @@ priv fn refuse_twice(shapes: Vec<Shape>, written: Vec<Written>, here: str) fails
     if out.len() > 0 { fail Failed { text: "${std.text.join(out, "\n")}\nTake ${if out.len() == 1 { "it" } else { "them" }} out and run bloodmoon tree again" } }
 }
 
-/// What to say when there are too many lines.
-priv fn refuse_many(shapes: Vec<Shape>) -> Option<str> {
+priv fn lines_of(shapes: Vec<Shape>) -> u64 {
     let count: u64 = 0
     for s in shapes { count += s.lines.len() }
+    count
+}
+
+/// The code of the project, without its declarations.
+priv fn names_in_code(c: project.Config) -> Code needs { std.sys.Fs } {
+    let code = Code {}
+    for path in c.files {
+        if path.ends_with(".d.ts") { continue }
+        code.add(std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => continue })
+    }
+    code
+}
+
+/// What to say when there are too many lines, also with only those that the code uses.
+priv fn refuse_many(shapes: Vec<Shape>) -> Option<str> {
+    let count = lines_of(shapes)
     if count <= MOST_LINES { return .None }
     let most = [i for i in 0..shapes.len()]
     most.sort_by { a, b => shapes[b].lines.len().cmp(shapes[a].lines.len()).then(a.cmp(b)) }
     let names = ["${shapes[i].at} (${shapes[i].lines.len()})" for i in most.slice(0, std.num.min(most.len(), 5))]
-    .Some("the file would name $count instances and groups, and $MOST_LINES is the most. Most are in ${std.text.join(names, ", ")}. Give one part of the game: bloodmoon tree --under ${shapes[most[0]].at}")
+    .Some("your code uses the names of $count instances and groups, and $MOST_LINES is the most. Most are in ${std.text.join(names, ", ")}. Give one part of the game: bloodmoon tree --under ${shapes[most[0]].at}")
 }
 
 /// The text as `bloodmoon fmt` writes it in this project, so that a formatter has nothing to change.

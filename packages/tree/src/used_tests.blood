@@ -1,0 +1,72 @@
+namespace instances
+
+test "the names that the code has" {
+    let code = Code {}
+    code.add("const a = Workspace.Map.Shop; // Later\na.WaitForChild(\"Big Door\"); a[\"2nd\"]; a['it\\'s']; a[\"say \\\"hi\\\"\"]; `Trees`; Big; Red")
+    let there: Vec<str> = ["Map", "Shop", "Later", "Big Door", "2nd", "it's", "say \"hi\"", "Trees"]
+    for name in there { assert code.has(name) }
+    // The words alone are not the name.
+    let missing: Vec<str> = ["Sho", "Shop2", "nd", "Red Door", "Door Big", "Tree", "!"]
+    for name in missing { assert !code.has(name) }
+}
+
+test "of too many lines only those stay that the code uses" {
+    let kit = place.Kit.new()
+    let label = node(mut kit, "TextLabel Coins", [])
+    let hud = node(mut kit, "ScreenGui Hud", [move label])
+    let gui = node(mut kit, "StarterGui StarterGui", [move hud])
+    let door = node(mut kit, "Part Door", [])
+    let shop = node(mut kit, "Model Shop", [move door])
+    // In a house that nobody names, so its door has no line either.
+    let hidden = node(mut kit, "Part Door", [])
+    let house = node(mut kit, "Model House", [move hidden])
+    let lamp = node(mut kit, "Part Lamp", [])
+    let garden = node(mut kit, "Folder Garden", [move lamp])
+    let all: Vec<place.Node> = [move shop, move house, move garden]
+    for i in 0..30 { all.push(node(mut kit, "Part Tile$i", [])) }
+    let map = node(mut kit, "Folder Map", move all)
+    let store = node(mut kit, "ReplicatedStorage ReplicatedStorage", [move map])
+    let other = node(mut kit, "Part Unused", [])
+    let space = node(mut kit, "Workspace Workspace", [move other])
+    let root = kit.pool.node("game", "DataModel")
+    root.children = [move gui, move store, move space]
+    let code = Code {}
+    code.add("ReplicatedStorage.Map.Shop.Door; ReplicatedStorage.Map.Garden; gui.WaitForChild('Hud').WaitForChild('Coins')")
+    let whole: Vec<str> = []
+    let shapes = only_used(draw(root, types_of([("roblox.d.ts", ROBLOX)]), whole.view_of()), mut code)
+    let said = text_of(shapes, [])
+    assert said.contains("readonly Shop: ReplicatedStorage_Map_Shop;") && said.contains("readonly Door: Part;")
+    assert !said.contains("House") && !said.contains("Unused") && !said.contains("interface Workspace")
+    // Nothing in the garden is used, so it is a folder like any other.
+    assert said.contains("readonly Garden: Folder;") && !said.contains("Lamp") && said.contains("readonly [name: `Tile$${number}`]: Part;")
+    assert said.contains("interface PlayerGui {\n\treadonly [CHILDREN]: {\n\t\t/** ScreenGui. Copied to each player. @streams */\n\t\tHud: StarterGui_Hud;") && said.contains("readonly Coins: TextLabel;")
+    // Map, Shop, Door, Garden and the tiles; Hud twice, and Coins.
+    assert lines_of(shapes) == 8
+}
+
+test "a large map gives only the names of the code, and a server adds one that is new there" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tree")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        let path = "$dir/src/tree.d.ts"
+        let parts = ["{\"name\":\"P${i}x\",\"className\":\"Part\"}" for i in 0..2100]
+        put_all(dir, base())?
+        put_all(dir, [("src/shared/Map.model.json", "{\"className\":\"Folder\",\"children\":[${std.text.join(parts, ",")}]}"), ("src/shared/main.ts", "export const at = Workspace.Door;\n")])?
+        assert ran(dir, []).0.ends_with("src/tree.d.ts: 1 instance or group")
+        let first = std.sys.Fs.read_text(path)?
+        assert first.contains("\n$USED\n") && first.contains("readonly Door: Part;") && !first.contains("Map:")
+        let k = Keeper.new("$dir/tsconfig.json", .None, false)
+        let eyes = k.round()
+        put_all(dir, [("src/shared/main.ts", "export const at = [Workspace.Door, ReplicatedStorage.Game.Map.P7x];\n")])?
+        assert is_told(eyes) && ran(dir, ["--check"]).0.contains("is out of date")
+        let _ = k.round()
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("readonly P7x: Part;") && text.contains("readonly Map: ReplicatedStorage_Game_Map;") && !text.contains("P8x") && ran(dir, ["--check"]).1
+        // All of them, one by one.
+        let names = ["P${i}x" for i in 0..2100]
+        put_all(dir, [("src/shared/main.ts", "export const at = Workspace.Door; Game.Map; ${std.text.join(names, ";")}\n")])?
+        assert ran(dir, []).0.contains("your code uses the names of 2103 instances and groups, and 2000 is the most")
+        assert std.sys.Fs.read_text(path)? == text
+    }
+}
