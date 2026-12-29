@@ -67,6 +67,15 @@ priv fn read_wish(args: Vec<str>) -> Result<Wish, str> {
     .Ok(w)
 }
 
+/// The options that say what is in the file, as they were given.
+priv fn Wish.as_options(w: Wish) -> str {
+    let out = ""
+    for (name, value) in [("--place", w.place.clone()), ("--under", std.text.join(w.under, ".")), ("-o", w.output.clone())] {
+        if value != "" { out.push(" $name ${if value.contains(" ") { "\"$value\"" } else { value.clone() }}") }
+    }
+    out
+}
+
 /// Does it, and says what was done.
 priv fn obey(w: Wish) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Failed, project.Refused, std.sys.IoError } {
     let here = project.real_path(".")
@@ -94,7 +103,7 @@ priv fn obey(w: Wish) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Failed,
     }
 
     // What was made last time says nothing now, and its names would count as taken.
-    let types = declared(c, to)?
+    let types = declared(c, to, here)?
     let kit = place.Kit.new()
     let p = read_compiled(site, file, mut kit) catch { place.Problem { path, text } => fail Failed { text: "${rojo.relative(here, path)}: $text" } }
     for warning in p.warnings { std.sys.Stdio.eprintln("warning bloodmoon: $warning") }
@@ -118,7 +127,11 @@ priv fn obey(w: Wish) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Failed,
         warn_unread(c, to, shown)
         return "$shown is up to date"
     }
-    if w.is_check { fail Failed { text: if old is .None { "$shown is missing: run bloodmoon tree" } else { "$shown is out of date: run bloodmoon tree" } } }
+    if w.is_check {
+        let how = "run bloodmoon tree${w.as_options()}"
+        if old is .None { fail Failed { text: "$shown is missing: $how" } }
+        fail Failed { text: "$shown is out of date: $how${if w.place == "" || w.under.is_empty() { ". If it was written with other options, --check needs the same ones" } else { "" }}" }
+    }
     project.put_file(to, std.bytes.of_str(now))?
     // It may not have been there when the options were read.
     warn_unread(project.load(c.path)?, to, shown)
@@ -139,7 +152,7 @@ priv fn rojo_file(c: project.Config) -> Option<str> needs { std.sys.Fs } fails {
 }
 
 /// What the packages and the project's own files declare for every file, and where the project does.
-priv fn declared(c: project.Config, without: str) -> (Types, Vec<Written>) needs { std.sys.Fs } fails { Failed } {
+priv fn declared(c: project.Config, without: str, here: str) -> (Types, Vec<Written>) needs { std.sys.Fs } fails { Failed } {
     let types = Types {}
     let found: Vec<Written> = []
     let options = library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types: if c.has("types") { .Some(c.list("types")) } else { .None }, keeps_links: c.is_on("preserveSymlinks") }
@@ -156,6 +169,7 @@ priv fn declared(c: project.Config, without: str) -> (Types, Vec<Written>) needs
     for path in c.files {
         if rojo.key(path) == rojo.key(without) { continue }
         let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
+        if is_ours(text) { fail Failed { text: "bloodmoon tree wrote ${rojo.relative(here, path)} too, and a project can have only one such file. Delete it, or write to it again" } }
         // Few files declare anything for all others.
         if !path.ends_with(".d.ts") && !text.contains("global") { continue }
         let a = syntax.parse_file(syntax.Ast.new(), path, text) catch { syntax.Syntax { .. } => continue }
@@ -215,7 +229,7 @@ priv fn refuse_many(shapes: Vec<Shape>) -> Option<str> {
     let most = [i for i in 0..shapes.len()]
     most.sort_by { a, b => shapes[b].lines.len().cmp(shapes[a].lines.len()).then(a.cmp(b)) }
     let names = ["${shapes[i].at} (${shapes[i].lines.len()})" for i in most.slice(0, std.num.min(most.len(), 5))]
-    .Some("the file would name $count instances, and $MOST_LINES is the most. Most are in ${std.text.join(names, ", ")}. Give one part of the game: bloodmoon tree --under ${shapes[most[0]].at}")
+    .Some("the file would name $count instances and groups, and $MOST_LINES is the most. Most are in ${std.text.join(names, ", ")}. Give one part of the game: bloodmoon tree --under ${shapes[most[0]].at}")
 }
 
 /// The text as `bloodmoon fmt` writes it in this project, so that a formatter has nothing to change.
