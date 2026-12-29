@@ -5756,7 +5756,7 @@ interface Instance extends RBXObject {
 	/** Returns the first ancestor of the `Instance` for whom `Object:IsA()` returns true for the given className. */
 	FindFirstAncestorWhichIsA<T extends keyof Instances>(className: T): Instances[T] | undefined;
 	/** Returns the first child of the `Instance` found with the given name. */
-	FindFirstChild(name: string, recursive?: boolean): Instance | undefined;
+	FindFirstChild(name: string | number, recursive?: boolean): Instance | undefined;
 	/** Returns the first child of the `Instance` whose `ClassName` is equal to the given class name. */
 	FindFirstChildOfClass<T extends keyof Instances>(className: T): Instances[T] | undefined;
 	/** Returns the first child of the `Instance` for whom `Object:IsA()` returns true for the given className. */
@@ -5803,8 +5803,8 @@ interface Instance extends RBXObject {
 	/** Sets the attribute with the given name to the given value. */
 	SetAttribute(attribute: string, value: AttributeValue | undefined): void;
 	/** Returns the child of the `Instance` with the given name. If the child does not exist, it will yield the current thread until it does. */
-	WaitForChild(name: string): Instance;
-	WaitForChild(name: string, timeOut: number): Instance | undefined;
+	WaitForChild(name: string | number): Instance;
+	WaitForChild(name: string | number, timeOut: number): Instance | undefined;
 	/** Returns an array of the object's children. @deprecated This item has been superseded by `Instance:GetChildren()` which should be used in all new work. */
 	children(): Instance[];
 	/** @deprecated This deprecated function is a variant of `Instance:Clone()` which should be used instead. */
