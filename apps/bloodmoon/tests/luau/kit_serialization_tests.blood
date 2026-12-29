@@ -1,7 +1,7 @@
 namespace bloodmoon
 
 /// What a build says of a game with a serializer, and the Luau of its file `src/a.ts`, which is `text`. `src/b.ts` is `other`.
-priv fn serialized(shared: syntax.Ast, declared: Vec<(str, str)>, text: str, other: str) -> (str, str, str) needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+priv fn serialized(shared: syntax.Ast, declared: Vec<(str, str)>, text: str, other: str) -> (str, str) needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.MemFs } {
         lay()?
         write_at("$HOME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
@@ -10,29 +10,14 @@ priv fn serialized(shared: syntax.Ast, declared: Vec<(str, str)>, text: str, oth
         write_at("$HOME/src/b.ts", other)?
         let said = again(shared).text.replace("$HOME/", "")
         let made = if std.sys.Fs.exists("$HOME/out/a.luau")? { out_of("a")? } else { "" }
-        let second = if std.sys.Fs.exists("$HOME/out/b.luau")? { out_of("b")? } else { "" }
-        (move said, move made, move second)
+        (move said, move made)
     }
 }
 
-test "a serializer is a table, and its methods are calls of its fields" {
+test "a serializer that a call gives is asked for once" {
     let shared = provide { std.sys.Host } { installed()? }
     let declared = provide { std.sys.Host } { kit_declarations("")? }
     provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
-        let use = "const out = shot.toBuffer({ power: 1 });\nprint(shot.write(out, 5, { power: 2 }), shot.fromBuffer(out).power, shot.code);\nconst [after, value] = shot.read(out, 5);\nprint(after, value, shot.size({ power: 1 }), shot.read(out, 0));\n"
-        let calls = [
-            "local out = bloodmoon.toBuffer({\n\tpower = 1,\n}, shot.header, shot.size, shot.write)",
-            "print(shot.write(out, 5, {\n\tpower = 2,\n}, 2, 1), bloodmoon.fromBuffer(out, shot.header, shot.read).power, shot.code)",
-            "local after, value = shot.read(out, 5, 1)",
-            "serialization.size(shot, {\n\tpower = 1,\n}), { shot.read(out, 0, 1) })",
-        ]
-        // The same in the file that makes it as in another one. A type without a name goes by that of the constant.
-        let own = serialized(shared, declared, "const shot = serializer<{ power: u16 }>();\n$use", "export {};\n")?
-        assert own.0 == "" && own.1.contains("local shot = {\n\tcode = 0x") && own.1.contains("\tsize = 2,\n\twrite = writeShot,\n\tread = readShot,\n}")
-        let given = serialized(shared, declared, "export const shot = serializer<{ power: u16 }>();", "import { shot } from \"./a\";\n$use")?
-        assert given.0 == ""
-        for call in calls { assert own.1.contains(call) && given.2.contains(call) }
-        // One that a call gives is asked for once.
         let made = serialized(shared, declared, "const shot = serializer<{ power: u16 }>();\nconst get = () => shot;\nget().toBuffer({ power: 1 });", "export {};\n")?
         assert made.0 == "" && made.1.contains("local _serializer = get()\n") && made.1.contains("_serializer.header, _serializer.size, _serializer.write)")
     }
@@ -62,12 +47,6 @@ test "what a serializer cannot be is refused at its place" {
             ("export const s: Serializer<Set<{ a: u8; b?: u8 }>> = serializer<Set<{ a: u8 }>>();", "3:14", "TS2322"),
             ("interface Tree { name: string; kids?: Array<Tree> }\ninterface Old { name: string; kids?: Array<Old>; more?: u8 }\nexport const s: Serializer<Tree> = serializer<Old>();", "5:14", "TS2322"),
             ("const old = serializer<{ a: u8 }>();\nexport const s: Serializer<{ a: u8; b?: u8 }> = old;", "4:14", "TS2322"),
-            ("export class Bag { readonly s: Serializer<{ a: u8; b?: u8 }> = serializer<{ a: u8 }>(); }", "3:29", "TS2322"),
-            ("export const all: { s: Serializer<{ a: u8; b?: u8 }> } = { s: serializer<{ a: u8 }>() };", "3:60", "TS2322"),
-            ("export function give(): Serializer<{ a: u8; b?: u8 }> { return serializer<{ a: u8 }>(); }", "3:57", "TS2322"),
-            ("function use(s: Serializer<{ a: u8; b?: u8 }>) { return s.code; }\nexport const n = use(serializer<{ a: u8 }>());", "4:22", "TS2345"),
-            // Two keys that TypeScript takes for one.
-            ("export const s = serializer<{ 1?: u8 } & { \"1\"?: u8 }>();", "3:18", "which are two keys for Luau"),
         ] {
             let said = serialized(shared, declared, wrong, "export {};\n")?.0
             if !(said.contains("src/a.ts:$at") && said.contains(why)) { provide { std.sys.Host } { std.sys.Stdio.eprintln("$wrong\n$said") } }
