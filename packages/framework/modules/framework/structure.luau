@@ -11,18 +11,20 @@
 --   name          what messages call it
 --   needs         a function that gives the services it uses, or nil. Asked at the start, as all files are loaded by then
 --   body          what makes it, and `isProgram`. Its value is what others get
--- A session is one run of a game: the real one, or that of a test. It has an entry for each of its services:
+--   isService     true, to tell it from other tables
+-- A session is one run of a game: the real one, or that of a test. The real one is `core.session` once `start` was called, for tools and tests,
+-- and has the module of programs it works with as `effect`. It has an entry for each of its services:
 --   state         "waits", "starting", "started", "failed" or "ended"
 --   by            who asked for it first, for messages
 --   needs         the entries it needs, and `neededBy` the other way
 --   left          how many of these have not started
+--   problem       `err` and `trace` of what stopped its body at the start, when something did
 --   later         what it registered while it started, which begins when its body is done
 --   isThrough     its scope has ended, or five seconds went by. It is over when nothing of `closing` is left either
 --   closing       how many of its `leaving` have not run to their end. It holds the service, and so what that needs, from the beginning
 -- A record is what a session knows of a player: `node`, the scope that ends when they leave, and what is to run after that.
 local core = require(script.Parent.Parent.state)
 local effect = require(script.Parent.effect)
-local state = {}
 
 ---- Bodies.
 
@@ -235,6 +237,12 @@ local function circleText(circle: { any }): string
 	return `these services wait for each other: {table.concat(parts, ", ")}`
 end
 
+-- Why the one that needs `needed`, which did not start, does not start either.
+local function because(needed: any): string
+	local text = `it needs {needed.name}, which did not start`
+	return if needed.problem then `{text}: {needed.problem.err}` else text
+end
+
 -- Gives up on a service, and on those that need it and have not begun.
 local function fail(entry: any, why: string)
 	local all = { { entry = entry, why = why } }
@@ -248,7 +256,7 @@ local function fail(entry: any, why: string)
 		failed.state, failed.why = "failed", all[at - 1].why
 		for _, other in failed.neededBy do
 			if other.state == "waits" then
-				table.insert(all, { entry = other, why = `it needs {failed.name}, which did not start` })
+				table.insert(all, { entry = other, why = because(failed) })
 			end
 		end
 		-- Whoever waits for it raises this. Else it is said here, once, but for the first one, of which the caller has told.
@@ -359,6 +367,7 @@ local function drain(session: any)
 			if problem then
 				core.report(`{entry.name}: {problem.err}`, scope, problem.trace)
 				if not hasEnded then
+					entry.problem = problem
 					core.endNode(scope)
 					fail(entry, "it stopped with an error")
 				end
@@ -381,7 +390,7 @@ local function launch(session: any)
 		end
 		for _, needed in entry.needs do
 			if needed.state == "failed" then
-				fail(entry, `it needs {needed.name}, which did not start`)
+				fail(entry, because(needed))
 				if #entry.waiters == 0 then
 					core.report(`{entry.name} was not started: {entry.why}`, session.home)
 				end
@@ -453,7 +462,7 @@ end
 
 -- A service, as the compiler makes it from its class. It is a program too: `yield* Shop` runs `run`.
 local function Service(name: string, needs: (() -> { any })?, body: any, isProgram: boolean?): any
-	local service: any = { name = name, needs = needs, body = body, isProgram = isProgram }
+	local service: any = { name = name, needs = needs, body = body, isProgram = isProgram, isService = true }
 	function service.run()
 		return need(service)
 	end
@@ -984,10 +993,11 @@ end
 -- Starts services, each after those it needs. A service may wait while it starts: only those that need it wait too. Gives the session, which
 -- ends when the server closes.
 local function start(services: { any }): any
-	local session = state.session
+	local session = core.session
 	if not session then
 		session = newSession("start()")
-		state.session = session
+		session.effect = effect
+		core.session = session
 		if game:GetService("RunService"):IsServer() then
 			game:BindToClose(function()
 				endSession(session)
