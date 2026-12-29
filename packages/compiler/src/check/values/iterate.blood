@@ -16,6 +16,8 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
             .Some(c.t.union(out))
         }
         .Inter(items) => {
+            // The whole before its members: `this` in what one of them returns is the whole.
+            if c.own_yields(a, ty) is .Some(elem) { return .Some(elem) }
             let all: Vec<u32> = []
             for i in items {
                 if c.iterated(a, i) is .Some(elem) { all.push(elem) }
@@ -35,7 +37,10 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
         .Param { .. } | .Access { .. } | .Cond { .. } => {
             let .Some(b) = c.base_bound(a, ty) else { return .None }
             if b == ty { return .None }
-            let .Union(items) = c.t.kinds[b].clone() else { return c.iterated(a, b) }
+            let .Union(items) = c.t.kinds[b].clone() else {
+                if c.iterates_itself(b) && c.own_yields(a, ty) is .Some(elem) { return .Some(elem) }
+                return c.iterated(a, b)
+            }
             // A bound of several types has one `[Symbol.iterator]`, that returns what theirs
             // do without the iterators that another covers.
             let out: Vec<u32> = []
@@ -59,6 +64,10 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
         _ => c.own_yields(a, ty)
     }
 }
+
+/// Whether what waits for a type parameter with the bound `b` is asked for its iterator itself: `this` in what that
+/// returns is then the type parameter. The iterator of a list says nothing of `this`.
+pub fn Checker.iterates_itself(c: Checker, b: u32) -> bool { !(c.t.is_union(b) || c.is_array(b) || c.t.kinds[b] is .Tuple { .. }) }
 
 priv fn Checker.own_yields(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     if c.own_iteration(a, ty) is .Some(of) { .Some(of.yields) } else { .None }
