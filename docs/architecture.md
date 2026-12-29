@@ -126,7 +126,7 @@ the files that a game gets, which GitHub does for every entry of the queue.
   with a line for each property. `element_starts.blood` has what each class starts with, `element_strings.blood` reads
   strings as in `Size="100% 40"`, and `element_words.blood` writes what `padding`, `corner`, `stroke`, `column`, `row` and `grid` stand for.
   `alive.blood` says which expressions surely read nothing that can change, and `element_follow.blood` writes the others so that they run again.
-  `element_component.blood` calls a component with the table of its props. A fixture with elements is a `NAME.tsx`, and
+  `element_component.blood` calls a component with the table of its props, and `element_props.blood` keeps the names alive that a component takes out of it. A fixture with elements is a `NAME.tsx`, and
   `node packages/library/run.mjs` runs it with the Roblox of `bloodmoon test`.
 - `packages/compiler/src/project/kit.blood` keeps this for each file in `Held.takes`, beside the `Past`, since a build may leave most files alone. At the end it writes
   `include/bloodmoon/maths/random.luau` with what all files take, or removes it. The first lines of that file say which

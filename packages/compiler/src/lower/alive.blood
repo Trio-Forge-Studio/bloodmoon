@@ -11,8 +11,9 @@ namespace lower
 /// Whether working out the expression `id` surely reads nothing alive. What stands inside a function is read when that is called.
 pub fn Lower.is_settled(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
     match a.nodes[id].data {
-        // A name holds what was read when it was declared.
-        .Ident(_) | .This | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Func { .. } => true
+        // A name holds what was read when it was declared, but for what a component takes out of its props.
+        .Ident(_) => !l.is_live_prop(a, id)
+        .This | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Func { .. } => true
         .Paren(expr) | .As { expr, .. } | .Satisfies { expr, .. } | .NonNull(expr) | .Applied { expr, .. } | .Computed(expr) => l.is_settled(a, expr)
         .Tpl { exprs, .. } => l.are_plain(a, exprs)
         .Cond { cond, yes, no } => l.is_settled(a, cond) && l.is_settled(a, yes) && l.is_settled(a, no)
@@ -30,7 +31,7 @@ pub fn Lower.is_settled(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
             true
         }
         .Prop { key, value } => (!(a.nodes[key].data is .Computed(_)) || l.is_settled(a, key)) && l.is_settled(a, value)
-        .Short(_) => true
+        .Short(name) => !l.is_live_prop(a, name)
         .MethodDef { key, .. } => !(a.nodes[key].data is .Computed(_)) || l.is_settled(a, key)
         // It goes through what it spreads.
         .Spread(expr) => l.is_plain_value(a, expr)

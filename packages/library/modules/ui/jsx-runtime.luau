@@ -68,3 +68,11 @@ local function props(fixed, names, read)
 	meta.__iter, meta.__newindex, meta.fixed, meta.names = eachProp, cannotSet, fixed, names
 	return self
 end
+
+-- A default that a component's props have for a name: worked out when somebody asks, and again when what it read has changed. All who ask get the same.
+local function shared(run)
+	local node = core.derived(run)
+	return function()
+		return core.value(node)
+	end
+end

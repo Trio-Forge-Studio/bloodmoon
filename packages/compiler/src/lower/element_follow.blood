@@ -31,6 +31,7 @@ pub fn Lower.is_followed(mut l: Lower, a: syntax.Ast, value: u32) -> bool {
 /// Keeps the property `name` of `made` at what `value` gives. While that is `undefined`, it is as it was before.
 pub fn Lower.follow_property(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, name: str, value: u32) {
     let body: Vec<luau.Stmt> = []
+    l.keep_props(a, mut body, value)
     let held = l.element_value(a, mut body, value)
     let now = l.keep(mut body, move held, "value")
     if l.maybe(l.type_of(a, given_in(a, value)), .Undefined) {
@@ -49,10 +50,35 @@ pub fn Lower.follow_property(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt
 /// The same for a word such as `corner`: the instance that it stands for is made again.
 pub fn Lower.follow_word(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, name: str, value: u32) {
     let body: Vec<luau.Stmt> = []
+    l.keep_props(a, mut body, value)
     l.elements.gives_part = true
     l.element_word(a, mut body, made, name, value)
     l.elements.gives_part = false
     out.push(.Call(luau.call(l.element_helper(a, value, "part"), [.Func { params: [], varargs: false, body: move body }])))
+}
+
+/// Whether working out `id` calls nothing and changes nothing.
+pub fn only_reads(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { .. } | .Ident(_) | .This | .Num(_) | .Str(_) | .TplText(_) | .True | .False => true
+        .Paren(expr) | .As { expr, .. } | .Satisfies { expr, .. } | .NonNull(expr) | .Unary { op: .Not, expr } => only_reads(a, expr)
+        .Member { object, .. } => only_reads(a, object)
+        .Index { object, index, .. } => only_reads(a, object) && only_reads(a, index)
+        .Binary { left, right, .. } => only_reads(a, left) && only_reads(a, right)
+        .Cond { cond, yes, no } => only_reads(a, cond) && only_reads(a, yes) && only_reads(a, no)
+        _ => false
+    }
+}
+
+/// Listens to `event` with the function that `value` gives when the event comes, if it gives one then.
+pub fn Lower.heard_later(mut l: Lower, a: syntax.Ast, move event: luau.Expr, value: u32) -> luau.Stmt {
+    let body: Vec<luau.Stmt> = []
+    l.keep_props(a, mut body, value)
+    let held = l.element_value(a, mut body, value)
+    let run = l.keep(mut body, move held, "run")
+    let call: luau.Stmt = .Call(luau.call(run.clone(), [.VarArgs]))
+    body.push(if l.maybe(l.type_of(a, given_in(a, value)), .Undefined) { luau.Stmt.If { cond: luau.binary(move run, "~=", .Nil), yes: [move call], no: [], chained: false } } else { move call })
+    .Call(.Method { base: Box.new(move event), name: "Connect", args: [.Func { params: [], varargs: true, body: move body }] })
 }
 
 /// The first `await` or `yield` in `id`, but for those of functions in it.

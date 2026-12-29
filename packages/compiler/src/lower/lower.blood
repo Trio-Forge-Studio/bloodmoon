@@ -732,7 +732,7 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
 priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     match a.nodes[id].data {
         .Ident(_) if a.is_private_name(id) => l.private_value(a, id)
-        .Ident(_) => l.variable(a, id)
+        .Ident(_) => l.live_prop(a, mut out, id) ?? l.variable(a, id)
         .This => l.this_value(a, id)
         .Super => luau.name("super")
         .Class { .. } => l.class(a, mut out, id)
@@ -1021,8 +1021,10 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
     l.check_overloads(a, func)
     // A cast around it says how it is called.
     if l.takes_self(a, func, l.type_of(a, func)) { out.push(luau.name("self")) }
-    l.declare_late_params(a, params, mut body)
     l.note_props(a, func, params)
+    let props = l.props_pattern(a, func)
+    l.keep_props(a, mut body, func)
+    if props is .None { l.declare_late_params(a, params, mut body) }
     for p in params {
         let .Param { name, init, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This { continue }
@@ -1032,7 +1034,7 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
             continue
         }
         let plain = a.nodes[name].data is .Ident(_)
-        let id = if plain { l.declared(a, name) } else { l.temp("param") }
+        let id = if plain { l.declared(a, name) } else { l.temp(if props == .Some(name) { "props" } else { "param" }) }
         if plain { l.check_name(a, name) }
         if rest {
             varargs = true
@@ -1043,7 +1045,7 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
             out.push(id.clone())
         }
         if init is .Some(e) { l.default(a, mut body, id, e) }
-        if !plain {
+        if props == .Some(name) { l.take_props(a, mut body, func, name, id) } else if !plain {
             l.check_list_default(a, func, p)
             l.unpack(a, mut body, name, id)
         }

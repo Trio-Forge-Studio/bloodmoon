@@ -36,6 +36,10 @@ test "what elements cannot do yet is an error at its place" {
         ("declare const shop: { n: number };\nlet n = 0;\nexport const a = <frame ZIndex={shop.n + n++} />;", "it cannot set anything"),
         ("declare const shop: { n: number };\nexport const a = <frame ZIndex={shop.n++} />;", "it cannot set anything"),
         ("declare function id(n: number): number;\nconst Card = (props: { n: number }) => <frame ZIndex={props.n} />;\nlet n = 0;\nexport const a = <Card n={id((n = 2))} />;", "it cannot set anything"),
+        ("const Card = ({ n }: { n: number }) => <textbutton Activated={() => (n = 2)} />;\nexport const a = <Card n={1} />;", "belongs to whoever uses the component"),
+        ("const Card = ({ n, ...rest }: { n: number; m: number }) => <frame ZIndex={n + rest.m} />;\nexport const a = <Card n={1} m={2} />;", "`...` in the props of a component"),
+        ("const Card = ({ at: [x] }: { at: number[] }) => <frame ZIndex={x} />;\nexport const a = <Card at={[1]} />;", "a list that is taken apart in the props"),
+        ("const key = \"n\";\nconst Card = ({ [key]: n }: { n: number }) => <frame ZIndex={n} />;\nexport const a = <Card n={1} />;", "a key in brackets in the props"),
         ("const Tag = \"frame\";\nexport const a = <Tag />;", "whose name is in a variable yet"),
         ("const parts = {\n\tCard() {\n\t\treturn <frame />;\n\t},\n};\nexport const a = <parts.Card />;", "this one is a method"),
         ("export const a = <frame Parent={undefined} />;", "Property 'Parent' does not exist"),
@@ -122,6 +126,24 @@ test "an element follows what may have read something alive, and nothing else" {
         ("tostring(pcall(title)[1])", true),
     ] {
         let text = "interface Shop { title: string; count: number }\ninterface Marked { _nominal_Shop: never; title: string }\ndeclare global { interface _G { title(): string } }\ndeclare const shops: Shop[];\ndeclare const looks: Partial<TextLabel>;\ndeclare const less: Omit<TextLabel, \"Name\">;\ndeclare const marked: Marked;\ndeclare const n: number;\ndeclare const held: string;\ndeclare const part: Part;\ndeclare const shop: Shop;\ndeclare const names: string[];\ndeclare const answer: RequestAsyncResponse;\ndeclare function title(): string;\ndeclare function typeOf(x: unknown): string;\nlet count = 0;\nlet word = \"\";\nenum Way { Up = \"up\" }\nconst theme = { title: \"x\", inner: shop };\nlet changed = { title: \"x\" };\nchanged = shop;\nexport const a = <textlabel Text={$value} />;\nprint(count, word, n, held, part, shop, shops, looks, less, marked, names, answer, title, typeOf, Way, theme, changed);\n"
+        let one = provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { with_elements(shared, types, OWN_ELEMENTS, text)? }
+        if one.contains("Instance.new(\"TextLabel\")") && one.contains(".follow(") == is_followed { continue }
+        wrong += 1
+        provide { std.sys.Host } { std.sys.Stdio.eprintln("$value\n$one") }
+    }
+    assert wrong == 0
+}
+
+test "what a component takes out of its props stays alive" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/ui/jsx-runtime.d.ts")? }
+    let wrong: u64 = 0
+    for (value, is_followed) in [
+        ("held", false), ("name", true), ("`$${name}`", true), ("name.upper()", true), ("part.Name", true), ("inner", true), ("n > 1 ? \"a\" : \"b\"", true), ("({ name }).name", true), ("tostring(n)", true),
+        // It holds what the prop was when the component was called.
+        ("once", false),
+    ] {
+        let text = "interface Props { name: string; part: Part; n?: number; pet: { inner: string } }\ndeclare const held: string;\nexport const Card = ({ name, part, n = 1, pet: { inner } }: Props) => {\n\tconst once = name;\n\treturn <textlabel Text={$value} Name={once} />;\n};\nprint(held);\n"
         let one = provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { with_elements(shared, types, OWN_ELEMENTS, text)? }
         if one.contains("Instance.new(\"TextLabel\")") && one.contains(".follow(") == is_followed { continue }
         wrong += 1

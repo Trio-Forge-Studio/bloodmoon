@@ -1,0 +1,203 @@
+namespace lower
+
+// The props of a component that takes them apart in its own parameter, `({ name, amount = 0 }: CardProps) => …`. A name of it stays alive:
+// what an element shows of it is followed. So it is no variable of the component. Whatever runs later, a function or what an element
+// follows, reads the props that it uses once, when it begins, and keeps them until it is through, also while it waits:
+//
+//     local function Card(_props)
+//         ...
+//         textbutton.Activated:Connect(function()
+//             local amount = _props.amount
+//             if amount == nil then
+//                 amount = 0
+//             end
+//             buy(amount)
+//         end)
+//
+// A function is a component when it gives an element, whatever it is called and wherever it is used. A function that is none, but gives an
+// element as well, reads the names in the same way, only later than it had to.
+
+/// A name that a component takes out of its props.
+pub struct TakenProp {
+    /// The item of the pattern that declares it.
+    item: u32
+    /// The component.
+    func: u32
+    uses: Vec<u32>
+}
+
+/// What the components of a file take out of their props.
+pub struct TakenProps {
+    list: Vec<TakenProp> = []
+    /// The place in `list` of each variable.
+    by_name: Map<u32, u64> = Map.new()
+    /// The table that a pattern takes apart.
+    tables: Map<u32, luau.Expr> = Map.new()
+    /// The functions that give the defaults which have to be worked out, by the item.
+    defaults: Map<u32, luau.Expr> = Map.new()
+    /// Where a run begins that keeps the prop of that place in `list` in a variable.
+    kept: Set<(u32, u64)> = Set.new()
+}
+
+/// The pattern with which the component `func` takes its props apart.
+pub fn Lower.props_pattern(mut l: Lower, a: syntax.Ast, func: u32) -> Option<u32> {
+    let .Func { params, .. } = a.nodes[func].data else { return .None }
+    if params.len() == 0 { return .None }
+    let .Param { name, rest: false, .. } = a.nodes[params[0]].data else { return .None }
+    if a.nodes[name].data is .ObjPat(_) && l.gives_element(a, func) { .Some(name) } else { .None }
+}
+
+/// Notes the names that the component `func` takes out of `table` with `pattern`.
+pub fn Lower.take_props(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, func: u32, pattern: u32, table: luau.Expr) {
+    l.not_any(a, pattern)
+    l.elements.props.tables.insert(pattern, table.clone())
+    for name in declared_names(a, pattern) {
+        l.check_name(a, name)
+        let sym = l.c.b.of[name]
+        let uses = l.uses(a, sym, func)
+        for at in uses {
+            if is_target(a, a.skip_up(at)) { l.report(at, "A prop belongs to whoever uses the component, so it cannot be set here. Declare a variable for what changes in the component") }
+        }
+        l.elements.props.by_name.insert(sym, l.elements.props.list.len())
+        l.elements.props.list.push(TakenProp { item: a.parent(name), func, uses: move uses })
+    }
+    let late: Vec<(u32, u32)> = []
+    l.gather_defaults(a, pattern, mut late)
+    if late.len() == 0 { return }
+    // One can ask for another.
+    let names: Vec<luau.Expr> = []
+    for (item, _) in late {
+        let name = l.temp("default")
+        names.push(name.clone())
+        l.elements.props.defaults.insert(item, move name)
+    }
+    out.push(.Local { names: names.clone(), values: [] })
+    for i in 0..late.len() {
+        let (_, init) = late[i]
+        let body: Vec<luau.Stmt> = []
+        l.keep_props(a, mut body, init)
+        let value = l.expr(a, mut body, init)
+        body.push(.Return([move value]))
+        out.push(.Assign { target: names[i].clone(), op: "=", value: luau.call(l.element_helper(a, init, "shared"), [.Func { params: [], varargs: false, body: move body }]) })
+    }
+}
+
+/// Pushes the items in `pattern` whose default is worked out once for all who ask, with that default.
+priv fn Lower.gather_defaults(mut l: Lower, a: syntax.Ast, pattern: u32, mut out: Vec<(u32, u32)>) {
+    let .ObjPat(items) = a.nodes[pattern].data else {
+        l.report(pattern, "Bloodmoon does not support a list that is taken apart in the props of a component of `bloodmoon/ui` yet")
+        return
+    }
+    for i in items {
+        let .PatItem { key, name, init, rest } = a.nodes[i].data else { continue }
+        if rest {
+            l.report(i, "Bloodmoon does not support `...` in the props of a component of `bloodmoon/ui` yet")
+            continue
+        }
+        if key is .Some(k) && a.nodes[k].data is .Computed(_) { l.report(k, "Bloodmoon does not support a key in brackets in the props of a component of `bloodmoon/ui` yet") }
+        if init is .Some(e) && !l.is_always_same(a, a.skip_down(e)) { out.push((i, e)) }
+        if !(a.nodes[name].data is .Ident(_)) { l.gather_defaults(a, name, mut out) }
+    }
+}
+
+/// Whether the default `id` gives the same value each time, and costs nothing.
+priv fn Lower.is_always_same(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Num(_) | .Str(_) | .TplText(_) | .True | .False => true
+        .Unary { op: .Minus, expr } => a.nodes[a.skip_down(expr)].data is .Num(_)
+        .Ident(_) => {
+            let sym = l.c.b.uses.lookup(id) ?? l.c.b.of[id]
+            is_nothing(a, id) || sym != check.NO_SYM && l.is_constant(sym)
+        }
+        .Member { .. } => l.is_enum_read(a, id)
+        _ => false
+    }
+}
+
+/// The prop that the name at `id` stands for, unless a variable holds it there.
+priv fn Lower.prop_at(l: Lower, a: syntax.Ast, id: u32) -> Option<u64> {
+    let .Some(at) = l.elements.props.by_name.lookup(l.c.b.of[id]) else { return .None }
+    if l.is_kept(a, id, at) { .None } else { .Some(at) }
+}
+
+/// Whether what runs at `id` holds the prop at the place `at` of the list in a variable.
+priv fn Lower.is_kept(l: Lower, a: syntax.Ast, id: u32, at: u64) -> bool {
+    let node = id
+    while node != l.elements.props.list[at].func {
+        if l.elements.props.kept.contains((node, at)) { return true }
+        node = a.parent(node)
+    }
+    false
+}
+
+/// Whether the name at `id` is read from the props where it stands.
+pub fn Lower.is_live_prop(l: Lower, a: syntax.Ast, id: u32) -> bool { l.elements.props.list.len() > 0 && l.prop_at(a, id) is .Some(_) }
+
+/// The value of the name at `id` when it is a prop that is read where it stands.
+pub fn Lower.live_prop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Option<luau.Expr> {
+    if l.elements.props.list.len() == 0 { return .None }
+    let .Some(at) = l.prop_at(a, id) else { return .None }
+    .Some(l.read_prop(a, mut out, l.elements.props.list[at].item))
+}
+
+/// Has `node`, whose Luau function begins with `out`, read the props that it uses and keep them until it is through. A function that gives
+/// an element does not: what it shows follows them.
+pub fn Lower.keep_props(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u32) {
+    if l.elements.props.list.len() == 0 { return }
+    let is_func = a.nodes[node].data is .Func { .. }
+    if is_func && l.gives_element(a, node) { return }
+    for at in 0..l.elements.props.list.len() {
+        let func = l.elements.props.list[at].func
+        if node == func || !a.within(node, func) { continue }
+        let uses = [u for u in l.elements.props.list[at].uses if a.within(u, node)]
+        if uses.len() == 0 || l.is_kept(a, node, at) { continue }
+        // What reads it once has no use for a variable.
+        if !is_func && uses.len() == 1 && !is_in_function(a, uses[0], node) { continue }
+        let item = l.elements.props.list[at].item
+        let .PatItem { name, .. } = a.nodes[item].data else { continue }
+        l.read_prop_into(a, mut out, item, l.declared(a, name))
+        let _ = l.elements.props.kept.insert((node, at))
+    }
+}
+
+/// Whether a function in `root` holds `id`.
+priv fn is_in_function(a: syntax.Ast, id: u32, root: u32) -> bool {
+    let at = id
+    while at != root {
+        if a.nodes[at].data is .Func { .. } { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// What the props have now for the item `item` of a pattern.
+priv fn Lower.read_prop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: u32) -> luau.Expr {
+    let .PatItem { key, name, init, rest: false } = a.nodes[item].data else { return .None }
+    if init is .Some(_) {
+        let place = l.temp(if a.nodes[name].data is .Ident(text) { text.clone() } else { "prop" })
+        l.read_prop_into(a, mut out, item, place)
+        return place
+    }
+    l.read_given(a, mut out, item, key ?? name, name)
+}
+
+/// The same without the default.
+priv fn Lower.read_given(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: u32, key: u32, name: u32) -> luau.Expr {
+    let pattern = a.parent(item)
+    let from = l.elements.props.tables.lookup(pattern) ?? l.read_prop(a, mut out, a.parent(pattern))
+    let keys: Vec<luau.Expr> = []
+    l.read_key(a, mut out, l.c.node_ty[pattern], key, l.c.node_ty[name], from, mut keys)
+}
+
+/// Declares the variable `place` with what the props have now for `item`.
+priv fn Lower.read_prop_into(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: u32, place: luau.Expr) {
+    let .PatItem { key, name, init, rest: false } = a.nodes[item].data else { return }
+    let value = l.read_given(a, mut out, item, key ?? name, name)
+    out.push(.Local { names: [place.clone()], values: [move value] })
+    let .Some(e) = init else { return }
+    if l.elements.props.defaults.lookup(item) is .Some(shared) {
+        out.push(.If { cond: luau.binary(place.clone(), "==", .Nil), yes: [.Assign { target: place.clone(), op: "=", value: luau.call(shared.clone(), []) }], no: [], chained: false })
+    } else {
+        l.default(a, mut out, place, e)
+    }
+}
