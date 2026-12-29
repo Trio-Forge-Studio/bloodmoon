@@ -114,13 +114,67 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
 }
 
 /// What is left of the [[shape]] of file `i` without the bodies that functions have their types from. While that stays, only such a
-/// type can tell what the file shows from what it showed: see [[face]]. "" when it has none of these bodies.
+/// type can tell what the file shows from what it showed: see [[face]]. "" when it has none of these bodies, or when not all that
+/// another file can ask of them is known to be among the types that [[face]] writes.
 priv fn rim(a: syntax.Ast, i: u64) -> str {
     if a.files[i].text.contains("\\u") { return "" }
+    // What it adds to the declarations of others is not looked through.
+    if a.children(a.files[i].root).any({ s => adds_to_others(a, s) }) { return "" }
     let o = outline(a, i)
     if !o.pieces.any({ p => can_open(a, p.root) && hidden_in(a, p.first, p.root, true).len() > 0 }) { return "" }
+    if o.pieces.any({ p => can_open(a, p.root) && opens_more(a, p.first, p.root) }) { return "" }
     let v = cutout(o, a, i, true, [])
     digest_of(o, a, i, v)
+}
+
+/// Whether the statement `s` is a `declare global` or a `declare module`.
+priv fn adds_to_others(a: syntax.Ast, s: u32) -> bool {
+    match a.nodes[s].data {
+        .Global(_) => true
+        .Namespace { name, .. } => a.nodes[name].data is .Str(_)
+        _ => false
+    }
+}
+
+/// Whether a body that only [[face]] leaves out, in the statement `s`, holds more than the types written there tell: a type of its
+/// own, whose members are not written, or a function with type parameters around it, by which another file can put the parts of
+/// a union in order. None of its nodes comes before `first`.
+priv fn opens_more(a: syntax.Ast, first: u32, s: u32) -> bool {
+    let cuts = hidden_in(a, first, s, true)
+    for id in first..=s {
+        let .Func { ret: .None, body: .Some(body), .. } = a.nodes[id].data else { continue }
+        let at = a.nodes[body].start
+        if cuts.any({ c => c.0 == at }) && holds_more(a, body, is_generic(a, id)) { return true }
+    }
+    false
+}
+
+/// [[opens_more]] of the tree `id`; `generic` says whether type parameters stand around it.
+priv fn holds_more(a: syntax.Ast, id: u32, generic: bool) -> bool {
+    if a.nodes[id].data is .Alias { .. } | .Interface { .. } | .Class { .. } | .Enum { .. } { return true }
+    if generic && a.nodes[id].data is .Func { body: .Some(_), .. } { return true }
+    let inside = generic || takes_types(a, id)
+    a.children(id).any({ k => holds_more(a, k, inside) })
+}
+
+/// Whether `id` is a function or a class with type parameters.
+priv fn takes_types(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { type_params, .. } => type_params.len() > 0
+        .Class { type_params, .. } => type_params.len() > 0
+        _ => false
+    }
+}
+
+/// Whether `id`, or something around it, has type parameters.
+priv fn is_generic(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        if takes_types(a, at) { return true }
+        let up = a.parent(at)
+        if up == at { return false }
+        at = up
+    }
 }
 
 /// Whether the types of all that the statement `s` declares can be told, those of functions, variables and classes, and all it does to
