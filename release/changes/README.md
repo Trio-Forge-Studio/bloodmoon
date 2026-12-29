@@ -12,7 +12,8 @@ Each pull request that people should read about brings a file of its own in this
   A line that goes on begins with two spaces.
 ```
 
-- Under `### Before you update`, `### New`, `### Changed` and `### Faster` the lines come right away. Only `### Fixed` has smaller headings.
+- Under `### Before you update`, `### New`, `### Changed`, `### Faster` and `### Known faults` the lines come right away. Only `### Fixed` has
+  smaller headings.
   `release/changes.mjs` has the list of all of them, and prints it when a heading is not in it.
 - A file may have more than one heading.
 - Something that stops a build that went through until now, or for which people have to do something, goes under `### Before you update` too.

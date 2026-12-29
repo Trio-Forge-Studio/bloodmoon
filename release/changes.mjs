@@ -26,6 +26,7 @@ const HEADINGS = [
 	"#### `bloodmoon test`",
 	"#### The linter and the editor",
 	"### Faster",
+	"### Known faults",
 ];
 /** Under these an entry needs one of the smaller headings too. */
 const PARTED = HEADINGS.filter((h, i) => h.startsWith("### ") && HEADINGS[i + 1]?.startsWith("#### "));
