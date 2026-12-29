@@ -47,6 +47,7 @@
 
 - An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
   `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
+- `import type { K } from "./k"; export default K;` with `isolatedModules` is no longer refused with TS1292, nor `export = K` with TS1291.
 
 #### Builds, `--watch` and the command line
 
