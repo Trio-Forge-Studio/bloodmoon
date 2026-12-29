@@ -42,6 +42,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { BENCH, VARIANTS, assemble, sourceFiles, stackDir, writeFlameworkBuild } from "./lib/assemble.mjs";
 import { BLOODMOON_EXE, COMPILERS, addCompilers, byId } from "./lib/compilers.mjs";
+import { SETTLED, stateOfFolder } from "./lib/folder.mjs";
 import { measure } from "./lib/measure.mjs";
 import { hashes, outputs, compare, luauOnly } from "./lib/compare.mjs";
 import { importGraph, pickEdits, applyEdit } from "./lib/graph.mjs";
@@ -342,19 +343,31 @@ for (const size of sizes) {
 	// What a turn begins with: every project built from the original source. Not timed, so four at a time. A full build
 	// begins from nothing, so there it only brings what the others read into memory: roblox-ts would take minutes.
 	const settle = async scenario => {
-		const todo = games.flatMap(g => {
-			Object.assign(g.state, g.stateOf("full", 0));
-			return timedOnes(g).filter(c => scenario !== "full" || c.reference).map(c => ({ g, c }));
-		});
-		const worker = async () => {
-			for (let next; (next = todo.shift()); ) {
-				const { g, c } = next;
-				g.setState(c, 0, 0);
-				const { build } = await g.buildOnce(c, "settle", "settle");
-				if (build.code !== 0) log(`  ${g.variant} ${c.id}: exit ${build.code}, ${build.luauFiles} Luau files, not a timing`);
-			}
+		const began = new Map();
+		const buildAll = async state => {
+			const todo = games.flatMap(g => {
+				Object.assign(g.state, state(g));
+				return timedOnes(g).filter(c => scenario !== "full" || c.reference).map(c => ({ g, c }));
+			});
+			const worker = async () => {
+				for (let next; (next = todo.shift()); ) {
+					const { g, c } = next;
+					g.setState(c, g.state.leaf, g.state.hub);
+					began.set(`${g.variant} ${c.id}`, Date.now());
+					const { build } = await g.buildOnce(c, "settle", "settle");
+					if (build.code !== 0) log(`  ${g.variant} ${c.id}: exit ${build.code}, ${build.luauFiles} Luau files, not a timing`);
+				}
+			};
+			await Promise.all([worker(), worker(), worker(), worker()]);
 		};
-		await Promise.all([worker(), worker(), worker(), worker()]);
+		await buildAll(g => g.stateOf("full", 0));
+		if (scenario !== "noop") return undefined;
+		// A build with nothing to do depends on what the one before it left (lib/folder.mjs). So every program gets the same: once all that it wrote is old
+		// enough, the leaf is edited and built, and taken back and built.
+		await new Promise(done => setTimeout(done, SETTLED + 500));
+		await buildAll(g => g.stateOf("leaf", 0));
+		await buildAll(g => g.stateOf("full", 0));
+		return Object.fromEntries(games.map(g => [g.variant, Object.fromEntries(timedOnes(g).map(c => [c.id, stateOfFolder(projects[`${g.variant}/${c.id}`], began.get(`${g.variant} ${c.id}`))]))]));
 	};
 
 	// One turn of the machine for each kind of build: its rounds, with the compilers of all variants in random order.
@@ -368,7 +381,8 @@ for (const size of sizes) {
 			const turn = await slot("measure", `${size} ${scenario}`, async () => {
 				const began = Date.now();
 				const turn = { ...about, size, kind: scenario, runner, started: new Date().toISOString(), load: { before: load() }, steady: [] };
-				await settle(scenario);
+				const folders = await settle(scenario);
+				if (folders) turn.folders = folders;
 				if (steadyExe) turn.steady.push(await steady({ exe: steadyExe, dir: steadyDir }));
 				for (let r = 0, longest = 0, from = Date.now(); r < ROUNDS && Date.now() - began + longest < LONGEST; r++) {
 					// After the usual rounds only those go on that miss builds. None pauses for a round: an edit would then find its work done.
@@ -511,10 +525,10 @@ for (const size of sizes) {
 		const watch = turns.find(t => t.kind === `watch-${variant}`)?.watch;
 		if (watch) vr.watch = watch;
 	}
-	for (const { kind, started, finished, load, steady, runner, timed } of turns) {
+	for (const { kind, started, finished, load, steady, runner, timed, folders } of turns) {
 		const each = Object.values(timed ?? {}).flatMap(v => Object.values(v));
 		const others = each.length > 0 ? Math.max(0, ...each.map(builds => during(builds.filter(b => !b.disturbed)) ?? 0)) : undefined;
-		results.turns.push({ size, kind, started, finished, load, steady, runner, others, builds: each.flat().length, again: each.flat().filter(b => b.disturbed).length });
+		results.turns.push({ size, kind, started, finished, load, steady, runner, folders, others, builds: each.flat().length, again: each.flat().filter(b => b.disturbed).length });
 	}
 }
 results.started = results.turns.map(t => t.started).sort()[0];
