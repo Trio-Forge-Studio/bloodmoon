@@ -6,9 +6,8 @@ Notes for those who work on the compiler. [AGENTS.md](../AGENTS.md) has the rule
 ## Building and running
 
 A TypeScript to Luau compiler written in [Blood](https://github.com/anomalyco/blood). It began as a copy of
-[roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, pinned to 3.0.0-dev-d850993, and still writes the same Luau, byte for
-byte, and refuses the same programs. That is no goal any more: where roblox-ts is wrong or slow, Bloodmoon will do otherwise, one
-change at a time. The name is Blood plus the moon Lua is named after.
+[roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, at 3.0.0-dev-d850993, and much of it still writes the same Luau. That is no goal
+any more. The name is Blood plus the moon Lua is named after.
 
 ```sh
 blood pkg fetch                          # once per machine
@@ -334,6 +333,8 @@ Flamework, and Roblox itself, through `bloodmoon test --roblox`, for events, ins
 
 ## Compared with roblox-ts
 
+These say what a change touches, and where to look for a fault. None of them asks to be the same as roblox-ts.
+
 `node tests/scripts/conformance.mjs` compiles roblox-ts's own test suite and counts the files that
 come out as roblox-ts has them. It also compiles each `it(...)` of the tests on its own, a case,
 and each program inside its tests of the compiler, a snippet. `tests/fixtures/conformance.txt` keeps the
@@ -382,7 +383,7 @@ whether `packages/compiler/src/luau/places.blood` puts it at the same variable. 
 `node tests/scripts/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `tests/fixtures/projects`, which `projects_tests.blood` compares with. `node tests/reference/roblox-ts/include.mjs` writes
 `packages/compiler/src/project/include.blood` from `packages/compiler/runtime/`, the runtime library that goes into every project. It began as roblox-ts's: what is
-ours shows `git diff --no-index tests/reference/roblox-ts/node_modules/roblox-ts/include runtime`. Every name in it stays, as packages use them.
+ours shows `git diff --no-index tests/reference/roblox-ts/node_modules/roblox-ts/include runtime`. Packages use the names in it: look there before you take one out.
 `node tests/reference/roblox-ts/declarations.mjs --write` writes what TypeScript declares for the files of
 `tests/fixtures/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.
 Of a `.d.ts` file both print what a project with `declaration` puts in its output.
@@ -440,6 +441,7 @@ has no more. And with `ON_SIX=five` in the environment the scripts of the second
 
 ## Moving the pin
 
+The pin stays where it is, unless a later roblox-ts repairs something that we want to look at: to follow it is no work of its own.
 roblox-ts publishes `@next` after a merge there. `node tests/reference/roblox-ts/move.mjs next`, or with a version, takes
 the pin to it: the names of the version, the lock files, the oracles, `tests/reference/roblox-ts/roblox-ts`
 and every expected file. It adds the fixtures that differ to

@@ -5,47 +5,50 @@ Bloodmoon compiles TypeScript to Luau for Roblox, and has the tools around it. I
 
 ## What is right
 
-Bloodmoon began as a copy of roblox-ts, and its bytes were the law. They no longer are.
+Bloodmoon is a toolchain of its own for games on Roblox. It began as a copy of roblox-ts, and matching roblox-ts is no goal any more: not its
+bytes, its refusals, its names, its settings or its folders. Where another way is better, take it, also when people have to change
+something for it. What stays strict:
 
 - **The Luau does what the TypeScript does as JavaScript**, but for a written list of differences: `docs/differences.md`. What
-  comes out otherwise and is not on that list is a fault, also where roblox-ts has it too.
+  comes out otherwise and is not on that list is a fault.
 - **TypeScript says which programs have errors.** Beyond those, Bloodmoon refuses only what it can't write rightly in Luau, or
-  not yet. A type that is wrong is a fault wherever the Luau, or whether the program is taken, hangs on it. That a text, a code, a
-  place or the order of errors differs is no reason for work of its own.
+  not yet, and the message says what to write instead. A type that is wrong is a fault wherever the Luau, or whether the program is taken,
+  hangs on it. That a text, a code, a place or the order of errors differs is no reason for work of its own.
 - **No crash, and no build that doesn't end**, whatever the program. The same program gives the same Luau, on one core and on
   many, from nothing and after an edit.
+- **What games have saved stays readable.** Where an order or a number ends up in saved data, say so at the build, in the pull request and in the
+  changelog.
 
-**What may change now, and what waits for a later version that may break code:**
+**What a change has to bring with it:**
 
-| Now | Waits |
+| Change | What comes with it |
 |---|---|
-| A repair: a program does what it says, and did not | A change for which people have to edit their code, their packages or their settings |
-| The same behavior, but faster or shorter, with times before and after | Other names, types or imports in what a program is written with |
-| A program that is right and was refused | A program refused that was taken, unless TypeScript refuses it or its Luau was wrong |
+| A repair: a program does what it says, and did not | A fixture that `tests/scripts/run.mjs` runs, and its row out of `docs/differences.md` |
+| The same behavior, faster or shorter | Times before and after |
+| A program that is right and was refused | A fixture, and what it costs in Luau |
+| Something for which people have to edit their code, their packages or their settings | A row in `docs/breaking.md`: what it was, what it is, what breaks, and whether the codemod does it. Where the old form is still written, an error that says the new one |
 
-- **A change of the Luau comes alone:** one cause for each pull request, a fixture that `tests/scripts/run.mjs` runs, the line in
-  `docs/differences.md`, and a line in `CHANGELOG.md`. If it is there for speed, also the times.
-- **Not before the fixtures can say so.** They still hold every byte to stock roblox-ts, and so do the checks. A fixture will be able to
-  have a Luau of our own, with its reason, once `tests/scripts/run.mjs` shows that it does what JavaScript does. Until that is on `main`,
-  only a repair of what roblox-ts has right can go in.
-- **Code that other people's games depend on goes on compiling as today:** Flamework's transformer, `@rbxts/react`, the packages of
-  `@rbxts`. Repair what comes out wrong there. Matching them more closely is no work any more.
-- What games save must stay readable. Where an order or a number ends up in saved data, say so in the pull request and the changelog.
+- **A change of the Luau comes alone:** one cause for each pull request, and a line in `CHANGELOG.md`.
+- **Changes that break something come out together, in one version.** Until then `main` has some that no release has, so nothing is released from `main`
+  in between.
+- **The packages of `@rbxts` that are Luau with a `.d.ts` go on working** where that costs nothing. Flamework and React hold no change back.
+- A declaration file that we write has to be right and has to load. It need not read as TypeScript's.
 
-**What the comparisons with roblox-ts are for from now on:**
+**What each check says:**
 
 | Check | What it says |
 |---|---|
 | `tests/scripts/run.mjs` | Whether the Luau is right. This one decides |
-| `blood test` over `tests/fixtures/` | What a change changes. Each line that moves must be one you meant |
-| `tests/scripts/conformance.mjs` | roblox-ts's own tests hold their own expected values: they stay a test of what the Luau does |
+| `blood test` over `tests/fixtures/` | What a change changes. Read it as a diff: each line that moves must be one you meant |
+| `tests/scripts/conformance.mjs` | roblox-ts's own tests hold their own expected values: they are a test of what the Luau does, not of how it looks |
 | `tests/scripts/typescript.mjs`, `tests/fixtures/refused/` | Which programs are allowed. "Refused by us alone", "taken by us alone" and "a crash" count; other words do not |
 | `tests/scripts/public.mjs`, `benchmark/check.mjs` | A watch over real code: which files a change touches. Someone has to be able to say why |
-| `tests/scripts/dealt.mjs`, the builds after an edit | The same program, the same Luau. As strict as ever |
+| `tests/scripts/dealt.mjs`, the builds after an edit | The same program, the same Luau |
 | Where our Luau and stock's differ, and also print something else | One of the two is wrong. Look there first |
 
 TypeScript 7.1.2 says which programs have type errors. Stock roblox-ts, on TypeScript 6.0.3 set to the order of types of 7.1.2,
-still writes the expected Luau and `.d.ts` files, where `tests/fixtures/ours.txt` does not say otherwise. `tests/reference/typescript/judge.mjs` asks both.
+still writes the expected Luau and `.d.ts` files, where `tests/fixtures/ours.txt` does not say otherwise: it is a second opinion, and "stock has it so" is no
+reason. `tests/reference/typescript/judge.mjs` asks both.
 5.9.3 only decides for the linter. "TypeScript 7.1" in `docs/architecture.md` says which script asks whom.
 
 ## Where things go
@@ -100,7 +103,7 @@ node tests/scripts/dealt.mjs EXE           # several cores, with the files dealt
 node tests/scripts/dealt.mjs EXE --only small --small 500   # small programs at random whose files need each other, a minute or two
 node tests/fuzz/forms.mjs TABLE            # every form of a thing against all it may have, by both; `--only TEXT` shows a case
 node tests/scripts/broken.mjs EXE          # programs broken at random: the compiler must always end by itself. With a --dev build it says where not
-node benchmark/check.mjs                   # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte, but for `tests/fixtures/ours/benchmark.txt`
+node benchmark/check.mjs                   # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, but for what `tests/fixtures/ours/benchmark.txt` names
 node packages/docs/copy.mjs                # after a change of a page of apps/site/: the copy that `bloodmoon docs` shows; with --check, whether it is old
 blood test                                 # unit tests and golden comparisons
 blood check && blood lint                  # before every pull request
@@ -151,7 +154,7 @@ the places that forget it.
 - Leave `tests/fixtures/conformance.txt` out of your commits: the conformance agent writes it after
   each batch of merges, and in every pull request it would conflict with the others.
   `tests/fixtures/conformance/` is what roblox-ts makes of its tests.
-- A repair that makes Luau other than stock's: list the fixture that shows it in `tests/fixtures/ours.txt`, and the files of
+- A change that makes Luau other than stock's: list the fixture that shows it in `tests/fixtures/ours.txt`, and the files of
   roblox-ts's tests that change with it in `tests/fixtures/ours/conformance.txt`, each with the name of that fixture. Then
   `node tests/scripts/refresh.mjs NAME` and `node tests/scripts/conformance.mjs --keep` write what we make of them. For a program that stock
   refuses or stops at, the line is `NAME.ts: alone: why`.

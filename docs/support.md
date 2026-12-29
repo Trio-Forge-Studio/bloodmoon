@@ -1,6 +1,6 @@
 # What Bloodmoon supports
 
-What Bloodmoon compiles as roblox-ts does, and what it does not compile yet.
+What Bloodmoon compiles, and what it does not compile yet.
 
 ## What works
 
@@ -165,14 +165,12 @@ Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8
   another type, and a value of type `any` is an error there.
 - `bloodmoon/maths/spline/catmull-rom`, `…/bezier` and `…/rounded`, and the curves they give, whole.
 
-## Known differences
+## Compared with roblox-ts
 
 Bloodmoon is not a fork, but much of it is translated into Blood from the projects that
-[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) names, and it is checked against what
-roblox-ts and Flamework write. Where roblox-ts does something
-surprising, Bloodmoon does the same, since its output is defined as roblox-ts's. The
-exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
-Bloodmoon refuses those.
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) names. What it does need not be what roblox-ts does:
+[AGENTS.md](../AGENTS.md) says what is right. This list is for those who come from there. Where the Luau does otherwise than
+JavaScript, [differences.md](differences.md) says it.
 
 - On purpose: the members of a union have the fixed order of TypeScript 7.1, where roblox-ts on TypeScript 5.9.3 has the order in
   which it met the types. It shows in messages, in `.d.ts` files, and in the lists and guards that Flamework writes. The members are
@@ -301,7 +299,7 @@ with more than 254 arguments, or fewer where many variables are in use, builds w
 answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an
 error at its place.
 
-These mistakes of roblox-ts are kept, since the output is defined to be its own:
+These faults came from roblox-ts, and are not repaired yet:
 
 - `CE.A.method()` on a `const enum` reads a table that is not there, and so does the bare name of a member in a computed
   initializer.
@@ -329,8 +327,8 @@ Anything unsupported is an error with its place in the source, never wrong Luau.
 ## The command
 
 Bloodmoon reads a roblox-ts project as it is: `tsconfig.json`, the Rojo project file and
-`node_modules`, with your `@rbxts` packages where npm put them. It matches `roblox-ts@next`
-and the `@rbxts/compiler-types` that goes with it. Run it where you would run `rbxtsc`:
+`node_modules`, with your `@rbxts` packages where npm put them, and the `@rbxts/compiler-types` that goes with
+`roblox-ts@next`. Run it where you would run `rbxtsc`:
 
 ```sh
 bloodmoon                      # build the project in this folder
