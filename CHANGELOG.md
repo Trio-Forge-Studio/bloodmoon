@@ -94,6 +94,9 @@
   Where the members of the union are objects, their order could still hang on which type was read first, in error messages, in `.d.ts` files and in
   what Flamework writes for such a type. A guard accepts the same as before. If your game packs data of a type that you take from such a spread or
   rest, as with `typeof`, read "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more.
+- **A conditional type on a function that is a type guard without saying so is right inside a generic function.** With `const is = (x: unknown) =>
+  isT(x, y)`, where `y` is a `T`, `typeof is extends (x: unknown) => x is string ? 1 : 2` was the same for every `T`. Without an error, the Luau
+  could be wrong. 0.1.0-alpha.10 still has this fault.
 
 #### Builds, `--watch` and the command line
 
@@ -141,6 +144,10 @@
 
 - A long list whose type you wrote down, such as `const all: Enemy[] = [new Bat(), new Wolf(), …]`, takes less time to check when each entry
   is of a class of its own.
+- **A name that does not exist in `IsA` of an `EnumItem` is an error at once**, as it is for an `Instance` since 0.1.0-alpha.9. It took
+  over a minute. In a callback, `items.filter((x) => x.IsA("Nope"))` over a list of `EnumItem` still takes that long, with roblox-ts too.
+- A type guard that leaves some members of a large union with a literal in each, such as forty kinds of `{ kind: "..." }`, takes a
+  fraction of the time, above all where the same guard is used often.
 
 ## 0.1.0-alpha.10
 
