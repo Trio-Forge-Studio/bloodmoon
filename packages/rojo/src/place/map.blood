@@ -1,0 +1,92 @@
+namespace place
+
+// The map of a game without a Rojo project file: `map.rbxl` beside its folders, saved from Studio. `pack` puts the code into it,
+// `tree` reads its types. Nobody writes to it.
+
+/// What the map is called.
+pub const MAP: str = "map.rbxl"
+
+/// The map that goes with the project at `path`, if there is one. A game with a project file says itself what is in it.
+pub fn map_beside(path: str) -> Option<str> needs { std.sys.Fs } {
+    let map = "${rojo.parent(path)}/$MAP"
+    if rojo.is_made(path) && rojo.is_file(map) { .Some(map) } else { .None }
+}
+
+/// A map with a project in it, and what to tell of it.
+pub struct Mapped { pub root: Node, pub warnings: Vec<str> }
+
+/// The place in the file `map` with the tree `over` of a project in it.
+pub fn onto_map(map: str, move over: Node, mut kit: Kit) -> Mapped needs { std.sys.Fs } fails { Problem } {
+    kit.unread = []
+    kit.meta = []
+    let under = kit.pool.node("game", "DataModel")
+    under.children = read_model(map, mut kit) catch {
+        Wrong { text } => fail Problem { path: map.clone(), text }
+        std.sys.IoError { kind, .. } => fail Problem { path: map.clone(), text: "${kind.message()}" }
+    }
+    let warnings = ["$MAP has a ${what.0} whose ${what.1} is of a kind that this version of Bloodmoon does not know: it is left out" for what in kit.unread]
+    make_room(mut under, over)
+    put_over(mut under, move over)
+    Mapped { root: move under, warnings }
+}
+
+/// Takes out what stands where the project puts something of another class. The map may have been saved with the code of an earlier day in it,
+/// when `shared` was a module and not yet a folder.
+priv fn make_room(mut under: Node, over: Node) {
+    let class = under.class.clone()
+    let old = std.mem.take(mut under.children)
+    for child in move old {
+        let key = key_of(child, class)
+        let is_alone = is_once(child.class, class)
+        if !is_alone && over.children.any({ new => new.name == child.name && !new.origin.keeps_unknown }) && !over.children.any({ new => key_of(new, class) == key }) { continue }
+        for new in over.children {
+            if key_of(new, class) == key && new.origin.keeps_unknown {
+                make_room(mut child, new)
+                break
+            }
+        }
+        under.children.push(move child)
+    }
+}
+
+/// Puts the tree `over` into the one that a place file has, as `bloodmoon serve` does with an open place: `packages/rojo/studio/luau/plan.luau`.
+/// An instance of the project is one of the place at most, and what no other is stays when the project may not know of it.
+pub fn put_over(mut under: Node, move over: Node) {
+    under.origin = over.origin.clone()
+    for p in std.mem.take(mut over.properties) { under.set(p.name, p.value.clone()) }
+    let class = under.class.clone()
+    let old: Vec<Option<Node>> = []
+    // By what tells one from another, the numbers in `old`, the last one first.
+    let free: Map<str, Vec<u64>> = Map.new()
+    let rest = std.mem.take(mut under.children)
+    while rest.try_pop() is .Some(child) {
+        free.push_entry(key_of(child, class), old.len())
+        old.push(.Some(move child))
+    }
+    let more = std.mem.take(mut over.children)
+    for child in move more {
+        let key = key_of(child, class)
+        let same: Option<Node> = .None
+        if free.remove(key) is .Some(all) {
+            if all.try_pop() is .Some(i) { same = std.mem.replace(mut old[i], .None) }
+            free.insert(key, move all)
+        }
+        if move same is .Some(known) {
+            put_over(mut known, move child)
+            under.children.push(move known)
+        } else {
+            under.children.push(move child)
+        }
+    }
+    while old.try_pop() is .Some(left) {
+        if move left is .Some(child) && (over.origin.keeps_unknown || class == "DataModel" || is_once(child.class, class)) { under.children.push(move child) }
+    }
+}
+
+/// What a place has only once: whatever its name, it is found by its class.
+priv fn is_once(class: str, parent: str) -> bool {
+    parent == "DataModel" || class == "Camera" && parent == "Workspace"
+        || class is "Terrain" | "StarterPlayerScripts" | "StarterCharacterScripts" | "BubbleChatConfiguration" | "ChannelTabsConfiguration" | "ChatInputBarConfiguration" | "ChatWindowConfiguration"
+}
+
+priv fn key_of(n: Node, parent: str) -> str { if is_once(n.class, parent) { n.class.clone() } else { "${n.class}\0${n.name}" } }
