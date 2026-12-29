@@ -54,7 +54,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `game:GetService` | real | An object for each service; an unknown name raises as Roblox does |
 | `HttpService` JSON, GUID, `UrlEncode` | real | GUIDs come from a fixed row. Requests absent |
 | `ReflectionService:GetClasses` | stand-in | The names of the 575 classes known here by name, also where the class is absent. Another field, a filter and the other methods raise |
-| `Players`, `Humanoid` | stand-in | No player until the test adds one; a client has `Player1`. A humanoid loses health and dies, see below, also in a world that is both server and client, though `IsRunning()` is false there. It never walks or heals |
+| `Players`, `Humanoid` | stand-in | No player until the test adds one, or sends something to the server; a client has `Player1`. A humanoid loses health and dies, see below, also in a world that is both server and client, though `IsRunning()` is false there. It never walks or heals |
 | `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called |
 | `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums |
 | `DataStoreService` | stand-in | In memory, empty for each spec file. See "Data stores" |
@@ -119,6 +119,10 @@ A world is a server, a client, or both (`is_server`, `is_client`). Both is what 
 the specs of the public projects run: `IsServer()` and `IsClient()` are both true, `IsRunning()` false, and a remote reaches its own
 computer. **It should be the default for specs.** On one side alone the other half of a remote raises in Roblox's words, `FireServer`
 goes nowhere, and `InvokeServer` waits for ever, which the runner names. What a remote brings before anybody listens is kept for the first.
+
+Where the world is both, its client is the first player in `Players`. `FireServer` and `InvokeServer` bring `Player1` when nobody is there, as a server
+that gets `nil` for a player is what no game sees. `LocalPlayer` stays `nil`, so that it does not depend on what an earlier test has sent. A remote in
+`ServerStorage` or `ServerScriptService` is on no client: sending from the client raises, and what the server sends is dropped with a line in the output.
 
 ## Data stores
 

@@ -1,7 +1,6 @@
 # The library: design
 
-Status: a design that is being built. `stream`, `integer` and `shuffle` of `bloodmoon/maths/random` work, the rest does not yet, and
-nothing is released. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
+Status: a design that is being built. `bloodmoon/maths/random` works, the rest does not yet, and nothing is released. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
 change.
 
 The library comes in the package `bloodmoon`, with the compiler and always of its version. What is useful everywhere comes
@@ -93,15 +92,18 @@ import { pity, restore, stream } from "bloodmoon/maths/random";
 
 const loot = stream(worldSeed, "loot");
 const trees = stream(worldSeed, "trees", x, z);        // one for each square of a map
+const effects = stream();                              // without a seed: other draws each time
 
 loot.integer(1, 6);
+loot.number();                                         // from 0 up to 1, or number(0.8, 1.2)
 loot.chance(0.25);
-loot.pick(names);
+loot.pick(names);                                      // undefined when the list is empty
 loot.sample(names, 3);                                 // three different ones
 loot.shuffle(deck);
 const prize = loot.weighted({ common: 70, rare: 25, legendary: 5 });
 const enemy = loot.weighted(enemies, e => e.weight);
-const nextPiece = loot.bag(["I", "O", "T", "S", "Z"]); // each once, in a new order, then again
+const pieces = loot.bag(["I", "O", "T", "S", "Z"]);
+pieces.draw();                                         // each once, in a new order, then again
 trees.normal(12, 2);                                   // a height around 12
 trees.inDisk(50);                                      // also onSphere() and inCone(direction, angle)
 
@@ -112,9 +114,13 @@ const again = restore(state);                          // goes on where it stopp
 Weights written in place cost no table. The compiler writes them out:
 
 ```lua
-local n = random.integer(loot, 1, 100)
-local prize = if n <= 70 then "common" elseif n <= 95 then "rare" else "legendary"
+local _drawn = random.integer(loot, 1, 100)
+local prize = if _drawn <= 70 then "common" elseif _drawn <= 95 then "rare" else "legendary"
 ```
+
+A weight can be any expression, `{ common: 70, rare: 25 * luck }`. Then the sums are made while the game runs, by `random.choose(loot, 70, 25 * luck)`,
+which gives the place of the weight that was drawn. The draw is the same one: moving a number into a constant changes no loot.
+A table of weights from a variable is an error, since a table has no order.
 
 ### Bad luck protection
 
@@ -130,9 +136,27 @@ wants the real odds shown for random items that are paid for, so `odds` gives th
 
 ### Noise
 
-`noise(trees, x, z)` builds on Roblox's `math.noise`, which has no seed, and takes its offsets from the stream. `octaves` adds
-finer layers. Our own noise with a seed was 1.5 to 15 times slower, so it waits. `math.noise` repeats every 256 units, and all
+```ts
+const hills = trees.noise({ size: 80, octaves: 4 });
+const height = 20 * hills.at(x, z);                    // at(x, y, z) for three dimensions
+```
+
+`noise` builds on Roblox's `math.noise`, which has no seed, and takes its offsets from the stream. `size` is about how far it is from one
+hill to the next, and `octaves` adds finer layers. The heights stay the same for as long as `math.noise` does, which only Roblox can
+promise. Our own noise with a seed was 1.5 to 15 times slower, so it waits. `math.noise` repeats every 256 units, and all
 seeds look at the same field in different places.
+
+### The same on every machine
+
+| What is drawn | How far it is the same |
+|---|---|
+| `integer`, `number`, `chance`, `pick`, `sample`, `shuffle`, `weighted`, `bag`, a try of `pity`, `save` | To the last digit, everywhere |
+| `normal` | To the last digit too. It uses only `+ - * /` and `math.sqrt`, whose last digit is fixed (IEEE 754), and a logarithm of our own |
+| `inDisk`, `onSphere`, `inCone` | The same way, and then rounded to the single precision of `Vector2` and `Vector3` |
+| `noise` | As long as Roblox's `math.noise` gives the same |
+| `odds` of `pity` | It is only to be shown: its last digit can differ, as it uses `^` |
+
+Weights that your own code works out with `math.log`, `math.sin` or `^` can differ in their last digit too, and in a very rare case the draw with them.
 
 ### Why not Roblox's own
 
@@ -147,14 +171,40 @@ seeds look at the same field in different places.
 
 The `math.random` figures come from Luau in Lune 0.11.2. In Roblox itself we measured nothing yet, `Random` included.
 
-- **The generator is sfc32,** which is public domain. What our Luau code makes of it passed 16 GB of the PractRand tests. Streams
-  from neighbouring seeds passed 4 GB, and from similar names 512 MB. That
-  is because seed and names are mixed well before the first draw: two other good generators, given neighbouring numbers without
-  that, failed at 16 MB.
+- **The generator is sfc32,** which is public domain. What our Luau code makes of it is tested below. Seed and names are mixed well before the
+  first draw: two other good generators, given neighbouring numbers without that, failed the same tests at 16 MB.
 - **What that speed means:** without native code, one number took 0.3 microseconds here, and shuffling 52 cards 24.
 - **A table walked with `pairs` has no fixed order,** so `weighted` takes a list or weights written in place, never a table made
   at run time.
-- **`normal` must not lean on `math.log`,** whose last digit can differ between machines. We would bring our own, which costs 27 % more.
+- **No draw uses `math.log`, `math.sin` or `math.cos`,** whose last digit can differ between machines. The logarithm of our own makes `normal`
+  27 % slower.
+
+### How far the draws are tested
+
+PractRand 0.96 looks for patterns in a row of numbers, after 16 MB and then each time the row is twice as long. No test failed. A row of numbers without
+any fault gets a mark now and then too: PractRand calls it "unusual", then "mildly suspicious", "suspicious" and so on, up to "FAIL". Each mark here
+was gone at a greater length, where a real fault would grow.
+
+| What was drawn | Length | Marked on the way |
+|---|---|---|
+| One stream | 16 GB | Nothing |
+| One stream, saved and restored after every 1000 numbers | 4 GB | Nothing |
+| 256 streams of the seeds 1 to 256, one number of each in turn | 4 GB | `BCFN(2+1,13-1U)`: "mildly suspicious" at 512 MB (p = 1 - 5.9e-5), "unusual" at 1 GB (p = 1 - 2.9e-4) |
+| The same with the seeds 1001 to 1256, to see whether that comes again | 4 GB | Nothing |
+| Two streams with one seed and two names, in turn | 4 GB | One test "unusual" at 1 GB (p = 3.8e-3) |
+| The first number of the seeds 1, 2, 3, … with a name | 1 GB | One test "unusual" at 16 MB (p = 1 - 9.9e-4) |
+| The first four numbers of each of these | 2 GB | Nothing |
+| The first number of the seeds 1, 2, 3, … without a name | 512 MB | Nothing |
+| The first number of seeds that are 1/1024 apart, as times can be | 512 MB | One test "unusual" at 256 MB (p = 1 - 3.5e-4) |
+| The first number of seeds that are similar strings | 512 MB | Nothing |
+| The first number of the names `chest1`, `chest2`, … | 512 MB | Nothing |
+| The first number of `stream(1, "trees", x, z)`, square by square | 512 MB | Nothing |
+| `integer(0, 4294967295)` | 2 GB | One test "unusual" at 128 MB (p = 1 - 1.0e-3) |
+| `integer(0, 255)`, four to a word | 2 GB | Nothing |
+| The last 32 bits of `number()` | 2 GB | One test "unusual" at 32 MB (p = 6.7e-4) |
+
+Each kind of draw was also compared with what it should give, such as the share of each weight and the shape of `normal`: 67 comparisons with 8 seeds,
+2 million draws in most of them. Their p are spread evenly from 0 to 1, as chance has it. All of this ran in Lune, not in Roblox itself.
 
 ### What a client must not guess
 
@@ -351,6 +401,36 @@ const again = fromBuffer<Save>(packed);          // Save, or undefined
 A save lives longer than its type. So `toBuffer` writes a short code of the type in front, and `fromBuffer` gives `undefined` when it is another
 one, never a wrong value. To change a type, keep the old one: `fromBuffer<Save>(data) ?? upgrade(fromBuffer<OldSave>(data))`.
 We have not tried keeping such a buffer in a DataStore yet.
+
+### What `is` checks
+
+The compiler reads the type and writes the check. A small one stands where the call was; a larger one is a function at the top of the
+file, made once for each type.
+Luau allows 200 locals at the top of a file. So the first 100 functions that the compiler writes for the library are a `local function`,
+and the others are in one table: `_library.isSave(value)`. A file that declares more than 80 variables itself gets there sooner.
+
+| Type | Check |
+|---|---|
+| `number` | A number, but neither `NaN` nor infinite. `AnyNumber` allows both |
+| `u8` … `i32` | Also whole, and within the range |
+| `Between<u8, 0, 100>` | Also from 0 to 100, both included |
+| `Max<string, 20>` | At most 20 bytes, as `.size()` counts |
+| An object | Every field that the type has. **More fields than that are allowed**, as in TypeScript |
+| A list | The entries 1, 2, 3 … and no other key. So a table with names is no list, and neither is a list with a hole |
+| A tuple | Each entry that the type has. **Entries after the last are allowed**, as fields are: `is<[string]>(["a", "b"])` says yes. After a `...`, as in `[string, ...Array<number>]`, every entry is checked and no other key may be there |
+| `Map`, `Set`, `Record` | Every key and every value |
+| `Vector3`, `Color3` and the like | What `typeof` says. A `NaN` inside one is not looked for |
+| `Enum.KeyCode` | An item of that enum |
+| `BasePart` | An `Instance` for which `IsA` says yes |
+| `unknown` in a field | Nothing |
+
+- **What it costs:** it goes through the whole value, once, and stops at the first thing that does not fit. For a list from a player, `Max` sets an end to that.
+- **A type may hold itself.** A table that holds itself then ends in Luau's own "stack overflow". Neither JSON nor a remote can give such a table.
+- **Not a value that is a `number` already:** TypeScript takes the `no` of `is<u8>(n)` to mean that `n` is no number at all, so nothing can be done with `n` there. Give it as `unknown`: `is<u8>(n as unknown)`.
+- **An error at its place:** what cannot be checked, with the way to it, as in "`is` cannot check a function: `Save.items[].onUse`". That is functions, `any`,
+  symbols, type parameters, promises, signals, objects of a class, lists with `undefined` in them, and an `Instance` with children of its own.
+  A union of more than 500 types is an error too: Luau gives up on so long a line.
+- **To TypeScript `u8` is a `number` both ways,** without a cast. One thing differs: `Record<u8, string>` takes no `{ 1: "a" }`. Write `Record<number, string>` or a `Map`.
 
 ## `match`, and the other macros
 

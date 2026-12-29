@@ -73,7 +73,7 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
             bodies.append_copy(cuts[n])
         } else { hidden.push((a.nodes[s].full, a.nodes[s].end)) }
     }
-    for name in assigned_in(a, i, hidden) { h.update(std.bytes.of_str("$name\n")) }
+    for name in assigned_in(a, i, hidden, bodies) { h.update(std.bytes.of_str("$name\n")) }
     for said in types_in(a, i, bodies) { h.update(std.bytes.of_str("$said\n")) }
     "${h.finish()}"
 }
@@ -82,12 +82,13 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
 /// outside of these. What the checker makes of the rest hangs on it wherever that stands: see `check.Graph.last_write`. One that is
 /// given a value and not only changed has a `=` behind it, as in `check.Graph.given`.
 ///
-/// Where a variable of such a name is declared both around a place and in it, only scopes tell which one is assigned: all of that
-/// place's text counts then, by its digest.
-priv fn assigned_in(a: syntax.Ast, i: u64, hidden: Vec<(u32, u32)>) -> Vec<str> {
-    let found: Map<str, bool> = Map.new()
+/// Another variable can have the same name, so each is told by which of those declarations it is. Where several of them stand around a
+/// place, only scopes tell which one is assigned, and the place itself is told, by its number among `bodies`, those of `hidden` that
+/// are part of what shows. Where the place has one of its own too, all of its text counts.
+priv fn assigned_in(a: syntax.Ast, i: u64, hidden: Vec<(u32, u32)>, bodies: Vec<(u32, u32)>) -> Vec<str> {
     // By place: the names it assigns, whichever variables those are.
     let by: Map<u64, Map<str, bool>> = Map.new()
+    let found: Set<str> = Set.new()
     for id in a.files[i].first..=a.files[i].root {
         let to = match a.nodes[id].data {
             .Assign { left, .. } => left
@@ -96,44 +97,48 @@ priv fn assigned_in(a: syntax.Ast, i: u64, hidden: Vec<(u32, u32)>) -> Vec<str> 
             _ => { continue }
         }
         let .Some(at) = place_among(hidden, a.nodes[id].start) else { continue }
-        add_assigned(a, to, mut found)
-        let own = by.lookup(at) ?? Map.new()
-        add_assigned(a, to, mut own)
-        by.insert(at, move own)
+        let names = by.lookup(at) ?? Map.new()
+        add_assigned(a, to, mut names)
+        for name in names.keys_view() { let _ = found.insert(name.clone()) }
+        by.insert(at, move names)
     }
     if found.len() == 0 { return [] }
-    let out: Set<str> = Set.new()
-    // By name: where the variables outside are known.
+    // By name: in which functions those are known that are declared outside.
     let around: Map<str, Vec<(u32, u32)>> = Map.new()
     // The places that declare what they assign, with its name.
     let own: Set<(u64, str)> = Set.new()
     for id in a.files[i].first..=a.files[i].root {
         let .Decl { name, .. } | .Param { name, .. } | .PatItem { name, .. } = a.nodes[id].data else { continue }
         let .Ident(text) = a.nodes[name].data else { continue }
-        let .Some(is_given) = found.lookup(text) else { continue }
+        if !found.contains(text) { continue }
         if place_among(hidden, a.nodes[name].start) is .Some(at) {
-            if by.lookup(at) is .Some(names) && names.contains(text) { let _ = own.insert((at, text.clone())) }
+            let _ = own.insert((at, text.clone()))
             continue
         }
-        // By name is enough: one too many only costs time.
-        let _ = out.insert(if is_given { "$text=" } else { text.clone() })
         let all = around.lookup(text) ?? []
         all.push(function_around(a, id))
         around.insert(text.clone(), move all)
     }
-    let all = [name.clone() for name in out.items_view()]
+    let out: Set<str> = Set.new()
+    for at in 0..hidden.len() {
+        let .Some(names) = by.lookup(at) else { continue }
+        let place = hidden[at]
+        // Statements that do not show are in no function.
+        let which = if place_among(bodies, place.0) is .Some(n) { "$n" } else { "none" }
+        for name in names.keys_view() {
+            let all = around.lookup(name) ?? []
+            let near = [n for n in 0..all.len() if all[n].0 <= place.0 && place.1 <= all[n].1]
+            if near.len() == 0 { continue }
+            if own.contains((at, name.clone())) {
+                let _ = out.insert("text $which ${known_digest(a.files[i].text[place.0.to_u64()..place.1.to_u64()].clone())}")
+                continue
+            }
+            let sign = if names.lookup(name) ?? false { "=" } else { "" }
+            let _ = out.insert(if near.len() == 1 { "$name ${near[0]}$sign" } else { "$name in $which$sign" })
+        }
+    }
+    let all = [one.clone() for one in out.items_view()]
     all.sort()
-    let unsure: Vec<u64> = []
-    for one in own.items_view() {
-        let place = hidden[one.0]
-        if (around.lookup(one.1) ?? []).any({ f => f.0 <= place.0 && place.1 <= f.1 }) { unsure.push(one.0) }
-    }
-    unsure.sort()
-    for n in 0..unsure.len() {
-        if n > 0 && unsure[n] == unsure[n - 1] { continue }
-        let place = hidden[unsure[n]]
-        all.push(known_digest(a.files[i].text[place.0.to_u64()..place.1.to_u64()].clone()))
-    }
     all
 }
 

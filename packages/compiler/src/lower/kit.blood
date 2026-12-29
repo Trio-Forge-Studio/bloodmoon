@@ -24,6 +24,8 @@ pub struct KitUse {
     names: Map<u32, (KitModule, str)> = Map.new()
     /// The modules that were refused already.
     refused: Set<str> = Set.new()
+    /// Where the functions go that are written for the library.
+    pub places: KitPlaces = KitPlaces {}
 }
 
 /// The functions, with a space between.
@@ -54,6 +56,7 @@ pub fn Lower.find_kit_names(mut l: Lower, a: syntax.Ast, file: u64) {
             if a.nodes[i].data is .Specifier { name, from, .. } { l.kit.names.insert(l.c.b.of[name], (found.clone(), a.text(from ?? name))) }
         }
     }
+    if l.kit.names.len() > 0 { l.find_places(a, file) }
 }
 
 /// Whether the statement `id` imports from the library. Its functions need no variables of their own.
@@ -101,7 +104,7 @@ priv fn Lower.kit_reach(mut l: Lower, node: u32, module: KitModule) -> bool {
 }
 
 /// `random.name`, for the code at `node`.
-priv fn Lower.kit_function(mut l: Lower, a: syntax.Ast, node: u32, module: KitModule, name: str) -> luau.Expr {
+pub fn Lower.kit_function(mut l: Lower, a: syntax.Ast, node: u32, module: KitModule, name: str) -> luau.Expr {
     if !l.kit_reach(node, module) { return .None }
     let _ = l.kit.takes.insert("${module.name}.$name")
     let at = l.kit.locals.lookup(module.name) ?? luau.Expr.None
@@ -175,6 +178,14 @@ pub fn Lower.kit_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
         l.report(access, "Bloodmoon has to know which method of `${kit.import_of(found.module.name)}` this calls")
         return .None
     }
+    // A table of weights would have no order, so the compiler takes them apart.
+    if found.is_by_name(args) { return l.kit_weighted(a, mut out, id, access, move base, args[0], found) }
+    let all = l.kit_given(a, mut out, move base, args)
+    luau.call(l.kit_function(a, access, found.module, found.name), move all)
+}
+
+/// The object of a method, and after it the arguments, in the order they run.
+pub fn Lower.kit_given(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, move base: luau.Expr, args: Vec<u32>) -> Vec<luau.Expr> {
     l.check_spreads(a, args)
     let before: Vec<luau.Stmt> = []
     let given = l.args_in_order(a, mut before, args)
@@ -184,7 +195,7 @@ pub fn Lower.kit_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
     out.append_move(move before)
     let all: Vec<luau.Expr> = [move from]
     all.append_move(std.mem.take(mut given.0))
-    luau.call(l.kit_function(a, access, found.module, found.name), move all)
+    all
 }
 
 /// Reports something of the library given where only the shape of its methods is asked for: code that

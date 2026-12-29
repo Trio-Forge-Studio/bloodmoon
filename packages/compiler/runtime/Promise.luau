@@ -497,8 +497,9 @@ function Promise._all(traceback, promises, amount)
 	end
 
 	return Promise._new(traceback, function(resolve, reject, onCancel)
-		-- An array to contain our resolved values from the given promises.
-		local resolvedValues = {}
+		-- An array to contain our resolved values from the given promises. With room for each,
+		-- its length does not end at a nil in the middle.
+		local resolvedValues = if amount == nil then table.create(count) else {}
 		local newPromises = {}
 
 		-- Keep a count of resolved promises because just checking the resolved

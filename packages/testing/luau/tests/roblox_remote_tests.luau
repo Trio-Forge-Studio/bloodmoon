@@ -124,7 +124,82 @@ tests["where a world is both sides a remote reaches it"] = function()
 		table.insert(seen, `{value} {work}`)
 	end)
 	event:FireAllClients("down", print)
-	list(seen, "nil up down nil")
+	list(seen, "Player1 up down nil")
+end
+
+tests["what is sent to the server comes from a player"] = function()
+	local w = both()
+	local env, seen = w.env, {}
+	local Players = env.game:GetService("Players")
+	Players.PlayerAdded:Connect(function(player)
+		table.insert(seen, `{player} joins`)
+	end)
+	local event = env.Instance.new("RemoteEvent")
+	event.OnServerEvent:Connect(function(player, value)
+		table.insert(seen, `{player} {value}`)
+		event:FireClient(player, "back")
+	end)
+	event.OnClientEvent:Connect(function(value)
+		table.insert(seen, value)
+	end)
+	same(#Players:GetPlayers(), 0)
+	event:FireServer(1)
+	event:FireServer(2)
+	list(seen, "Player1 joins Player1 1 back Player1 2 back")
+	list(Players:GetPlayers(), "Player1")
+	same(Players.LocalPlayer, nil)
+	same(Players:GetPlayers()[1].UserId, -1)
+end
+
+tests["the first player there is sends to the server"] = function()
+	local w = both()
+	local ada, bob = w.add_player("ada", 1), w.add_player("bob", 2)
+	local event, seen = w.env.Instance.new("RemoteEvent"), {}
+	event.OnServerEvent:Connect(function(player)
+		table.insert(seen, player)
+	end)
+	event.OnClientEvent:Connect(function(value)
+		table.insert(seen, value)
+	end)
+	event:FireServer()
+	event:FireClient(ada, "to ada")
+	event:FireClient(bob, "to bob")
+	list(seen, "ada to ada")
+end
+
+tests["a remote that only the server has reaches no client"] = function()
+	for _, name in { "ServerStorage", "ServerScriptService" } do
+		local w = both()
+		local env, seen = w.env, {}
+		local folder = env.Instance.new("Folder", env.game:GetService(name))
+		local event = env.Instance.new("RemoteEvent", folder)
+		event.OnClientEvent:Connect(function()
+			table.insert(seen, "client")
+		end)
+		event.OnServerEvent:Connect(function()
+			table.insert(seen, "server")
+		end)
+		event:FireAllClients()
+		event:FireClient(w.add_player(), 1)
+		list(seen, "")
+		same(#w.said, 2)
+		same(
+			w.said[1],
+			`error: FireAllClients: nobody gets this, as {name}.Folder.RemoteEvent does not exist on a client. Put it in ReplicatedStorage`
+		)
+		raises(function()
+			event:FireServer()
+		end, `FireServer: {name}.Folder.RemoteEvent does not exist on a client. Put it in ReplicatedStorage`)
+		local call = env.Instance.new("RemoteFunction", folder)
+		raises(function()
+			call:InvokeServer()
+		end, `InvokeServer: {name}.Folder.RemoteFunction does not exist on a client`)
+		-- Where a client finds it, all is well.
+		event.Parent = env.game:GetService("ReplicatedStorage")
+		event:FireAllClients()
+		event:FireServer()
+		list(seen, "client server")
+	end
 end
 
 tests["what a remote brings early waits for the first who listens"] = function()
@@ -153,7 +228,7 @@ tests["a RemoteFunction answers where the world is both sides"] = function()
 		return player, value * 2
 	end
 	local player, twice = call:InvokeServer(4)
-	same(player, nil)
+	same(player.Name, "Player1")
 	same(twice, 8)
 end
 

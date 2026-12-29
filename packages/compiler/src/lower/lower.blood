@@ -61,6 +61,10 @@ pub struct Lower {
     pub primitive_types: Map<u32, bool> = Map.new()
     /// What the file uses of Bloodmoon's own library.
     pub kit: KitUse = KitUse {}
+    /// The types that code for the library was asked to read, as `shape.blood` has them.
+    pub shapes: Shapes = Shapes {}
+    /// The checks for `is` that stand at the top of the file.
+    pub checks: Checks = Checks {}
 }
 
 /// The uses of the variables of one file, as a list for each symbol.
@@ -135,12 +139,16 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.calls_of_sym = Map.new()
     l.primitive_types = Map.new()
     l.kit = KitUse {}
+    l.shapes = Shapes {}
+    l.checks = Checks {}
 }
 
 /// The Luau for file `at` of `a`.
 pub fn Lower.file(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Done {
     let t = l.tree(a, at, move place)
-    Done { code: luau.print(t.body), diags: std.mem.take(mut t.diags), warnings: std.mem.take(mut t.warnings), takes: std.mem.take(mut t.takes) }
+    let (code, declared) = luau.print_counted(t.body)
+    if declared > luau.MOST_LOCALS.to_u64() { l.count_places(a, at, mut t) }
+    Done { code: move code, diags: std.mem.take(mut t.diags), warnings: std.mem.take(mut t.warnings), takes: std.mem.take(mut t.takes) }
 }
 
 pub fn Lower.tree(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Tree {
@@ -169,6 +177,7 @@ pub fn Lower.tree(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Tr
 priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
     out.push(.Comment(HEADER.clone()))
     if l.uses_runtime { out.push(runtime_import(l.place.runtime)) }
+    if l.kit.places.table is .Some(table) { out.push(.Local { names: [table.clone()], values: [.Table([])] }) }
     out.append_cloned(l.kit.imports)
 }
 
@@ -426,7 +435,8 @@ pub fn Lower.truthy(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, move e
     let nan = l.maybe(ty, .NaN)
     let empty = l.maybe(ty, .EmptyStr)
     let value = move e
-    if zero || nan || empty { value = l.keep_if_complex(mut out, move value, "value") }
+    let answered = l.asks_empty(a, a.skip_down(node)) is .Some(_)
+    if !answered && (zero || nan || empty) { value = l.keep_if_complex(mut out, move value, "value") }
     if l.place.logs_truthy && (zero || nan || empty) {
         let against: Vec<str> = []
         if zero { against.push("0") }
@@ -434,6 +444,7 @@ pub fn Lower.truthy(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, move e
         if empty { against.push("\"\"") }
         l.warn(node, rbxts.truthy_change(against))
     }
+    if answered { return value }
     let checks: Vec<luau.Expr> = []
     if zero { checks.push(luau.binary(value.clone(), "~=", luau.number(0))) }
     if zero || nan { checks.push(luau.binary(value.clone(), "==", value.clone())) }
@@ -755,6 +766,8 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
             if op is .And | .Or | .Nullish { return l.logical(a, mut out, id, op) }
             if l.not_compared(a, id, op, left, right) { return .None }
             if bitwise_name(op) != "" { return l.bitwise(a, mut out, op, left, right) }
+            if l.asks_empty(a, a.skip_down(left)) is .Some(_) { return l.expr(a, mut out, left) }
+            if l.asks_empty(a, a.skip_down(right)) is .Some(_) { return l.expr(a, mut out, right) }
             let sides = l.in_order(a, mut out, [left, right])
             let x = luau.take(mut sides[0])
             let y = luau.take(mut sides[1])
@@ -787,7 +800,8 @@ pub fn Lower.unary(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
         .Await => luau.call(l.ts(id, "await"), [l.expr(a, mut out, a.skip_down(expr))])
         .Not => {
             let value = l.expr(a, mut out, expr)
-            luau.unary("not", l.truthy(a, mut out, move value, expr))
+            let holds = l.truthy(a, mut out, move value, expr)
+            if l.asks_empty(a, a.skip_down(expr)) is .Some(_) { holds } else { luau.unary("not", move holds) }
         }
         .Minus => {
             if !l.always(l.type_of(a, expr), .Num, .None) { l.refuse(id, rbxts.NO_NON_NUMBER_UNARY_MINUS) }

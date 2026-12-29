@@ -1,4 +1,5 @@
--- Players, Player and Humanoid. Nobody is there until the world is told that a player joins; a client has itself.
+-- Players, Player and Humanoid. Nobody is there until the world is told that a player joins; a client has itself. Where the
+-- world is both sides, its client is the first player there is, and one comes when something is sent to the server.
 
 local enum = require("./enum")
 local kind = require("./kind")
@@ -147,8 +148,14 @@ return function(parts: any)
 		return player
 	end
 
-	function players.local_player(): any
-		return own
+	-- The player at this computer. `LocalPlayer` stays nil where the world is both sides, as in a place open in Studio.
+	function players.client(): any
+		return own or all()[1]
+	end
+
+	-- The same for what a client sends, which always comes from somebody.
+	function players.sender(): any
+		return players.client() or players.add()
 	end
 
 	-- Humanoid ----------------------------------------------------------------------------------------------------

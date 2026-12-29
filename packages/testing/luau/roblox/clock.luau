@@ -11,6 +11,8 @@ local LONG_AGO = 10000
 local LEGACY_LEAST = 0.029
 -- Roblox stops signals that fire each other at this depth when they are deferred.
 local SIGNAL_DEPTH = 10
+-- The owner of code that no test has started, such as what a file starts while it loads.
+local NOBODY = {}
 -- A thread that defers itself for ever would never let the frame end.
 local DEFER_DEPTH = 1000
 
@@ -31,6 +33,9 @@ return function(report: (any, string) -> (), epoch: () -> number)
 	local deferred: { any } = {}
 	-- Why a thread sleeps, for the message when nothing can wake it.
 	local reasons: { [thread]: string } = setmetatable({}, { __mode = "k" }) :: any
+	-- Whose code a thread runs: what `clock.whose` said when it was made. `current` is that of what runs now.
+	local owners: { [thread]: any } = setmetatable({}, { __mode = "k" }) :: any
+	local current: any = nil
 	local points: { [string]: () -> () } = {}
 	-- What waits for the next frame: connections, and threads in `Heartbeat:Wait()`.
 	local watchers: () -> (number, number) = function()
@@ -46,26 +51,53 @@ return function(report: (any, string) -> (), epoch: () -> number)
 		return LONG_AGO + now() + readings * READING
 	end
 
-	local function resume(thread: thread, ...: any)
-		reasons[thread] = nil
+	-- For whom new code starts when no thread of the clock runs: the test that runs, which only the world knows.
+	function clock.whose(): any
+		return nil
+	end
+
+	local function owner(): any
+		return current or clock.whose() or NOBODY
+	end
+
+	-- Runs `work`, which does not raise, as code of `whose`.
+	local function run_for(whose: any, work: (...any) -> (), ...: any)
+		local before = current
+		current = whose
+		work(...)
+		current = before
+	end
+
+	local function go_on(thread: thread, ...: any)
 		local ok, thrown = coroutine.resume(thread, ...)
 		if not ok then
 			report(thrown, debug.traceback(thread))
 		end
 	end
 
+	local function resume(thread: thread, ...: any)
+		reasons[thread] = nil
+		run_for(owners[thread] or current, go_on, thread, ...)
+	end
+
+	-- A thread that is not of `create` gets its owner where it first meets the clock.
+	local function own(thread: thread): thread
+		owners[thread] = owners[thread] or owner()
+		return thread
+	end
+
 	-- The error is caught inside the thread, where its trace still is.
 	local function create(work: (...any) -> ...any): thread
-		return coroutine.create(function(...)
+		return own(coroutine.create(function(...)
 			xpcall(work, function(thrown)
 				report(thrown, debug.traceback(nil, 2))
 			end, ...)
-		end)
+		end))
 	end
 
 	local function to_thread(work: any, called: string): thread
 		if type(work) == "thread" then
-			return work
+			return own(work)
 		elseif type(work) == "function" then
 			return create(work)
 		end
@@ -136,7 +168,7 @@ return function(report: (any, string) -> (), epoch: () -> number)
 			local entry = deferred[at]
 			at += 1
 			depth = entry.depth
-			entry.run()
+			run_for(entry.owner, entry.run)
 		end
 		table.clear(deferred)
 		depth = 0
@@ -216,7 +248,7 @@ return function(report: (any, string) -> (), epoch: () -> number)
 		local length = to_seconds(seconds, "wait")
 		local thread = coroutine.running()
 		local start = now()
-		reasons[thread] = `task.wait({if seconds == nil then "" else length})`
+		reasons[own(thread)] = `task.wait({if seconds == nil then "" else length})`
 		if length < math.huge then
 			schedule(modern, length, thread, function()
 				-- Subtracting two frames can give a hair less than was asked for, which Roblox never does.
@@ -246,7 +278,7 @@ return function(report: (any, string) -> (), epoch: () -> number)
 	function clock.legacy_wait(seconds: any): (number, number)
 		local length = math.max(to_seconds(seconds, "wait"), LEGACY_LEAST)
 		local thread = coroutine.running()
-		reasons[thread] = "wait()"
+		reasons[own(thread)] = "wait()"
 		if length < math.huge then
 			schedule(legacy, length, thread, legacy_args(length))
 		end
@@ -278,6 +310,9 @@ return function(report: (any, string) -> (), epoch: () -> number)
 	clock.now = now
 	clock.read = read
 	clock.resume = resume
+	clock.owner = owner
+	clock.nobody = NOBODY
+	clock.run_for = run_for
 	clock.create = create
 
 	-- Seconds since 1970 in the world's time.
@@ -296,7 +331,7 @@ return function(report: (any, string) -> (), epoch: () -> number)
 			report(`Maximum event re-entrancy depth exceeded for {what or "a signal"}`, debug.traceback())
 			return
 		end
-		table.insert(deferred, { run = run, depth = level })
+		table.insert(deferred, { run = run, depth = level, owner = owner() })
 	end
 
 	-- `run` after `seconds`. A quiet one does not count as something that can still happen.
@@ -309,7 +344,7 @@ return function(report: (any, string) -> (), epoch: () -> number)
 
 	-- Says what the running thread is about to wait for.
 	function clock.sleeps(reason: string)
-		reasons[coroutine.running()] = reason
+		reasons[own(coroutine.running())] = reason
 	end
 
 	-- RunService runs its signals at the points it names, and counts who listens.
