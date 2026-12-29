@@ -152,7 +152,9 @@ cannot be waited for or gone through, what is wrong with an iterator of your own
 
 The library is the real one: every global, class, enum and service of `@rbxts/types` and
 `@rbxts/compiler-types`, with `GetService`, `Instance` trees, `RBXScriptSignal`, `typeIs` and
-`Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does.
+`Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does. Where the value may be of several types, all of
+them need the same Luau: `x.size()` is refused when `x` is a list or an object with a `size` of its own. So is `list[key]()` where `key` is one
+of several methods, but not `text[key]()`, as Luau has the methods of texts.
 
 Of our own library, `bloodmoon/maths/random`, in games and models but not yet in packages. A game holds only
 the functions it uses. Its functions are imported by name: no `import *`, `import()` or `export … from`. See [library.md](library.md).
