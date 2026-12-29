@@ -65,7 +65,7 @@ pub fn to_folders(text: str, exists: Set<str>) -> ToFolders fails { rojo.NotJson
     }
     l.walk(tree, [], exists)
     // Who has them in the game may run them there.
-    if !l.skips_specs && has_specs(exists) { l.leave(["tree"], "the specs are in the game, and without a project file they would not be. Leave them out with globIgnorePaths first, as in \"**/*.spec.luau\"") }
+    if !l.skips_specs && l.has_specs(exists) { l.leave(["tree"], "the specs are in the game, and without a project file they would not be. Leave them out with globIgnorePaths first, as in \"**/*.spec.luau\"") }
     // A folder with a place of its own that the project left out would be in the game from now on.
     for (from, _) in rojo.HOMES {
         if exists.contains(from) && !l.folders.any({ f => f.from == from }) { l.leave(["tree"], "the project leaves out $from, and without a project file it would be in the game. Move it to another folder") }
@@ -167,8 +167,12 @@ priv fn holds_any(exists: Set<str>, dir: str) -> bool {
     false
 }
 
-priv fn has_specs(exists: Set<str>) -> bool {
-    for path in exists.items_view() { if path.starts_with("src/") && (path.ends_with(".spec.ts") || path.ends_with(".spec.tsx")) { return true } }
+/// Whether there are specs in what goes into the game, of TypeScript or of Luau.
+priv fn OnTheWay.has_specs(l: OnTheWay, exists: Set<str>) -> bool {
+    for path in exists.items_view() {
+        let is_spec = path.ends_with(".spec.ts") || path.ends_with(".spec.tsx") || path.ends_with(".spec.luau") || path.ends_with(".spec.lua")
+        if is_spec && (path.starts_with("src/") || l.folders.any({ f => rojo.is_under(path, f.from) })) { return true }
+    }
     false
 }
 
@@ -177,9 +181,9 @@ priv fn OnTheWay.finish(move l: OnTheWay) -> ToFolders {
     // Those with a place of their own have it whether or not they are there.
     let all = l.folders.clone()
     for (from, into) in rojo.HOMES {
-        if !all.any({ f => f.from == from }) { all.push(rojo.Mounted { from, into, name: rojo.name_in_game(from, true) }) }
+        if !all.any({ f => f.from == from }) { all.push(rojo.Mounted { from: from.clone(), into: into.clone(), name: rojo.name_in_game(from, true) }) }
     }
-    if rojo.clash(all) is .Some((i, why)) { l.leave(["tree"], "${all[i].from} would be ${all[i].into.replace("/", ".")}.${all[i].name}, but $why") }
+    if rojo.clash(all) is .Some((i, _, why)) { l.leave(["tree"], "${all[i].from} would be ${all[i].into.replace("/", ".")}.${all[i].name}, and $why") }
     let own = ["${quoted(f.from)}: ${quoted(f.into)}" for f in l.folders if !rojo.HOMES.any({ home => home.0 == f.from && home.1 == f.into })]
     if own.len() > 0 { parts.push("\"folders\": { ${std.text.join(own, ", ")} }") }
     let set = ["${quoted(s.0)}: ${s.1}" for s in l.settings]

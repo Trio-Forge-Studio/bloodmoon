@@ -137,11 +137,15 @@ pub fn made_text(dir: str, given: Option<std.json.Value>) -> str needs { std.sys
         folders = folders_of(dir, game)?
         if game.get_view("settings") is .Some(all) { put_settings(mut tree, all)? }
     }
+    let own = folders.len()
     for (from, to) in HOMES {
         if !folders.any({ f => f.0 == from }) { folders.push((from.clone(), to.clone())) }
     }
     let all = [Mounted { from: f.0.clone(), into: f.1.clone(), name: name_in_game(f.0, !is_file("$dir/${f.0}")) } for f in folders]
-    if clash(all) is .Some((i, text)) { fail WrongGame { way: ["folders", all[i].from.clone()], text } }
+    if clash(all) is .Some((i, j, text)) {
+        // Of a folder that has its place by itself, no line speaks. The other one was moved there.
+        fail WrongGame { way: ["folders", all[if i < own { i } else { j }].from.clone()], text }
+    }
     for Mounted { from, into, name } in all {
         let way = into.split("/")
         way.push(name.clone())
@@ -151,14 +155,30 @@ pub fn made_text(dir: str, given: Option<std.json.Value>) -> str needs { std.sys
     let home: Vec<str> = ["ReplicatedStorage", RUNTIME_NAME.clone()]
     tree.put(home, 0, ("$$path", "{\"optional\":${quoted(RUNTIME)}}"))
     home.push("node_modules")
-    let seen: Set<str> = Set.new()
-    // In a workspace, some packages may lie beside the game and others above it.
-    for modules in modules_around(dir) {
+    // In a workspace, some packages may lie beside the game and others above it, also of one scope.
+    let around = modules_around(dir)
+    let scopes: Vec<(str, Vec<str>)> = []
+    for modules in around {
         for scope in scopes_in(modules) {
-            if !seen.insert(scope.clone()) { continue }
-            let at = home.clone()
-            at.push(scope.clone())
-            tree.put(at, 0, ("$$path", quoted("${relative(dir, modules)}/$scope")))
+            if scopes.find_index({ s => s.0 == scope }) is .Some(i) { scopes[i].1.push("$modules/$scope") } else { scopes.push((scope.clone(), ["$modules/$scope"])) }
+        }
+    }
+    for (scope, places) in scopes {
+        let at = home.clone()
+        at.push(scope.clone())
+        if places.len() == 1 {
+            tree.put(at, 0, ("$$path", quoted(relative(dir, places[0]))))
+            continue
+        }
+        let seen: Set<str> = Set.new()
+        for from in places {
+            for name in folders_in(from) {
+                // The nearest counts, as for Node.
+                if !seen.insert(name.clone()) { continue }
+                let way = at.clone()
+                way.push(name.clone())
+                tree.put(way, 0, ("$$path", quoted("${relative(dir, from)}/$name")))
+            }
         }
     }
     "{\"name\":${quoted(title_of(dir))},\"globIgnorePaths\":[\"**/package.json\",\"**/tsconfig.json\",\"**/*.spec.luau\",\"**/*.spec.lua\"],\"tree\":${tree.json()}}"
@@ -225,16 +245,16 @@ pub fn name_in_game(from: str, is_folder: bool) -> str {
     if is_folder { last } else { place.files.name_of_file(last) }
 }
 
-/// The first of these that can't be where it is said, and why.
-pub fn clash(all: Vec<Mounted>) -> Option<(u64, str)> {
+/// The first of these that can't be where it is said, the other one that is in its way, or itself, and why.
+pub fn clash(all: Vec<Mounted>) -> Option<(u64, u64, str)> {
     let ways = ["${one.into}/${one.name}" for one in all]
     let own = "ReplicatedStorage/$RUNTIME_NAME"
     for i in 0..all.len() {
-        if ways[i] == own || ways[i].starts_with("$own/") { return .Some((i, "ReplicatedStorage.$RUNTIME_NAME is the place of the runtime and the packages")) }
+        if ways[i] == own || ways[i].starts_with("$own/") { return .Some((i, i, "ReplicatedStorage.$RUNTIME_NAME is the place of the runtime and the packages")) }
         for j in 0..all.len() {
             if i == j { continue }
-            if ways[i] == ways[j] { return .Some((i, "${all[j].from} goes to the same place")) }
-            if ways[i].starts_with("${ways[j]}/") { return .Some((i, "${all[j].from} is ${ways[j].replace("/", ".")} in the game, and nothing else can go into it")) }
+            if ways[i] == ways[j] { return .Some((i, j, "${all[i].from} and ${all[j].from} go to the same place")) }
+            if ways[i].starts_with("${ways[j]}/") { return .Some((i, j, "${all[j].from} is ${ways[j].replace("/", ".")} in the game, and nothing else can go into it")) }
         }
     }
     .None
@@ -261,6 +281,14 @@ priv fn modules_around(dir: str) -> Vec<str> needs { std.sys.Fs } {
         if up == at || up == "." || up == "" { return out }
         at = move up
     }
+}
+
+/// The folders and links in `dir`, by name.
+priv fn folders_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return [] }
+    let out = [e.name.clone() for e in entries if is_dir("$dir/${e.name}")]
+    out.sort()
+    out
 }
 
 /// The scopes in `modules` with a package for Roblox in them. The others are tools, such as `@types`.

@@ -68,7 +68,7 @@ test "a project file that is there decides, and a folder with neither has none" 
 
 /// What is said of `game`, in a project with `src/admin` and `src/shared/a`.
 priv fn why(game: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    put([("src/admin/a.ts", ""), ("src/shared/a/b.ts", ""), ("src/bloodmoon/a.ts", ""), ("src/boot.server.ts", ""), ("lib/server/a.luau", ""), ("maps/a.rbxm", ""), ("bloodmoon.json", "{\"game\":$game}")])?
+    put([("src/admin/a.ts", ""), ("src/shared/a/b.ts", ""), ("src/bloodmoon/a.ts", ""), ("src/boot.server.ts", ""), ("src/StarterPlayerScripts/a.ts", ""), ("lib/server/a.luau", ""), ("maps/a.rbxm", ""), ("bloodmoon.json", "{\"game\":$game}")])?
     let _ = project_text("/g/default.project.json") catch { NotJson { why, .. } => { return why.clone() }, _ => ? }
     ""
 }
@@ -85,7 +85,9 @@ test "what is wrong in `game` is said" {
         assert why("{\"folders\":{\"src/Admin\":\"ServerStorage\"}}")? == "game.folders.src/Admin: there is no src/Admin here"
         assert why("{\"folders\":{\"out/admin\":\"ServerStorage\"}}")?.contains("expected the folder that is compiled")
         assert why("{\"folders\":{\"src/bloodmoon\":\"ReplicatedStorage\"}}")? == "game.folders.src/bloodmoon: ReplicatedStorage.bloodmoon is the place of the runtime and the packages"
-        assert why("{\"folders\":{\"lib/server\":\"ServerScriptService\"}}")? == "game.folders.lib/server: src/server goes to the same place"
+        assert why("{\"folders\":{\"lib/server\":\"ServerScriptService\"}}")? == "game.folders.lib/server: lib/server and src/server go to the same place"
+        assert why("{\"folders\":{\"maps\":\"StarterPlayer\"}}")? == ""
+        assert why("{\"folders\":{\"src/StarterPlayerScripts\":\"StarterPlayer\"}}")?.starts_with("game.folders.src/StarterPlayerScripts: src/StarterPlayerScripts is StarterPlayer.StarterPlayerScripts in the game")
         assert why("{\"folders\":{\"src/admin\":\"ReplicatedStorage\",\"maps\":\"ReplicatedStorage/admin\"}}")? == "game.folders.maps: src/admin is ReplicatedStorage.admin in the game, and nothing else can go into it"
         assert why("{\"settings\":{\"Workspace\":1}}")? == "game.settings.Workspace: expected an object with properties, as in { \"StreamingEnabled\": true }"
     }
@@ -106,5 +108,13 @@ test "names, places and packages that are not as usual" {
         assert text.contains(r#""StarterKits":{"$className":"Folder","v1.5":{"$path":{"optional":"out/v1.5"}}}"#)
         assert text.contains(r#""pets":{"$path":{"optional":"assets/pets.model.json"}}"#)
         assert text.contains(r#""@me":{"$path":"node_modules/@me"},"@rbxts":{"$path":"../../node_modules/@rbxts"}"#)
+        // One scope in both: each package comes from where Node would take it.
+        for path in ["/w/games/a/node_modules/@rbxts/maid", "/w/node_modules/@rbxts/maid"] {
+            std.sys.Fs.make_dir_all(path)?
+            std.sys.write_text("$path/package.json", "{\"main\":\"init.lua\"}")?
+        }
+        assert project_text("/w/games/a/default.project.json")?.contains(
+            r#""@rbxts":{"$className":"Folder","maid":{"$path":"node_modules/@rbxts/maid"},"services":{"$path":"../../node_modules/@rbxts/services"}}"#
+        )
     }
 }
