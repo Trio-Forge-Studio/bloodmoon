@@ -22,6 +22,11 @@
 
 #### Types and errors
 
+- **What `make<string>` gives has the fixed order of TypeScript 7.1 too, where `make` is one of several functions.** It goes by where the type
+  of each function is declared. Ours could differ where these types share a signature, through a common base or an alias as in
+  `Fn & { kind: "walk" }`, in error messages, in `.d.ts` files and in what Flamework writes. A guard accepts the same as before. If your game
+  packs data of such a type, that list can move, and the build warns of it. The error TS2635 also names the member that TypeScript names.
+
 #### Builds, `--watch` and the command line
 
 #### `bloodmoon test`
