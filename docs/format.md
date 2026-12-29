@@ -57,6 +57,7 @@ Some files that Prettier formats are an error with a place here, and stay as the
 - Pragmas do not count in `Json`. In `JsonStringify` none is put in.
 - Beside what is no JSON for Prettier either, templates are refused. In `JsonStringify` so are holes in arrays and
   a `+` before a number: Prettier drops them, and the file would say something else.
+- A file that `bloodmoon trace --save` wrote stays as it is. It is known by how it begins (`traces.is_saved`).
 - Without a `parser` the name decides. `.jsonc`, `.json5` and names without an ending, such as `.prettierrc`, are not
   formatted.
 
