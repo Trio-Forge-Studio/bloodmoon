@@ -1,0 +1,333 @@
+namespace lower
+
+// `const saved = store.GetAsync(key)` keeps `{ value, DataStoreKeyInfo }`, where the saved value was meant. Then each test of
+// `saved` asks about a table, and what is saved over the key is made from that, so the player loses what was there. A build
+// warns, and only where the program surely takes the list for one value: where it reads it as a list anywhere, or nobody can
+// tell, nothing is said.
+
+/// What becomes of a value where it stands.
+@derive(Copy, Eq)
+priv enum ListUse {
+    /// Read as the list it is, or handed on to where somebody may.
+    List
+    /// Tested, compared, written into a string, or given to a place that takes anything.
+    One
+    /// Neither.
+    Nothing
+}
+
+/// Warns of the call `id`, which gives the `LuaTuple` `given` and is packed, when that is a data store's answer and the file
+/// takes it for one value.
+pub fn Lower.warn_saved_list(mut l: Lower, a: syntax.Ast, id: u32, given: u32) {
+    if !l.is_with_key_info(a, given) { return }
+    // What stands around the call and gives on what it gives.
+    let top = id
+    let waits = id
+    let is_cast = false
+    loop {
+        let up = a.parent(top)
+        match a.nodes[up].data {
+            .Paren(_) | .NonNull(_) => {}
+            .As { .. } | .Satisfies { .. } => { is_cast = true }
+            .Unary { op: .Await, .. } => { waits = up }
+            _ => { break }
+        }
+        top = up
+    }
+    // What gets the value saved, whatever stands around it.
+    let first = if waits == id { "${called_text(a, id)}[0]" } else { "(await ${called_text(a, id)})[0]" }
+    let is_chain = is_chained(a, id)
+    match a.nodes[a.parent(top)].data {
+        .Decl { name, ty, init: .Some(init), .. } => if init == top && a.nodes[name].data is .Ident(_) {
+            if !l.is_kept_for_one(a, name, a.parent(top)) { return }
+            // With a type written there, or a cast, a pattern would not do, and neither over `?.`.
+            let how = if ty is .Some(_) || is_cast || is_chain { first.clone() } else { "${if l.c.b.syms[l.c.b.of[name]].kind is .Const { "const" } else { "let" }} [${a.text(name)}] = …" }
+            l.warn_list(name, a.text(name), callee_name(a, id), how)
+            return
+        }
+        .Assign { op: .Set, left, right } => {
+            let name = a.skip_down(left)
+            if right == top && a.nodes[name].data is .Ident(_) {
+                if l.taken(a, a.parent(top)) is .List || !l.is_given_for_one(a, name) { return }
+                l.warn_list(name, a.text(name), callee_name(a, id), "${a.text(name)} = $first")
+                return
+            }
+        }
+        _ => {}
+    }
+    if l.taken(a, id) is .One { l.warn_list(id, called_text(a, id), callee_name(a, id), first) }
+}
+
+/// Says once that `what` is a list. A call may be lowered twice.
+priv fn Lower.warn_list(mut l: Lower, node: u32, what: str, called: str, how: str) {
+    let text = "`$what` is a list here, with the saved value first: $called also gives a DataStoreKeyInfo. Write `$how`"
+    if l.warnings.any({ w => w.node == node && w.text == text }) { return }
+    l.warn_too(node, text)
+}
+
+/// The call `id` as it is written, or without its arguments when that is long.
+priv fn called_text(a: syntax.Ast, id: u32) -> str {
+    let whole = a.text(id)
+    if whole.len() <= 60 && !whole.contains("\n") { return whole.clone() }
+    if a.nodes[id].data is .Call { callee, .. } {
+        let callee_text = a.text(callee)
+        if callee_text.len() <= 50 && !callee_text.contains("\n") { return "$callee_text(…)" }
+    }
+    "${callee_name(a, id)}(…)"
+}
+
+/// The name of the function that the call `id` is of.
+priv fn callee_name(a: syntax.Ast, id: u32) -> str {
+    if a.nodes[id].data is .Call { callee, .. } {
+        match a.nodes[a.skip_down(callee)].data {
+            .Member { name, .. } => { return name.clone() }
+            .Ident(name) => { return name.clone() }
+            _ => {}
+        }
+    }
+    "the call"
+}
+
+/// Whether what `given` gives is a `LuaTuple` with the library's own `DataStoreKeyInfo` second.
+priv fn Lower.is_with_key_info(l: Lower, a: syntax.Ast, given: u32) -> bool {
+    let parts = l.c.t.parts(given)
+    for part in parts {
+        let .Some(row) = l.c.t.row_of(part) else { return false }
+        for list in l.c.t.parts(row) {
+            let .Tuple { items, .. } = l.c.t.kinds[list] else { return false }
+            if items.len() < 2 || !l.is_key_info(a, items[1]) { return false }
+        }
+    }
+    parts.len() > 0
+}
+
+/// Whether `ty` is `DataStoreKeyInfo` of `@rbxts/types`, or that or `undefined`.
+priv fn Lower.is_key_info(l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    let found = false
+    for part in l.c.t.parts(ty) {
+        if check.is_undefined(part) { continue }
+        let .Ref { sym, .. } = l.c.t.kinds[part] else { return false }
+        if l.c.b.syms[sym].name != "DataStoreKeyInfo" || !l.c.b.syms[sym].decls.any({ d => a.origin(d) == syntax.Origin.Roblox }) { return false }
+        found = true
+    }
+    found
+}
+
+/// Whether the variable that the declaration `decl` of `name` gives the list to is surely taken for one value.
+priv fn Lower.is_kept_for_one(mut l: Lower, a: syntax.Ast, name: u32, decl: u32) -> bool {
+    let sym = l.c.b.of[name]
+    if sym == check.NO_SYM || l.c.b.syms[sym].decls.len() != 1 || l.c.b.syms[sym].decls[0] != decl { return false }
+    l.is_used_for_one(a, sym, check.NO_SYM)
+}
+
+/// The same for the variable that the name `name` of an assignment is given it by: it is declared without a value, and written
+/// there alone.
+priv fn Lower.is_given_for_one(mut l: Lower, a: syntax.Ast, name: u32) -> bool {
+    let sym = l.c.b.of[name]
+    if sym == check.NO_SYM || l.c.b.syms[sym].decls.len() != 1 { return false }
+    let decl = l.c.b.syms[sym].decls[0]
+    let .Decl { name: declared, init: .None, .. } = a.nodes[decl].data else { return false }
+    a.nodes[declared].data is .Ident(_) && l.is_used_for_one(a, sym, name)
+}
+
+/// Whether nothing but `written` writes `sym`, nothing exports it, no use of it reads a list, and one takes it for one value.
+priv fn Lower.is_used_for_one(mut l: Lower, a: syntax.Ast, sym: u32, written: u32) -> bool {
+    if l.c.b.syms[sym].exported { return false }
+    let found = false
+    for u in l.uses(a, sym, a.files[a.file_of(l.c.b.syms[sym].decls[0])].root) {
+        if is_target(a, u) {
+            if u != written { return false }
+        } else if !l.is_ruled_out(u) {
+            match l.taken(a, u) {
+                .List => { return false }
+                .One => { found = true }
+                .Nothing => {}
+            }
+        }
+    }
+    found
+}
+
+/// Whether the use `id` stands where a test has said what no list is, as under `typeIs(saved, "number")`. No run gets there.
+priv fn Lower.is_ruled_out(l: Lower, id: u32) -> bool {
+    let ty = l.c.node_ty[id]
+    ty == check.NEVER || l.c.t.parts(ty).all({ part => l.c.t.kinds[part] is .Inter(items) && items.any({ i => l.is_bare_value(i) }) })
+}
+
+/// Whether `ty` is a type of strings, numbers or booleans, or of nothing.
+priv fn Lower.is_bare_value(l: Lower, ty: u32) -> bool {
+    l.c.t.kinds[ty] is .Str | .Num | .BigInt | .StrLit { .. } | .NumLit { .. } | .BigLit { .. } | .BoolLit { .. } | .EnumLit { .. } | .Tpl { .. } | .Undefined | .Null | .Void | .Never
+}
+
+/// What becomes of the value of the expression `id` where it stands.
+priv fn Lower.taken(mut l: Lower, a: syntax.Ast, id: u32) -> ListUse {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Paren(_) | .NonNull(_) | .Satisfies { .. } | .Unary { op: .Await, .. } => l.taken(a, up)
+        .As { ty, .. } => {
+            // `as any` says that nobody knows, and a list type that somebody does.
+            if a.text(ty) != "const" && (l.c.t.is_any(l.c.node_ty[up]) || l.is_listed_type(l.c.node_ty[up])) { return .List }
+            l.taken(a, up)
+        }
+        .Index { object, .. } => if object == id { .List } else { .Nothing }
+        .Call { callee, args, .. } | .New { callee, args, .. } => {
+            for i in 0..args.len() {
+                if args[i] == id { return l.taken_by_call(a, up, args, i) }
+            }
+            .List
+        }
+        .If { cond, .. } | .While { cond, .. } | .Do { cond, .. } => if cond == id { .One } else { .Nothing }
+        .For { cond, .. } => if cond == Option<u32>.Some(id) { .One } else { .Nothing }
+        .Cond { cond, .. } => if cond == id { .One } else { l.taken(a, up) }
+        .Unary { op: .Not, .. } => .One
+        .Tpl { .. } => if a.nodes[a.parent(up)].data is .Tagged { .. } { .List } else { .One }
+        .Binary { op, left, right } => match op {
+            .Add => .One
+            .Eq | .Ne | .LooseEq | .LooseNe | .Lt | .Gt | .Le | .Ge => if l.is_listed_type(l.c.node_ty[if left == id { right } else { left }]) { .List } else { .One }
+            .And => if left == id { .One } else { l.taken(a, up) }
+            .Or | .Nullish => if right == id { l.taken(a, up) } else if l.is_read_as_list(a, up) { .List } else { .One }
+            .Comma => if right == id { l.taken(a, up) } else { .Nothing }
+            .In => if right == id { .List } else { .Nothing }
+            _ => .Nothing
+        }
+        .Assign { op, left, right } => {
+            if right != id { return .Nothing }
+            let target = a.skip_down(left)
+            if a.nodes[target].data is .Array(_) | .Object(_) { return .List }
+            if op == syntax.Op.Add { return .One }
+            if !(op == syntax.Op.Set || op == syntax.Op.And || op == syntax.Op.Or || op == syntax.Op.Nullish) { return .Nothing }
+            // What the assignment gives is the value too.
+            if l.taken(a, up) is .List { return .List }
+            let wanted: Option<u32> = if a.nodes[target].data is .Ident(_) { l.c.sym_ty.lookup(l.c.b.of[target]) } else { .Some(l.c.node_ty[left]) }
+            l.taken_by_place(a, id, wanted)
+        }
+        .Decl { name, .. } => {
+            if !(a.nodes[name].data is .Ident(_)) { return .List }
+            let wanted = l.c.sym_ty.lookup(l.c.b.of[name])
+            l.taken_by_place(a, id, wanted)
+        }
+        .Return(_) => {
+            let func = up
+            while !(a.nodes[func].data is .Func { .. } | .File(_)) { func = a.parent(func) }
+            l.taken_by_return(a, func, id)
+        }
+        .Func { kind: .Arrow, body: .Some(body), .. } => if body == id { l.taken_by_return(a, up, id) } else { .List }
+        .Array(_) => {
+            if is_target(a, id) { return .Nothing }
+            let wanted = l.asked(a, id)
+            l.taken_by_place(a, id, wanted)
+        }
+        .Prop { value, .. } => {
+            if value != id { return .Nothing }
+            if is_target(a, id) { return .List }
+            let wanted = l.asked(a, id)
+            l.taken_by_place(a, id, wanted)
+        }
+        .Short(_) => {
+            let wanted = l.c.node_want.lookup(up)
+            l.taken_by_place(a, id, wanted)
+        }
+        .Eval(_) | .TTypeof { .. } => .Nothing
+        // Members, spreads, `for … of`, exports, and whatever else there is.
+        _ => .List
+    }
+}
+
+/// Whether what `id` gives, which is the list or what stands in for it, is read as a list.
+priv fn Lower.is_read_as_list(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let top = id
+    loop {
+        if !(a.nodes[a.parent(top)].data is .Paren(_) | .NonNull(_) | .As { .. } | .Satisfies { .. }) { break }
+        top = a.parent(top)
+    }
+    let .Decl { name, ty: .None, .. } = a.nodes[a.parent(top)].data else { return l.taken(a, id) is .List }
+    if !(a.nodes[name].data is .Ident(_)) { return true }
+    let sym = l.c.b.of[name]
+    if sym == check.NO_SYM || l.c.b.syms[sym].exported { return true }
+    for u in l.uses(a, sym, a.files[a.file_of(id)].root) {
+        if !is_target(a, u) && !l.is_ruled_out(u) && l.taken(a, u) is .List { return true }
+    }
+    false
+}
+
+/// What the call `call` makes of its argument at `at`.
+priv fn Lower.taken_by_call(mut l: Lower, a: syntax.Ast, call: u32, args: Vec<u32>, at: u64) -> ListUse {
+    for i in 0..at {
+        if a.nodes[args[i]].data is .Spread(_) { return .List }
+    }
+    let .Some(sig) = l.c.node_sig.lookup(call) else { return .List }
+    if l.c.node_generic.lookup(call) is .Some(made) && l.c.param_at(a, made.sig, at) is .Some(open) {
+        let param = l.c.non_null(open)
+        if l.c.t.kinds[param] is .Param { .. } {
+            // One that the function has again may come back with its type, and be read as the list there.
+            if l.is_listed_type(param) || l.is_named_again(a, made.sig, at, param) { return .List }
+            return .One
+        }
+    }
+    let wanted = l.c.param_at(a, sig, at)
+    l.taken_by_place(a, args[at], wanted)
+}
+
+/// Whether the signature `sig` has the type parameter `param` in what it returns, or in another parameter than that at `at`.
+priv fn Lower.is_named_again(mut l: Lower, a: syntax.Ast, sig: u32, at: u64, param: u32) -> bool {
+    let ret = l.c.ret_of(a, sig)
+    if l.c.t.mentions(ret, [param]) { return true }
+    let count = l.c.t.sigs[sig].params.len()
+    for i in 0..count {
+        if i != at && l.c.param_at(a, sig, i) is .Some(other) && l.c.t.mentions(other, [param]) { return true }
+    }
+    false
+}
+
+/// What returning `id` from the function `func` makes of it.
+priv fn Lower.taken_by_return(mut l: Lower, a: syntax.Ast, func: u32, id: u32) -> ListUse {
+    let .Func { kind, mods, .. } = a.nodes[func].data else { return .List }
+    if mods.is_gen || kind == syntax.FuncKind.Ctor { return .List }
+    let ty = l.returned_type(a, func)
+    if mods.is_async { ty = l.c.unpromised(a, ty) }
+    l.taken_by_place(a, id, .Some(ty))
+}
+
+/// What a place of type `wanted` makes of `id`. Where nothing is known of it, it may read a list.
+priv fn Lower.taken_by_place(mut l: Lower, a: syntax.Ast, id: u32, wanted: Option<u32>) -> ListUse {
+    let .Some(ty) = wanted else { return .List }
+    if l.takes_anything(ty) { return .One }
+    if l.is_listed_type(ty) { return .List }
+    let solid = l.c.non_null(ty)
+    if l.c.t.parts(solid).all({ part => l.is_bare_value(part) }) { return .Nothing }
+    // An object takes a list as the table it is. After a cast away from the list it is just some object.
+    if l.c.has_lua_tuple(l.c.node_ty[id]) { .List } else { .Nothing }
+}
+
+/// Whether `ty` is `unknown`, `any`, `{}` or a type parameter that may be anything.
+priv fn Lower.takes_anything(mut l: Lower, ty: u32) -> bool {
+    if ty == check.UNKNOWN || l.c.t.is_any(ty) { return true }
+    let solid = l.c.non_null(ty)
+    for part in l.c.t.parts(solid) {
+        if part == check.UNKNOWN || l.c.t.is_any(part) || check.is_empty(part) { return true }
+        match l.c.t.kinds[part] {
+            .Param { .. } => { if !l.is_listed_type(part) { return true } }
+            .Object(shape) => {
+                let s = l.c.t.shapes[shape]
+                if s.props.len() == 0 && s.calls.len() == 0 && s.news.len() == 0 && s.num_index is .None && s.str_index is .None && s.more_index.len() == 0 { return true }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether `ty` is a list, or has one among its members: an array, a tuple, or what is read as one is.
+priv fn Lower.is_listed_type(l: Lower, ty: u32) -> bool {
+    for part in l.c.t.parts(ty) {
+        if l.c.t.row_of(part) is .Some(_) || l.c.is_list(part) || l.c.is_lib_type(part, ["Array", "ReadonlyArray", "ArrayLike", "Iterable"]) { return true }
+        match l.c.t.kinds[part] {
+            .Inter(items) => {
+                for i in items { if l.is_listed_type(i) { return true } }
+            }
+            .Param { .. } => { if l.c.t.limit(part) is .Some(bound) && l.is_listed_type(bound) { return true } }
+            _ => {}
+        }
+    }
+    false
+}
