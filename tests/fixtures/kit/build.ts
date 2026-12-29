@@ -1,15 +1,15 @@
-// What the compiler writes out of the build: `buildValue`, `packageVersion`, `printHere` and `warnHere`. `build.env` is the project's `.env`.
-import { buildValue, packageVersion, printHere, warnHere } from "bloodmoon";
+// What the compiler writes out of the build: `buildValue` and `packageVersion`. `build.env` is the project's `.env`.
+import { buildValue, packageVersion } from "bloodmoon";
 
 let ran = 0;
 function count() {
 	ran += 1;
 	return ran;
 }
-printHere();
-printHere("loaded", count());
-warnHere("no price for", count(), ...[count()]);
-assert(ran === 3);
+// Read through a call: an `assert` would narrow `ran` itself.
+function times(): number {
+	return ran;
+}
 
 // Set in `.env`, each as the type that is read
 const port = buildValue("BLOODMOON_PORT", 8080);
@@ -32,8 +32,32 @@ assert(buildValue("BLOODMOON_UNSET", true));
 
 assert(packageVersion === "1.2.3" && packageVersion.size() === 5);
 
-// Only the branch that runs is kept
+// The types: `Is` is "same" only for the very same type
+type Is<A, B> = (<X>() => X extends A ? 1 : 2) extends <X>() => X extends B ? 1 : 2 ? "same" : "other";
+const note = buildValue("BLOODMOON_UNSET");
+const n1: Is<typeof note, string | undefined> = "same";
+const portRead = buildValue("BLOODMOON_PORT", 8080);
+const n2: Is<typeof portRead, number> = "same";
+const flagRead = buildValue("BLOODMOON_UNSET", false);
+const n3: Is<typeof flagRead, boolean> = "same";
+const modeRead = buildValue("BLOODMOON_MODE", "production") === "development";
+const n4: Is<typeof modeRead, boolean> = "same";
+const groupRead = buildValue<number>("BLOODMOON_GROUP");
+const n5: Is<typeof groupRead, number | undefined> = "same";
+const id: number | undefined = buildValue("BLOODMOON_GROUP");
+assert(id === 7);
+const orElse = buildValue("BLOODMOON_UNSET") ?? "0.0.1";
+const n6: Is<typeof orElse, string> = "same";
+const yes = buildValue<boolean>("BLOODMOON_ON");
+const n7: Is<typeof yes, boolean | undefined> = "same";
+assert(n1 === n2 && n3 === n4 && n5 === n6 && n7 === "same");
+
+// Only what runs is kept
 const log: Array<string> = [];
+function add(text: string) {
+	log.push(text);
+	return true;
+}
 if (buildValue("BLOODMOON_MODE", "production") === "development") {
 	log.push("development");
 } else {
@@ -49,16 +73,50 @@ if (isDevelopment || buildValue("BLOODMOON_ON", false)) {
 	const own = "on";
 	log.push(own);
 }
-assert(ran === 3);
+const level = buildValue("BLOODMOON_PORT", 0);
+if (level > 30000) log.push("high");
+else if (level >= 25565) log.push("level");
+else log.push("low");
+if (packageVersion === "0.0.0") log.push("zero");
 
-// A condition that runs something stays
+// Also of `?:`, `&&`, `||` and `??`
+log.push(isDevelopment ? "development" : "release");
+isDevelopment && add("development");
+isDevelopment || add("or");
+isDevelopment ? add("development") : add("otherwise");
+const shown = (isDevelopment && add("development")) || "quiet";
+const unnamed = buildValue("BLOODMOON_UNSET") ?? "unnamed";
+assert(shown === "quiet" && unnamed === "unnamed");
+if ((buildValue("BLOODMOON_UNSET") ?? "production") === "development") log.push("development");
+assert(times() === 0);
+
+// A name before a value of the build has nothing to do
+const hasRun = count() > 0;
+if (hasRun && isDevelopment) log.push("development");
+if (hasRun || !isDevelopment) log.push("either");
+
+// A condition that runs something first stays
 if (count() > 0 && isDevelopment) log.push("development");
 if (count() > 100) log.push("many");
 else if (isDevelopment) log.push("development");
 else log.push("few");
-assert(ran === 5);
+assert(times() === 3);
 
-// As it is in a `const` of the condition
+// A branch that leaves its block
+function early() {
+	if (!isDevelopment) return "early";
+	return "late";
+}
+assert(early() === "early");
+let turns = 0;
+while (turns < 3) {
+	turns += 1;
+	if (!isDevelopment) break;
+	log.push("never");
+}
+assert(turns === 1);
+
+// Through one `const` to another
 const first = buildValue("BLOODMOON_GROUP", 0) === 7;
 const second = first && !isDevelopment;
 function pick() {
@@ -66,6 +124,6 @@ function pick() {
 	return "none";
 }
 assert(pick() === "second");
-assert(log.join(", ") === "production, not development, short, on, few");
+assert(log.join(", ") === "production, not development, short, on, level, release, or, otherwise, either, few");
 
 export { count };

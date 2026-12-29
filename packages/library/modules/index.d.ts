@@ -136,12 +136,6 @@ type MatchComplete<V, C> = unknown extends C
 type MatchCases<V> = IsOpenMatch<V> extends true ? { [K in MatchName<V>]?: unknown } & { _: unknown } : { [K in MatchName<V>]: unknown } & { _?: unknown };
 
 // held: comes with the version after 0.1.0-alpha.12. `release/npm/pack.mjs` leaves it out.
-/** `print`, with the file and line of the call before the rest: `[src/shop/cart.ts:12] loaded 3`. */
-export declare function printHere(...params: Array<unknown>): void;
-
-/** `warn`, with the file and line of the call before the rest. */
-export declare function warnHere(...params: Array<unknown>): void;
-
 /**
  * The value `name` had when the project was built: from the environment, or else from `.env` in the project's folder.
  * It stands in the Luau, so everybody who gets the file can read it: players can, in every file that is not on the server alone.
@@ -151,7 +145,7 @@ export declare function warnHere(...params: Array<unknown>): void;
  * Without a default it is `undefined` there: `buildValue("NOTE")`, or `buildValue<number>("GROUP_ID")`. Where a number is read, a value that
  * is none is an error of the build, and so is one that is neither `true` nor `false` where a `boolean` is read.
  *
- * Of an `if` that a value settles, only the branch that runs is in the Luau:
+ * Where a value settles which code runs, by `if`, `?:`, `&&`, `||` or `??`, only that code is in the Luau:
  * `if (buildValue("NODE_ENV", "production") === "development") { ... }`.
  */
 export declare function buildValue<T extends string | number | boolean = string>(name: string): T | undefined;
