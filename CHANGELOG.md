@@ -42,6 +42,9 @@
 
 - `roblox-ts/misleading-lua-tuple-checks` no longer reports a type of your own called `LuaTuple` that is one value in Luau, such as
   `type LuaTuple<T> = { first: T }`. eslint-plugin-roblox-ts does.
+- `bloodmoon/no-server-only`, `bloodmoon/no-missing-wait`, `bloodmoon/no-uncleared-player-map` and `bloodmoon/no-stale-character` no longer count `*.spec.ts` and
+  `*.test.ts` among the files of the game. A spec that imported a module of the player could hide what is wrong in it. Nothing is said of the spec
+  itself either.
 
 ### Faster
 

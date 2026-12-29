@@ -1,7 +1,7 @@
 namespace lint
 
 /// How often the rule about what only the server has speaks of `code`, a file at `home`, when files at the places `importers` import it and
-/// use what it exports. `is_whole` says whether all files of the project are there. A place with `.server` or `.client` at its end is that of such a script.
+/// use what it exports. `is_whole` says whether all files of the project are there. A place with `.server` or `.client` at its end is that of such a script, and with `.spec` or `.test` that of a spec.
 priv fn on_server_only(library: syntax.Ast, home: str, code: str, importers: [str], is_whole: bool) -> u64 needs { std.sys.Stdio } {
     on_server_only_by(library, home, code, [(at.clone(), "import { kept } from \"./a\"; print(kept);") for at in importers], is_whole)
 }
@@ -29,7 +29,7 @@ priv fn on_server_only_by(library: syntax.Ast, home: str, code: str, importers: 
     file(a, mut c, services + 1, config).len()
 }
 
-priv fn file_at(name: str, home: str) -> str { if home.ends_with(".server") { "$name.server.ts" } else if home.ends_with(".client") { "$name.client.ts" } else { "$name.ts" } }
+priv fn file_at(name: str, home: str) -> str { if home.ends_with(".spec") { "$name.spec.ts" } else if home.ends_with(".test") { "$name.test.tsx" } else if home.ends_with(".server") { "$name.server.ts" } else if home.ends_with(".client") { "$name.client.ts" } else { "$name.ts" } }
 
 test "a script of the player that asks for what only the server has is said of" {
     provide { std.sys.Host } {
@@ -124,6 +124,37 @@ test "a script of the server among what players are given runs on the server" {
     }
 }
 
+test "a spec is on neither side, whatever its place or its word" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let calls = "use(game.GetService(\"ServerStorage\"), game.GetService(\"ServerScriptService\"));"
+        for is_whole in [true, false] {
+            for word in ["", "// @test-side client\n", "// @test-side server\n", "// @test-environment roblox\n"] {
+                for home in ["StarterPlayer/a.spec", "StarterPlayer/a.test", "ReplicatedStorage/a.spec", "ServerScriptService/a.spec"] { assert on_server_only(l, home, "$word$calls", [], is_whole) == 0 }
+                // In another file the word says nothing.
+                assert on_server_only(l, "StarterPlayer/a.client", "$word$calls", [], is_whole) == 2 && on_server_only(l, "ServerScriptService/a", "$word$calls", [], is_whole) == 0
+            }
+        }
+        // A spec of the server does not hide what is wrong in a module of the player, nor in one that only players load.
+        assert on_server_only(l, "StarterPlayer/a", calls, ["ServerScriptService/b.spec"], true) == 2
+        assert on_server_only(l, "ReplicatedStorage/a", calls, ["StarterPlayer/b", "ServerScriptService/c.spec"], true) == 2
+        // Who else runs what only a spec imports is not known.
+        assert on_server_only(l, "ReplicatedStorage/a", calls, ["StarterPlayer/b.spec"], true) == 0
+    }
+}
+
+test "what a spec imports is on the side that it had" {
+    let hud = "export type Theme = string; export const hud = 1;"
+    for said in ["import type { Theme } from \"./hud\"; export const t: Theme = \"\";", "import { hud } from \"./hud\"; print(hud);"] {
+        for home in ["StarterPlayer/StarterPlayerScripts", "ServerScriptService", "ReplicatedStorage"] {
+            for word in ["client", "server", "both"] {
+                let c = settled([("StarterPlayer/StarterPlayerScripts", "hud", hud.clone()), (home.clone(), "hud.spec", "// @test-side $word\n$said")], true)
+                assert c.on_client.items() == ["hud.ts"] && c.on_server.items() == []
+            }
+        }
+    }
+}
+
 test "an import that leaves nothing in the Luau does not run a file" {
     provide { std.sys.Host } {
         let l = bloodmoon.installed()?
@@ -156,6 +187,13 @@ test "an import that leaves nothing in the Luau does not run a file" {
 
 /// The files that only players are known to run, when `files` have these places, names and texts. Each can import the others by `./NAME`.
 priv fn run_by_players(files: [(str, str, str)], is_whole: bool) -> str {
+    let out = settled(files, is_whole).on_client.items()
+    out.sort()
+    std.text.join(out, " ")
+}
+
+/// What is known of who runs such files.
+priv fn settled(files: [(str, str, str)], is_whole: bool) -> Config {
     let a = syntax.Ast.new()
     let homes: Map<str, Vec<str>> = Map.new()
     for (home, name, text) in files {
@@ -167,9 +205,7 @@ priv fn run_by_players(files: [(str, str, str)], is_whole: bool) -> str {
     }
     let config = Config { active: [], is_whole }
     config.settle(a, move homes)
-    let out = config.on_client.items()
-    out.sort()
-    std.text.join(out, " ")
+    config
 }
 
 test "all files that only players run are known, whatever they say" {

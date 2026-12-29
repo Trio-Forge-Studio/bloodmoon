@@ -612,6 +612,9 @@ The rule looks at files that only players run, going by your Rojo project:
 
 A `.server.ts` runs on the server wherever it is, so nothing is said of it or of what it imports. An import that only takes types does not count.
 
+A spec, `*.spec.ts` or `*.test.ts`, is no part of the game: nothing is said of it, and what it imports does not count. When a test uses what its side does
+not have, [`bloodmoon test`](https://bloodmoon-rbx.dev/docs/integrations/tests/#server-or-player) says so.
+
 It reports each `game.GetService("ServerStorage")`, `game.ServerStorage` and import from `@rbxts/services` once, and not each use. It is quiet where the
 code asks for the side first: inside `if (RunService.IsServer())`, after `if (!RunService.IsServer()) return;` or after an `assert` of it.
 
