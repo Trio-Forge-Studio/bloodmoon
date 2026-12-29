@@ -56,6 +56,7 @@ also what its functions are called by: `check.`, `lower.`.
 | `packages/rojo/` | What Rojo does. `src/paths`: project files, and where each file ends up in Roblox. `src/place`: places and models, sourcemaps, serving to Studio. `studio`: our plugin. `docs/rojo.md` has the plan and what works |
 | `packages/format/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from the tree of `syntax`; see `docs/format.md` |
 | `packages/lint/` | `bloodmoon lint`; see `docs/lint.md`. `src/rules/` has the code of each rule, and `src/` what they share, the groups, the settings and the command |
+| `packages/migrate/` | `bloodmoon migrate`: what a project has to change for the version that breaks things. It stands on `lint`; a step for each thing that changes, in `src/steps/`, and fixtures in `tests/fixtures/migrate/` |
 | `packages/testing/` | `bloodmoon test` and `bloodmoon trace`. `docs/testing.md` and `docs/traces.md` are their designs, `packages/testing/README.md` says how the parts meet |
 | `packages/tree/` | `bloodmoon tree`: the types of the instances in a game, from its Rojo project. `docs/rojo.md` says what is in the file. `keep.blood` keeps the file up to date beside `serve` |
 | `packages/start/` | `bloodmoon init`: the files of a new game. Those of the tutorial, `tests/fixtures/projects/moon/project/`, are the same, which a test holds |

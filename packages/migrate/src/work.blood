@@ -1,0 +1,193 @@
+namespace migrate
+
+/// What says, in its `package.json`, that a project is not converted yet: our types take the place of this package.
+pub const SIGN: str = "@rbxts/compiler-types"
+
+/// How long code is at the most where a message shows it.
+const SHOWN: u64 = 60
+
+/// A change of one place: all its edits are made, or none.
+pub struct Change {
+    pub step: Step
+    /// Where the name it is about stands. The code it is about is `start..end`, with all that stands in it.
+    pub at: u32
+    pub start: u32
+    pub end: u32
+    pub edits: Vec<lint.Edit>
+}
+
+/// What a step says of a place that it leaves for a person.
+pub struct Left {
+    /// What to write instead.
+    pub instead: str
+    /// Why no step did it.
+    pub why: str
+    /// Whether no error will tell of the place: the code still builds and does something else, or fails in the game.
+    pub silent: bool
+}
+
+/// A place that is left for a person, as the frame holds it.
+pub struct Entry {
+    pub step: Step
+    /// Where the name it is about stands. The code it is about is `start..end`.
+    pub at: u32
+    pub start: u32
+    pub end: u32
+    /// Whether it is only asked about, as the sign of an old project is gone. See [[About.means_both]].
+    pub asked: bool
+    pub said: Left
+}
+
+/// What the steps make of one file.
+pub struct Work {
+    /// The step that is looking now.
+    pub step: Step = .Size
+    /// [[About.means_both]] of that step.
+    pub means_both: bool = false
+    /// Whether the project has [[SIGN]], which says that it is not converted yet.
+    pub is_old: bool
+    pub changes: Vec<Change> = []
+    pub left: Vec<Entry> = []
+}
+
+/// Changes something in the node `id`, by small edits. Whatever else stands in it stays as it is, comments too, and may be changed by others.
+/// Where the code may be new already, nothing is changed, and a person is asked instead.
+pub fn Work.change(mut w: Work, a: syntax.Ast, id: u32, move edits: Vec<lint.Edit>) {
+    let node = a.nodes[id]
+    if w.means_both && !w.is_old {
+        let new = rewritten(a.files[a.file_of(id)].text, node.start, node.end, edits)
+        w.add(a, id, true, Left { instead: "`${short(new)}`, if it was written before the change", why: "`package.json` has no `$SIGN`, so nothing says whether this is converted", silent: true })
+        return
+    }
+    w.changes.push(Change { step: w.step, at: name_at(a, id), start: node.start, end: node.end, edits: move edits })
+}
+
+/// Leaves the node `id` for a person.
+pub fn Work.leave(mut w: Work, a: syntax.Ast, id: u32, move said: Left) { w.add(a, id, false, move said) }
+
+priv fn Work.add(mut w: Work, a: syntax.Ast, id: u32, asked: bool, move said: Left) {
+    w.left.push(Entry { step: w.step, at: name_at(a, id), start: a.nodes[id].start, end: a.nodes[id].end, asked, said: move said })
+}
+
+/// Where the name stands that the node `id` is about: in a chain over many lines, the node begins far above it.
+priv fn name_at(a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .Call { callee, .. } => name_at(a, callee)
+        .Paren(inner) | .NonNull(inner) => name_at(a, inner)
+        .Member { .. } => lint.name_place(a, id).0
+        .Index { index, .. } => a.nodes[index].start
+        .PatItem { key, name, .. } => a.nodes[key ?? name].start
+        .Prop { key, .. } => a.nodes[key].start
+        _ => a.nodes[id].start
+    }
+}
+
+/// `text` on one line, cut in the middle when it is long: what a message shows of code.
+pub fn short(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed != "" { lines.push(trimmed.clone()) }
+    }
+    let one = std.text.join(lines, " ")
+    if one.len() <= SHOWN { return one }
+    let head = one.floor_char_boundary(SHOWN / 3)
+    let tail = one.floor_char_boundary(one.len() - SHOWN * 2 / 3)
+    "${one[0..head]}…${one[tail..]}"
+}
+
+/// What the steps of `steps` say of file `file` of `a`, which `c` has checked.
+pub fn looked_over(a: syntax.Ast, mut c: check.Checker, file: u64, steps: Vec<Step>, is_old: bool) -> Work {
+    let w = Work { is_old }
+    let ids: Vec<u32> = [a.files[file].root]
+    let kids: Vec<u32> = []
+    while (try ids.pop()).ok() is .Some(id) {
+        for step in steps {
+            w.step = step
+            w.means_both = step.about().means_both
+            visit(step, mut w, a, mut c, id)
+        }
+        kids.clear()
+        a.add_children(id, mut kids)
+        kids.reverse()
+        for kid in kids { ids.push(kid) }
+    }
+    w
+}
+
+/// `text` with `changes`, and how many of these have to wait for the next round, as an edit of theirs meets one of an earlier change.
+pub fn changed(text: str, changes: Vec<Change>) -> (str, u64) {
+    let made: Vec<lint.Edit> = []
+    let waiting: u64 = 0
+    for one in changes {
+        if one.edits.any({ e => made.any({ m => meet(e, m) }) }) {
+            waiting += 1
+            continue
+        }
+        for e in one.edits { made.push(e.clone()) }
+    }
+    made.sort_by { x, y => x.start.cmp(y.start) }
+    let out = ""
+    let from: u32 = 0
+    for e in made {
+        out.push(text[from..e.start])
+        out.push(e.text)
+        from = e.end
+    }
+    out.push(text[from..])
+    (out, waiting)
+}
+
+/// The code `start..end` of `text` as `edits` leave it, with what they change around it.
+pub fn rewritten(text: str, start: u32, end: u32, edits: Vec<lint.Edit>) -> str {
+    let from = start
+    let to = end
+    for e in edits {
+        from = std.num.min(from, e.start)
+        to = std.num.max(to, e.end)
+    }
+    let inside = [lint.Edit { start: e.start - from, end: e.end - from, text: e.text.clone() } for e in edits]
+    changed(text[from..to].clone(), [Change { step: .Size, at: 0, start: 0, end: 0, edits: move inside }]).0.clone()
+}
+
+/// Whether two edits cannot both be made: they share a byte, or begin at one place, so that nothing says which comes first.
+priv fn meet(x: lint.Edit, y: lint.Edit) -> bool { x.start == y.start || std.num.max(x.start, y.start) < std.num.min(x.end, y.end) }
+
+priv fn one(edits: Vec<(u32, u32, str)>) -> Change { Change { step: .Size, at: 0, start: 0, end: 0, edits: [lint.Edit { start: e.0, end: e.1, text: e.2.clone() } for e in edits] } }
+
+test "a change is made whole or not at all" {
+    // The second meets the first in one of its two edits, so that the other waits with it.
+    let (text, waiting) = changed("abcdefgh", [one([(0, 1, "A"), (4, 6, "")]), one([(2, 3, "C"), (5, 7, "")]), one([(6, 7, "G")])])
+    assert text == "AbcdGh" && waiting == 1
+    // What stands side by side does not meet.
+    assert changed("a.size()", [one([(2, 6, "length"), (6, 8, "")])]) == ("a.length", 0)
+}
+
+test "code in a message is on one line and short" {
+    assert short("a\n\t.size()") == "a .size()"
+    let long = short("first.filter(x => x > 1).map(x => x * 2).filter(x => x < 100).map(x => x).size()")
+    assert long == "first.filter(x => x ….filter(x => x < 100).map(x => x).size()"
+}
+
+/// A change that a made-up step would make: `list.join()` becomes `list.join(", ")`.
+priv fn joined(is_old: bool) -> Work fails { syntax.Syntax } {
+    let a = syntax.parse_file(syntax.Ast.new(), "a.ts", "list.join();\n")?
+    let ids: Vec<u32> = [a.files[0].root]
+    let w = Work { means_both: true, is_old }
+    while (try ids.pop()).ok() is .Some(id) {
+        if a.nodes[id].data is .Call { .. } { w.change(a, id, [lint.Edit { start: 10, end: 10, text: "\", \"" }]) }
+        a.add_children(id, mut ids)
+    }
+    w
+}
+
+test "code that may be new already is changed only where the sign of an old project is" {
+    let old = joined(true)?
+    assert old.changes.len() == 1 && old.left.len() == 0
+    let new = joined(false)?
+    assert new.changes.len() == 0 && new.left.len() == 1
+    for one in new.left {
+        assert one.asked && one.said.silent && one.at == 5
+        assert one.said.instead == "`list.join(\", \")`, if it was written before the change"
+    }
+}

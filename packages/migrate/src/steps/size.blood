@@ -1,0 +1,36 @@
+namespace migrate
+
+const SIZE: About = About { name: "size", row: "size", changes_luau: false, means_both: false }
+
+/// The interfaces of the language types that have a `size()`, and what it is called there now.
+const SIZES: [(str, str); 4] = [("ArrayLike", "length"), ("String", "length"), ("ReadonlyMap", "size"), ("ReadonlySet", "size")]
+
+/// `size()` of an array or a string becomes `length`, and that of a `Map` or a `Set` becomes `size`.
+priv fn size(mut w: Work, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Some(use) = use_of(a, mut c, id, "size", SIZES) else { return }
+    let new = match use.owner {
+        .One(name) => name.clone()
+        .Unknown => {
+            w.leave(a, id, Left { instead: "`length` of an array or a string, `size` of a Map or a Set", why: "nothing is known of the type of ${use.named()}", silent: true })
+            return
+        }
+        .Mixed => {
+            w.leave(a, id, Left { instead: "a check of what it is, then `length` of an array or a string, `size` of a Map or a Set", why: "${use.named()} is `${use.shown}`, and only a part of that has this `size`", silent: false })
+            return
+        }
+    }
+    match use.how {
+        .Called(call) => {
+            if use.args > 0 {
+                w.leave(a, id, Left { instead: "`$new`, without arguments", why: "it is called with arguments", silent: false })
+            } else {
+                w.change(a, call, property_of_call(a, id, call, new))
+            }
+        }
+        // Without a call, `size` of a Map or a Set is the new form: a build refused it before.
+        .Read => if new == "length" { w.leave(a, id, Left { instead: "`length`, or `() => ${use.object}.length` where a function is wanted", why: "nothing calls it here", silent: false }) }
+        .Quoted { called } => if called || new == "length" { w.leave(a, id, Left { instead: "`.$new`", why: "its name stands in quotes", silent: false }) }
+        // The same: where the `size` of a Map that was taken out is called, the build says so.
+        .Taken => if new == "length" { w.leave(a, id, Left { instead: "`length`, a number", why: "it is taken out of ${use.named()} as a function", silent: false }) }
+    }
+}

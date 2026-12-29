@@ -1,0 +1,183 @@
+namespace migrate
+
+const USAGE: str = "usage: bloodmoon migrate [-p DIR] [--json]\n\nShows what it would change in the project, and what is left for you. It writes nothing.\n\n  --json             print it all as JSON\n  -p, --project DIR  the project in that folder (default: the current folder)\n"
+
+/// What the command line asks for.
+priv struct Asked {
+    dir: str = "."
+    json: bool = false
+}
+
+priv fn asked(args: Vec<str>) -> Result<Asked, str> {
+    let out = Asked {}
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if arg == "--json" {
+            out.json = true
+        } else if arg == "--write" {
+            return .Err("`--write` is not there yet. Without it, this shows what it would change")
+        } else if arg == "-p" || arg == "--project" {
+            if i == args.len() { return .Err("$arg needs a folder") }
+            out.dir = args[i].clone()
+            i += 1
+        } else {
+            return .Err("Unknown argument: $arg")
+        }
+    }
+    .Ok(out)
+}
+
+/// `bloodmoon migrate`: 0 when nothing is left for a person, 1 when something is, and 2 when it could not look.
+pub fn command(args: Vec<str>, version: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    if args.contains("--help") || args.contains("-h") { return tell(USAGE, 0) }
+    let want = match asked(args) {
+        .Ok(want) => want.clone()
+        .Err(why) => return broken("bloodmoon migrate: $why\n\n$USAGE")
+    }
+    try {
+        let r = looked_at(want.dir)?
+        let here = project.real_path(".")
+        for one in mut r.changed { one.file = lint.shown_from(here, one.file) }
+        for one in mut r.left { one.file = lint.shown_from(here, one.file) }
+        for one in mut r.skipped { one.file = lint.shown_from(here, one.file) }
+        let status: u8 = if r.left.len() == 0 && r.skipped.len() == 0 { 0 } else { 1 }
+        tell(if want.json { as_json(r, version) } else { as_text(r) }, status)
+    } catch {
+        project.Refused { text, files, problems, .. } => broken(if problems.len() == 0 { text.clone() } else { report.write(files, problems, .Plain) })
+    }
+}
+
+priv fn broken(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text.trim_end())
+    2
+}
+
+priv fn tell(text: str, status: u8) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(text) catch { std.sys.IoError { .. } => { return 2 } }
+    status
+}
+
+/// Runs all steps over the project in `dir`, until none has anything more. Nothing is written.
+priv fn looked_at(dir: str) -> Rounds needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    if !rojo.is_dir(dir) && !rojo.is_file(dir) { fail project.Refused { text: "error: there is no $dir" } }
+    let place = project.project_file(dir)?
+    let r = Rounds { steps: all_steps(), is_old: has_sign(rojo.parent(place)) }
+    let aside: Vec<(str, str)> = [(rojo.join(rojo.parent(place), NEW_NAMES_FILE), NEW_NAMES.clone())]
+    // The files to look at once more: all of the project's own at first.
+    let again: Vec<str> = []
+    let is_first = true
+    loop {
+        let read = project.read_sources(place, r.texts.clone(), aside.clone())?
+        let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
+        let missing = project.missing_types(a)
+        if missing.len() > 0 { fail project.Refused { text: std.text.join(missing, "\n") } }
+        let files = [i for i in 0..a.files.len() if if is_first { is_own(a.files[i].path, read.dir, read.files) } else { again.contains(a.files[i].path) }]
+        // Told of in the order of their paths, whatever imports what.
+        files.sort_by { x, y => a.files[x].path.cmp(a.files[y].path) }
+        let c = check.check_some(a, files)
+        let more: Vec<str> = []
+        for i in files {
+            if r.look(a, mut c, i) { more.push(a.files[i].path.clone()) }
+        }
+        if more.len() == 0 { return r }
+        again = move more
+        is_first = false
+    }
+}
+
+/// Whether the file at `path` is code of the project's own: nothing that is installed, built or copied there.
+priv fn is_own(path: str, dir: str, named: Vec<str>) -> bool {
+    !path.contains("/node_modules/") && project.source_ext(path) != "" && (named.contains(path) || rojo.is_under(path, dir)) && !rojo.is_under(path, rojo.join(dir, "out")) && !rojo.is_under(path, rojo.join(dir, "include"))
+}
+
+/// Whether the `package.json` of the project in `dir`, or the first one above it, names [[SIGN]].
+priv fn has_sign(dir: str) -> bool needs { std.sys.Fs } {
+    let at = dir.clone()
+    loop {
+        let path = rojo.join(at, "package.json")
+        if rojo.is_file(path) {
+            let text = try { std.sys.Fs.read_text(path)? } catch {
+                std.sys.IoError { .. } | std.Malformed { .. } => { return false }
+            }
+            return names_sign(text)
+        }
+        let up = rojo.parent(at)
+        if up.len() >= at.len() { return false }
+        at = up.clone()
+    }
+}
+
+/// Whether the `package.json` with `text` wants [[SIGN]].
+priv fn names_sign(text: str) -> bool {
+    let whole = std.json.Value.parse(text) catch { std.json.Bad { .. } => { return false } }
+    for (key, value) in settings.entries(whole) {
+        if (key == "dependencies" || key == "devDependencies" || key == "peerDependencies" || key == "optionalDependencies") && settings.entries(value).any({ e => e.0 == SIGN }) { return true }
+    }
+    false
+}
+
+@derive(std.Json)
+priv struct Whole {
+    version: str
+    changed: Vec<Changed>
+    left: Vec<Remaining>
+    skipped: Vec<Skipped>
+}
+
+priv fn as_json(move r: Rounds, version: str) -> str {
+    let whole = Whole { version: version.clone(), changed: r.changed.clone(), left: r.left.clone(), skipped: r.skipped.clone() }
+    "${std.json.encode(whole)}\n"
+}
+
+priv fn counted(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
+
+/// The changes by file, then what is left for a person, first what no error will tell of, then how much it all is.
+priv fn as_text(r: Rounds) -> str {
+    let out = ""
+    let file = ""
+    let files: u64 = 0
+    for one in r.changed {
+        if one.file != file {
+            file = one.file.clone()
+            files += 1
+            out.push("$file\n")
+        }
+        out.push("  ${one.line}:${one.column} ${one.row} `${short(one.before)}` => `${short(one.after)}`\n")
+    }
+    let silent: u64 = 0
+    if r.left.len() > 0 {
+        out.push("\nLeft for you:\n")
+        for first in [true, false] {
+            for one in r.left {
+                if one.silent != first { continue }
+                if one.silent { silent += 1 }
+                out.push("  ${one.file}:${one.line}:${one.column} ${one.said()}\n")
+            }
+        }
+    }
+    if r.skipped.len() > 0 {
+        out.push("\nLeft as they were:\n")
+        for one in r.skipped { out.push("  ${one.file}: ${short(one.reason)}\n") }
+    }
+    out.push("\n${counted(r.changed.len(), "change", "changes")} in ${counted(files, "file", "files")}, ${counted(r.left.len(), "place", "places")} left for you")
+    if silent > 0 { out.push(", $silent of which no error will tell of") }
+    out.push(". Nothing was written.\n")
+    out
+}
+
+test "the command line of the converter" {
+    let .Ok(want) = asked(["-p", "game", "--json"]) else {
+        assert false
+        return
+    }
+    assert want.dir == "game" && want.json
+    assert asked(["--write"]).is_err() && asked(["src/a.ts"]).is_err() && asked(["-p"]).is_err()
+}
+
+test "the sign of an old project is a package it wants" {
+    assert names_sign(r#"{"devDependencies": {"@rbxts/compiler-types": "3.0.0"}}"#)
+    assert !names_sign(r#"{"scripts": {"a": "@rbxts/compiler-types"}, "devDependencies": {"@rbxts/types": "1"}}"#)
+    assert !names_sign("not json")
+}

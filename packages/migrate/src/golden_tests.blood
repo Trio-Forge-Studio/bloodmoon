@@ -1,0 +1,126 @@
+namespace migrate
+
+// Every step has its fixtures in `tests/fixtures/migrate/`: `NAME.ts` as people have it, `NAME.after.ts` as it has to come out, and
+// `NAME.txt` with what is left for a person, a line each:
+//
+//     LINE:COLUMN ROW `CODE` => WHAT TO WRITE INSTEAD (WHY)
+//
+// with `silent` before the row where no error will tell of it. All steps run over each fixture, those to come too.
+
+/// `text` as `steps` leave it, and what they say of it.
+priv fn converted(library: syntax.Ast, path: str, text: str, steps: Vec<Step>, is_old: bool) -> (str, Rounds) {
+    let r = Rounds { steps: steps.clone(), is_old }
+    loop {
+        let now = r.texts.lookup(path) ?? text.clone()
+        try {
+            let a = syntax.parse_as(library.clone(), NEW_NAMES_FILE, NEW_NAMES, .Package)?
+            a = syntax.parse_file(move a, path, now)?
+            let at = a.files.len() - 1
+            let c = check.check(a)
+            if !r.look(a, mut c, at) { break }
+        } catch {
+            syntax.Syntax { text: why, .. } => {
+                r.cannot_read(path, why)
+                break
+            }
+        }
+    }
+    (r.texts.lookup(path) ?? text.clone(), move r)
+}
+
+/// What `NAME.txt` has for `r`.
+priv fn list_of(r: Rounds) -> str {
+    let out = ""
+    for l in r.left { out.push("${l.line}:${l.column} ${l.said()}\n") }
+    for s in r.skipped { out.push("${s.file}: ${s.reason}\n") }
+    out
+}
+
+/// Whether `list` has what `one` says, wherever that stands.
+priv fn says(list: Vec<Remaining>, one: Remaining) -> bool {
+    list.any { l => l.row == one.row && l.after == one.after && l.reason == one.reason && l.silent == one.silent }
+}
+
+/// The lines that only one of two texts has.
+priv fn apart(made: str, wanted: str) -> str {
+    let out = ""
+    for x in made.lines() { if !wanted.lines().contains(x) { out.push("\n  made:   $x") } }
+    for y in wanted.lines() { if !made.lines().contains(y) { out.push("\n  wanted: $y") } }
+    if out == "" { "the order of the lines, or the end" } else { out }
+}
+
+priv fn read_or(path: str, other: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { other.clone() }
+}
+
+test "each step makes of its fixture what it should, and nothing more of that" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let wrong: Vec<str> = []
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list("tests/fixtures/migrate")? {
+            let ext = project.source_ext(entry.name)
+            if ext == "" || entry.name.contains(".after.") { continue }
+            seen += 1
+            let stem = "tests/fixtures/migrate/${entry.name[0..entry.name.len() - ext.len()]}"
+            let before = std.sys.Fs.read_text("tests/fixtures/migrate/${entry.name}")?
+            let (after, first) = converted(library, entry.name, before, all_steps(), true)
+            let wanted = read_or("$stem.after$ext", before)?
+            if after != wanted { wrong.push("$stem.after$ext: ${apart(after, wanted)}") }
+            let listed = read_or("$stem.txt", "")?
+            if list_of(first) != listed { wrong.push("$stem.txt: ${apart(list_of(first), listed)}") }
+            // Once converted, a project has lost the sign of an old one. It is only asked about what may be either.
+            let (again, second) = converted(library, entry.name, after, all_steps(), false)
+            if again != after { wrong.push("$stem.after$ext, converted once more: ${apart(again, after)}") }
+            for l in second.left {
+                if !l.asked && !says(first.left, l) { wrong.push("$stem.after$ext has more left than $stem$ext: ${l.line}:${l.column} ${l.said()}") }
+            }
+            for s in second.skipped { wrong.push("$stem.after$ext: ${s.reason}") }
+            // And with the sign still there, nothing is read as old again, but for what nobody can tell.
+            let keeping = [s for s in all_steps() if !s.about().means_both]
+            let (third, _) = converted(library, entry.name, after, keeping, true)
+            if third != after { wrong.push("$stem.after$ext, converted with the sign: ${apart(third, after)}") }
+        }
+        for one in wrong { std.sys.Stdio.eprintln(one) }
+        assert seen > 0 && wrong.len() == 0
+    }
+}
+
+test "every file in `steps/` is a step that runs, and has its fixture" {
+    provide { std.sys.Host } {
+        let names = [s.about().name.clone() for s in all_steps()]
+        let wrong: Vec<str> = []
+        let files: u64 = 0
+        for entry in std.sys.Fs.list("packages/migrate/src/steps")? {
+            if !entry.name.ends_with(".blood") || entry.name.ends_with("_tests.blood") { continue }
+            files += 1
+            let name = entry.name[0..entry.name.len() - 6].clone()
+            if !names.contains(name) { wrong.push("steps/${entry.name}: no step of all_steps() is named after it") }
+        }
+        for name in names {
+            if !std.sys.Fs.exists("tests/fixtures/migrate/$name.ts")? && !std.sys.Fs.exists("tests/fixtures/migrate/$name.tsx")? {
+                wrong.push("the step $name has no fixture")
+            }
+        }
+        for one in wrong { std.sys.Stdio.eprintln(one) }
+        assert files == names.len() && wrong.len() == 0
+    }
+}
+
+test "a file that does not end is left as it was, and the others go on" {
+    provide { std.sys.Host } {
+        let a = syntax.parse_as(bloodmoon.installed()?, NEW_NAMES_FILE, NEW_NAMES, .Package)?
+        a = syntax.parse_file(move a, "a.ts", "export const a = [1].size();\n")?
+        a = syntax.parse_file(move a, "b.ts", "export const b = [1].size();\n")?
+        let c = check.check(a)
+        let r = Rounds { steps: all_steps(), is_old: true }
+        // As after a round that had no more than the one change that this one finds.
+        r.last.insert("b.ts", 1)
+        let files = a.files.len()
+        assert r.look(a, mut c, files - 2)
+        assert !r.look(a, mut c, files - 1)
+        assert r.texts.lookup("a.ts") == .Some("export const a = [1].length;\n") && !r.texts.contains("b.ts")
+        assert r.skipped.len() == 1
+        for s in r.skipped { assert s.file == "b.ts" && s.reason.starts_with("it does not end") }
+    }
+}
