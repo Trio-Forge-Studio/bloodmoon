@@ -293,17 +293,6 @@ tests["nobody touches the mouse until the test says so"] = function()
 	raises(function()
 		input:GetDeviceRotation()
 	end, "UserInputService:GetDeviceRotation does not exist in bloodmoon test")
-	local box = w.env.Instance.new("TextBox")
-	box:ReleaseFocus()
-	help.same(box:IsFocused(), false)
-	help.raises(function() box:CaptureFocus() end, "TextBox:CaptureFocus does not exist in bloodmoon test")
-	local moved = 0
-	box:GetPropertyChangedSignal("CursorPosition"):Connect(function() moved += 1 end)
-	box.CursorPosition = 3
-	box.SelectionStart = 1
-	same(box.CursorPosition, -1)
-	same(box.SelectionStart, -1)
-	same(moved, 0)
 end
 
 tests["a property goes back to its default"] = function()

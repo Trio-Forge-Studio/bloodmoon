@@ -443,6 +443,15 @@ return function(parts: any)
 		return nil
 	end
 
+	-- Who hears of each one that leaves the game or is destroyed.
+	local gone: { (object: any) -> () } = {}
+
+	local function tell_gone(object: any)
+		for _, hear in gone do
+			hear(object)
+		end
+	end
+
 	-- `is_last`: it is destroyed, and locked already.
 	local function set_parent(object: any, parent: any, is_last: boolean?)
 		local state = state_of(object)
@@ -510,6 +519,12 @@ return function(parts: any)
 		local is_in = parent ~= nil and in_game(parent)
 		if was_in and not is_in then
 			tell_tags(moved, false)
+			for _, one in moved do
+				-- A handler may have moved it back.
+				if not in_game(one) then
+					tell_gone(one)
+				end
+			end
 		end
 		-- A handler may have moved it again: then the rest was told already.
 		if parent and state.parent == parent then
@@ -615,6 +630,8 @@ return function(parts: any)
 			set_parent(object, nil, true)
 		end
 		state.destroyed = true
+		-- One that was never in the game too.
+		tell_gone(object)
 		-- Nobody has seen these.
 		state.pending = nil
 		for _, group in { state.signals, state.property_signals, state.attribute_signals } do
@@ -1293,6 +1310,10 @@ return function(parts: any)
 	instances.changed = changed
 	instances.in_game = in_game
 	instances.destroy = destroy
+
+	function instances.when_gone(hear: (object: any) -> ())
+		table.insert(gone, hear)
+	end
 
 	-- What one part keeps with an instance; a clone has it too when `key` is "source".
 	function instances.kept(object: any): any

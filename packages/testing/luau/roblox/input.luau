@@ -13,8 +13,8 @@ local function always(value: any)
 	end
 end
 
--- parts: instances
-return function(parts: any)
+-- parts: instances. Gives the size of the window.
+return function(parts: any): any
 	local instances = parts.instances
 	local Vector2 = vectors.Vector2
 	local NONE = enum.library.UserInputType.None
@@ -50,7 +50,6 @@ return function(parts: any)
 			GetMouseLocation = always(Vector2.zero),
 			GetMouseDelta = always(Vector2.zero),
 			GetLastInputType = always(NONE),
-			GetFocusedTextBox = always(nil),
 		},
 		get = {
 			KeyboardEnabled = always(true),
@@ -66,13 +65,6 @@ return function(parts: any)
 			MouseDeltaSensitivity = or_else("MouseDeltaSensitivity", 1),
 			ModalEnabled = or_else("ModalEnabled", false),
 		},
-	})
-	-- Nobody types, so no box has the focus. `CaptureFocus` is absent.
-	-- The cursor is at -1 while nobody edits the box, also when a place was set.
-	instances.define("TextBox", {
-		methods = { IsFocused = always(false), ReleaseFocus = function() end },
-		get = { CursorPosition = always(-1), SelectionStart = always(-1) },
-		set = { CursorPosition = function() end, SelectionStart = function() end },
 	})
 	instances.define("Camera", { get = { ViewportSize = always(WINDOW) } })
 	-- An input a test makes: nothing yet.
@@ -104,4 +96,5 @@ return function(parts: any)
 			UnbindAllActions = function() end,
 		},
 	})
+	return WINDOW
 end
