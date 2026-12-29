@@ -2,7 +2,7 @@
 import held from "./once";
 import { add, count, limit } from "./state";
 import { init, name, onHit, player, shown as left, Weapon } from "./state";
-import step, { next } from "./only";
+import step, { double } from "./only";
 import * as state from "./state";
 
 const seen = () => count;
@@ -16,8 +16,13 @@ print([count, add(), count].join(","), `${count} ${add()} ${count}`);
 const kept = count;
 add();
 print(kept, count, { count }.count, { count: count! }.count, (count as number) + 1, typeIs(count, "number"));
-while (count < 10) add();
-print(count);
+// It would never end with a value that stays, but for `turns`.
+let turns = 0;
+while (count < 10 && turns < 50) {
+	add();
+	turns++;
+}
+print(count, turns);
 for (let i = 0; i < count - 8; i++) {
 	if (i < 3) add();
 	print(i, count);
@@ -62,7 +67,7 @@ print(byDefault(), byDefault(1, { by: 2 }));
 
 // The default of a module.
 print(step);
-next();
+double();
 print(step, step + 1);
 
 // An import below what reads it comes first, also with what does not change.
