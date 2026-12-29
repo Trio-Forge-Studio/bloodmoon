@@ -55,6 +55,9 @@
 
 #### Types and errors
 
+- An interface that extends its own type parameter and gets itself there, `interface C<S extends object> extends S {}` with `interface D extends C<D>`, no
+  longer ends the compiler with a stack overflow. In your own files TypeScript refuses the first line; in the `.d.ts` file of a package nobody
+  sees it, and the project builds now. All versions so far have this fault.
 - **What `make<string>` gives has the fixed order of TypeScript 7.1 too, where `make` is one of several functions.** It goes by where the type
   of each function is declared. Ours could differ where these types share a signature, through a common base or an alias as in
   `Fn & { kind: "walk" }`, in error messages, in `.d.ts` files and in what Flamework writes. A guard accepts the same as before. If your game
