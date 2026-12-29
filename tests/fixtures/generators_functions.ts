@@ -66,6 +66,14 @@ export function* talk(): Generator<string, number, number> {
 	return list.size() + held.x + (cond() ? yield "j" : 0);
 }
 
+// Answers it until it ends.
+export function answered(answers: number[]) {
+	const asked = talk();
+	let step = asked.next(0);
+	for (const n of answers) if (!step.done) step = asked.next(n);
+	return step.value;
+}
+
 // Reading one.
 export function read() {
 	const out = new Array<number | string>();

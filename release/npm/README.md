@@ -27,10 +27,16 @@ published to try them. Everything is `"private": true`, which npm refuses to pub
 `--release`. The workflow `packages.yml` does the same for all four systems, and publishes nothing
 either.
 
+`nightly.yml` starts it every night as a release does, when `main` has moved. When the packages do not build, it opens the issue "The
+packages of main do not build" with the step and the commits since the last green night, or adds to it, and closes it once they build
+again. Without a machine for one of the systems it says "not known". By hand: `gh workflow run nightly.yml --ref main`.
+
 ## A release
 
-1. A pull request with the version in `package.blood`, `main.blood` and `packages/library/src/cut.blood`, and what is new under
-   `## VERSION` in `CHANGELOG.md`. Run `node packages/docs/copy.mjs` for it, so that `bloodmoon docs` shows the site's pages as they are then.
+1. A pull request with the version in `apps/bloodmoon/package.blood`, `apps/bloodmoon/src/main.blood` and `packages/library/src/cut.blood`, and what is new under
+   `## VERSION` in `CHANGELOG.md`: `node release/changes.mjs VERSION` writes it there from the files of `release/changes/`, and deletes them. Read it,
+   and add by hand what people have to know first. No pull request with such a file may be merged between this one and the release: `release.yml` stops
+   when it finds one. Run `node packages/docs/copy.mjs` for it, so that `bloodmoon docs` shows the site's pages as they are then.
 2. Has it got slower since the last release? When it is on `main`: `gh workflow run packages.yml --ref main`, which publishes
    nothing, and when that run is done, on a Linux machine with little else to do:
    `node benchmark/since.mjs --run RUN`. It builds three games with that program and with the one on npm, in turns, on one core, and takes
@@ -66,6 +72,10 @@ Without it, the job `marketplace` is skipped and the run is green all the same. 
 `apps/vscode/package.json`: raise it with each change that people should get. The Marketplace takes a version once, and when it has it already,
 that job ends green and publishes nothing. When the job fails, run it again: npm is not touched. But when the Marketplace refused what is in
 the file, that would send the same file again: change it first, and raise its version.
+
+The extension can go out alone, between two versions of Bloodmoon: `gh workflow run release.yml --ref main -f marketplace=true`, without a
+version. The run tests it, builds it and sends it to the Marketplace. npm and the releases on GitHub stay as they are, so the website keeps
+offering the file of the last release.
 
 There is no token anywhere: npm trusts `release.yml` of this repository, with the environment `npm`, and so does the Marketplace, by a
 policy of the publisher `Rofoundry` under "Trusted Publishing". If one of these three names changes, so must the setting of each package on

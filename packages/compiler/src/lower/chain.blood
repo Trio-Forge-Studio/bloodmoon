@@ -101,7 +101,7 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
         let is_super = a.nodes[a.children(item.access)[0]].data is .Super
         if item.call_opt && takes_self {
             if is_super {
-                self_arg = luau.name("self")
+                self_arg = l.this_value(a, item.access)
             } else {
                 self_arg = l.keep(mut out, move base, "self")
                 base = self_arg.clone()
@@ -124,8 +124,7 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
     let inside: Vec<luau.Stmt> = []
     let next: luau.Expr = .None
     if compound && item.call_opt {
-        let is_macro = l.seen_as_is(a, item.access) && !(l.choice(a, item.access) is .Call)
-        if is_macro || l.kit_method(a, item.access) is .Some(_) {
+        if !(l.choice(a, item.access) is .Call) || l.kit_method(a, item.access) is .Some(_) {
             l.refuse(item.node, rbxts.NO_OPTIONAL_MACRO_CALL)
             return .None
         }
@@ -194,7 +193,7 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
             let before: Vec<luau.Stmt> = []
             let by = l.expr(a, mut before, index)
             let of = l.c.non_null(l.type_of(a, object))
-            if l.always(of, .Str, .None) { return l.string_index(mut out, move base, Operand { expr: move by, before: move before }, l.type_of(a, index)) }
+            if l.always(of, .Str, .None) { return l.string_index(a, index, mut out, move base, Operand { expr: move by, before: move before }, l.type_of(a, index)) }
             if l.is_mixed_string(of) {
                 l.refuse(item.node, rbxts.NO_MIXED_STRING_INDEX)
                 return .None
@@ -317,6 +316,11 @@ pub fn Lower.macro_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
                 return .None
             }
         }
+        // Only a cast lets one through: these two take all that comes.
+        if found is .Some(method) && (method.name == "push" || method.name == "unshift") && l.is_open_tuple(a, expr) {
+            l.refuse(arg, rbxts.NO_VAR_ARGS_MACRO_SPREAD)
+            return .None
+        }
         let .Some(parts) = l.by_place(a, expr, move value, move before) else {
             l.report(arg, "roblox-ts can only spread a plain tuple into a macro")
             return .None
@@ -350,18 +354,16 @@ pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
     if a.nodes[id].data is .Call { callee, .. } { l.not_any(a, callee) }
     if a.nodes[object].data is .Super { return l.super_call(a, mut out, id, access, args) }
     let from = move base
-    if l.seen_as_is(a, access) {
-        match l.choice(a, access) {
-            .One(found) => {
-                from = l.run_key(a, mut out, access, move from)
-                return l.macro_call(a, mut out, id, access, move from, args, .Some(found))
-            }
-            .Split => {
-                l.refuse_split(a, access)
-                return .None
-            }
-            .Call => {}
+    match l.choice(a, access) {
+        .One(found) => {
+            from = l.run_key(a, mut out, access, move from)
+            return l.macro_call(a, mut out, id, access, move from, args, .Some(found))
         }
+        .Split => {
+            l.refuse_split(a, access)
+            return .None
+        }
+        .Call => {}
     }
     if l.kit_method(a, access) is .Some(found) { return l.kit_call(a, mut out, id, access, move from, args, found) }
     let key: luau.Expr = .None

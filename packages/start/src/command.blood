@@ -1,0 +1,126 @@
+namespace start
+
+// `bloodmoon init`: writes a small game into an empty folder. It asks nothing, and never writes over a file.
+
+pub const USAGE: str = "usage: bloodmoon init [FOLDER]\n\nWrites a small game to start from: its settings, a Rojo project and two files of TypeScript.\n\n  FOLDER  where to write it, made if it is not there (default: this folder)\n\nNo file that is there already is changed.\n"
+
+const PAGE: str = "https://bloodmoon-rbx.dev/docs"
+
+/// Runs the command with the words behind its name. `version` is Bloodmoon's own. Answers the exit status.
+pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let folder = ""
+    for word in args {
+        if word == "" || word.starts_with("-") || folder != "" {
+            let why = if word.starts_with("-") { "init has no option $word" } else { "init takes one folder" }
+            std.sys.Stdio.eprintln("error bloodmoon: $why\n$USAGE")
+            return 2
+        }
+        folder = word.clone()
+    }
+    let said = write(folder, version, std.sys.Env.var("npm_config_user_agent") ?? "") catch {
+        Stopped { text } => {
+            std.sys.Stdio.eprintln("error bloodmoon: $text")
+            return 1
+        }
+    }
+    std.sys.Stdio.write_out(said) catch { std.sys.IoError { .. } => { return 1 } }
+    0
+}
+
+/// Why nothing, or no more, was written.
+struct Stopped { text: str }
+
+/// Writes the game into `folder`, "" for the one the command runs in. Answers what there is to say. `agent` is what a package manager
+/// that starts the program says of itself.
+fn write(folder: str, version: str, agent: str) -> str needs { std.sys.Fs } fails { Stopped } {
+    let dir = if folder == "" { "." } else { folder.clone() }
+    if is_there(dir)? && !rojo.is_dir(dir) { fail Stopped { text: "$dir is a file, not a folder" } }
+    for name in ["tsconfig.json", "default.project.json", "src"] {
+        if !is_there(shown(folder, name))? { continue }
+        let more = if name == "tsconfig.json" { "To build it: npx bloodmoon" } else { "What each file is for: $PAGE/first-game/" }
+        fail Stopped { text: "${shown(folder, name)} is there already, so nothing was written. bloodmoon init is for a new game. $more" }
+    }
+    let about = shown(folder, "package.json")
+    let known: Option<Set<str>> = if is_there(about)? { .Some(packages_in(about)?) } else { .None }
+    make_dir(dir)?
+    let out = ""
+    for file in files_of(name_of(dir), version) {
+        let path = shown(folder, file.path)
+        if is_there(path)? {
+            let add = if file.path == ".gitignore" { ". Add these lines if they are missing: ${std.text.join(file.text.trim_end().lines(), ", ")}" } else { "" }
+            out.push("kept   $path, which was there already$add\n")
+            continue
+        }
+        make_dir(rojo.parent(path))?
+        std.sys.write_text(path, file.text) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "cannot write $path: ${kind.message()}" } }
+        out.push("wrote  $path\n")
+    }
+    out.push("\nNext:\n")
+    if folder != "" { out.push("  cd ${if folder.contains(" ") { "\"$folder\"" } else { folder.clone() }}\n") }
+    let (add, all, start) = manager(agent)
+    if known is .Some(have) {
+        let missing: Vec<str> = if have.contains("bloodmoon") { [] } else { ["bloodmoon"] }
+        for (package, range) in PACKAGES {
+            if !have.contains(package) { missing.push(if package == "typescript" { "$package@${range[1..range.len() - 2]}" } else { package.clone() }) }
+        }
+        out.push(if missing.is_empty() { "  $all\n" } else { "  $add ${std.text.join(missing, " ")}\n" })
+    } else {
+        out.push("  $all\n")
+    }
+    out.push("  $start bloodmoon -w\n\nTo play it in Roblox Studio: $PAGE/first-game/#8-play-it\n")
+    out
+}
+
+/// How the package manager that says `agent` of itself adds packages, installs all, and starts a program.
+priv fn manager(agent: str) -> (str, str, str) {
+    if agent.starts_with("pnpm/") { return ("pnpm add -D", "pnpm install", "pnpm") }
+    if agent.starts_with("bun/") { return ("bun add -d", "bun install", "bunx") }
+    ("npm install --save-dev", "npm install", "npx")
+}
+
+/// The path of a file in `folder`, as it is shown and written.
+priv fn shown(folder: str, name: str) -> str {
+    if folder == "" { return name.clone() }
+    if folder.ends_with("/") { "$folder$name" } else { "$folder/$name" }
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } fails { Stopped } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "cannot read $path: ${kind.message()}" } }
+}
+
+priv fn make_dir(path: str) needs { std.sys.Fs } fails { Stopped } {
+    if path == "" || path == "." { return }
+    std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "cannot make $path: ${kind.message()}" } }
+}
+
+/// The packages that a `package.json` names.
+priv fn packages_in(path: str) -> Set<str> needs { std.sys.Fs } fails { Stopped } {
+    let text = std.sys.Fs.read_text(path) catch { _ => fail Stopped { text: "cannot read $path" } }
+    let all = rojo.read_json(path, text) catch { rojo.NotJson { why, .. } => fail Stopped { text: "$path cannot be read, so nothing was written: $why" } }
+    let out: Set<str> = Set.new()
+    for part in ["dependencies", "devDependencies"] {
+        if all.get_view(part) is .Some(some) && some is .Object { keys, .. } {
+            for i in 0..keys.len() { out.insert(keys[i].clone()) }
+        }
+    }
+    out
+}
+
+/// What a game in `dir` is called, in letters that a package may have in its name.
+priv fn name_of(dir: str) -> str needs { std.sys.Fs } {
+    let whole = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => dir.clone() }
+    let last = std.text.ascii_lower_str(rojo.base_name(whole.replace("\\", "/")))
+    let out = ""
+    let is_apart = false
+    for i in 0..last.len() {
+        let c = last.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            if is_apart && out != "" { out.push("-") }
+            is_apart = false
+            out.push(last[i..i + 1])
+        } else {
+            is_apart = true
+        }
+    }
+    if out == "" { "game" } else { out }
+}

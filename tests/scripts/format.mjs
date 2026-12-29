@@ -21,12 +21,14 @@ const chosen = args.find(a => a.startsWith("--with="))?.slice("--with=".length);
 /** The same for Prettier. */
 const read = given => Object.fromEntries((given?.split(",") ?? []).map(one => one.split("=")).map(([name, value]) => [name, /^(true|false|\d+)$/.test(value) ? JSON.parse(value) : value]));
 const options = read(chosen);
+/** For a `.json` its name decides, as it does for Bloodmoon. */
+const asked = file => ({ filepath: file, ...(file.endsWith(".json") ? {} : { parser: "typescript" }) });
 if (args.includes("--refresh")) {
 	const folder = path.join(root, "tests/fixtures/format");
-	for (const name of fs.readdirSync(folder).filter(name => /\.tsx?$/.test(name))) {
+	for (const name of fs.readdirSync(folder).filter(name => /\.(tsx?|json)$/.test(name))) {
 		const file = path.join(folder, name);
 		const text = fs.readFileSync(file, "utf8");
-		fs.writeFileSync(`${file}.txt`, await prettier.format(text, { ...read(/^\/\/ with: (.*)/.exec(text)?.[1]), filepath: file, parser: "typescript" }));
+		fs.writeFileSync(`${file}.txt`, await prettier.format(text, { ...read(/^\/\/ with: (.*)/.exec(text)?.[1]), ...asked(file) }));
 	}
 	process.exit();
 }
@@ -38,12 +40,12 @@ fs.mkdirSync(cache, { recursive: true });
 /** What Prettier makes of a file, or `!! ` and why it does not. */
 async function stock(file) {
 	const text = fs.readFileSync(file, "utf8");
-	const key = crypto.createHash("sha256").update(`${prettier.version}\0${path.basename(file).replace(/^.*?((\.d)?\.[^.]*)$/, "$1")}\0${chosen ? `${chosen}\0` : ""}${text}`).digest("hex").slice(0, 32);
+	const key = crypto.createHash("sha256").update(`${prettier.version}\0${/^(package|package-lock|composer)\.json$/.test(path.basename(file)) ? "package.json" : path.basename(file).replace(/^.*?((\.d)?\.[^.]*)$/, "$1")}\0${chosen ? `${chosen}\0` : ""}${text}`).digest("hex").slice(0, 32);
 	const at = path.join(cache, key);
 	if (fs.existsSync(at)) return fs.readFileSync(at, "utf8");
 	let out;
 	try {
-		out = await prettier.format(text, { ...options, filepath: file, parser: "typescript" });
+		out = await prettier.format(text, { ...options, ...asked(file) });
 	} catch (error) {
 		out = `!! ${error.message.split("\n")[0]}`;
 	}

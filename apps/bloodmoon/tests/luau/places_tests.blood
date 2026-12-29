@@ -53,3 +53,50 @@ test "200 variables at once are taken, and one more is refused where it is decla
     assert said[6].starts_with("v200 = 200: ")
     assert said[7].contains("this needs one more")
 }
+
+/// 100 variables in the file and `count` in a function, around `inner`.
+priv fn around(count: u64, inner: str) -> str {
+    "${lines(100, "const v# = tick();")}function outer() {\n${lines(count, "const w# = tick();")}${inner}}\nouter();\n"
+}
+
+test "200 variables of the functions around are taken, and one more is refused" {
+    let uses = "${lines(100, "print(v#);")}${lines(100, "print(w#);")}"
+    let texts = [
+        around(100, "return () => {\n${uses}};\n")
+        around(101, "return () => {\n${uses}print(w100);\n};\n")
+        // Each counts for every function between it and the one that uses it.
+        around(101, "return () => () => {\n${uses}print(w100);\n};\n")
+        // Constants are none.
+        "${lines(150, "const v# = #;")}function outer() {\n${lines(150, "const w# = #;")}return () => {\n${lines(150, "print(v#, w#);")}};\n}\nouter();\n"
+        // What the program does not declare is told at the function.
+        around(100, "class C {\nx = tick();\nm() {\nreturn () => {\n${uses}print(this.x);\n};\n}\n}\nprint(C);\n")
+        // What is never worked out uses nothing: a side of a choice by a constant, and what is behind `&& false`.
+        "const no = false;\nconst d = tick();\n${around(100, "return () => {\n${uses}print(no ? d : 1, !no ? 1 : d, no ? d : tick());\nif (tick() > 1 && no) {\nprint(d);\n}\n};\n")}"
+        // A `while` is compiled all the same.
+        "const no = false;\nconst d = tick();\n${around(100, "return () => {\n${uses}while (tick() > 1 && no) {\nprint(d);\n}\n};\n")}"
+    ]
+    let modules: Vec<Source> = []
+    for i in 0..texts.len() { modules.push(Source { path: "$i.ts", text: "${texts[i]}export {};\n" }) }
+    let done = provide { std.sys.Host } { compile_apart(installed()?, modules) }
+    let said: Vec<str> = []
+    for i in 0..done.len() {
+        match done[i] {
+            .Ok(_) => said.push("ok")
+            .Err(refusal) => {
+                let p = refusal.problems[0]
+                assert refusal.problems.len() == 1 && p.code == syntax.OWN
+                let at = texts[i][p.start.to_u64()..p.end.to_u64()].clone()
+                said.push("${at.split("\n")[0]}: ${p.text}")
+            }
+        }
+    }
+    let limit = "Luau lets a function use 200 variables of the functions around it, and"
+    let out = "Move a part of it into a function outside, or put several variables into one table"
+    assert said[0] == "ok"
+    assert said[1] == "w100 = tick(): $limit `w100` is one too many for the function on line 203. $out"
+    assert said[2] == said[1]
+    assert said[3] == "ok"
+    assert said[4].starts_with("return () => {: $limit `this` is one too many for the function on line ")
+    assert said[5] == "ok"
+    assert said[6].starts_with("d = tick(): $limit `d` is one too many for the function on line ")
+}

@@ -342,6 +342,28 @@ const again = [
 	},
 ];
 
+// A function assigns a variable that another file has for all of them. In the second kind it hands that to a function of this other file,
+// which is made anew alone.
+const FOR_ALL = "declare global {\n\tlet level: number | string;\n}\n";
+const forAll = ["", ": void"].flatMap(type => [
+	{
+		title: `a variable for all files, assigned in one${type}`,
+		passes: `${FOR_ALL}export {};\n`,
+		asks: 'import { shown } from "./shown";\nconst ok = typeIs(level, "string");\nshown();\nconst it = ok ? level : "";\nexport const asked = it ? 1 : 2;\n',
+		texts: ["", "print(level);", "level = 0;", 'level = "";', "[level] = [0];", "for (level of [0]) print(1);"].map(body => `export function shown()${type} { ${body} }\n`),
+	},
+	{
+		title: `a variable for all files, assigned by what another gets${type}`,
+		asks: "",
+		texts: ["print(level);", "level = 0;"].flatMap(body =>
+			[0, 1, 2].map(n => [
+				`import { passes } from "./passes_shown";\nexport function shown()${type} { passes(() => { ${body} }); }\n`,
+				`${FOR_ALL}export function passes(change: () => void)${type} {\n\tconst ok = typeIs(level, "string");\n\tchange();\n\tconst it = ok ? level : "";\n\tif (it) print(${n});\n}\n`,
+			]),
+		),
+	},
+]);
+
 // A body stands wherever one can, gives one type or another, and the third file asks whether what comes of it holds.
 const HELPERS =
 	"declare function give<T>(it: () => T): T;\ndeclare function keep<T>(it: T): T;\ndeclare function base<T>(it: () => T): new () => { m(): T };\ndeclare function curried<S>(): <T>(it: () => T) => { m: T; of: S };\ndeclare function calls(it: () => unknown): number;\n";
@@ -434,7 +456,7 @@ const filesOf = kind => ({
 	}),
 });
 /** The kinds, by family. One with several kinds comes up to four times as often. */
-const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, between, makers, inner, again, [library], places, privates].map(all => all.map(filesOf));
+const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, forAll, between, makers, inner, again, [library], places, privates].map(all => all.map(filesOf));
 
 /**
  * Another text of the kind that `all` has, or one of any kind: what it is, and its files. What private members hang on is asked

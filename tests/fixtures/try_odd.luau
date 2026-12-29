@@ -1,51 +1,61 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Comments and odd places
 -- before
-TS.try(function()
+local _success, _error = pcall(function()
 	print("in")
 	-- last of the block
-end, function(e)
-	-- only a comment
-end, function()
-	-- first
-	print("fin")
 end)
+if not _success then
+	_success, _error = pcall(function()
+		-- only a comment
+	end)
+end
+-- first
+print("fin")
+if not _success then
+	error(_error, 0)
+end
 local hits = 0
 local bump = function()
 	hits += 1
 	return hits
 end
-if hits == 0 then
-	TS.try(function()
+for _, n in { 0, 1 } do
+	if n == 0 then
+		pcall(function()
+			bump()
+		end)
+	else
+		local _success_1, _error_1 = pcall(function()
+			bump()
+		end)
 		bump()
-	end, function() end)
-else
-	TS.try(function()
-		bump()
-	end, nil, function()
-		bump()
-	end)
+		if not _success_1 then
+			error(_error_1, 0)
+		end
+	end
 end
 for _, x in { 1, 2 } do
-	local _exitType, _returns = TS.try(function()
+	local _success_1, _left = pcall(function()
 		if x == 1 then
-			return TS.TRY_CONTINUE
+			return true
 		end
 		bump()
-	end, function() end)
-	if _exitType then
+	end)
+	if _success_1 and _left then
 		continue
 	end
 end
-while hits < 5 do
-	local _exitType, _returns = TS.try(function()
+while hits < 9 do
+	local _success_1, _left = pcall(function()
 		bump()
-		if hits == 3 then
-			return TS.TRY_BREAK
+		if hits == 6 then
+			return true
 		end
-	end, nil, function() end)
-	if _exitType then
+	end)
+	if not _success_1 then
+		error(_left, 0)
+	elseif _left then
 		break
 	end
 end
@@ -53,25 +63,26 @@ end
 local function hoisted(n)
 	local value, helper
 	local later = function()
-		local _exitType, _returns = TS.try(function()
-			return TS.TRY_RETURN, table.pack(value + helper())
-		end, function()
-			return TS.TRY_RETURN, table.pack(-1)
+		local _success_1, _left, _value = pcall(function()
+			return true, value + helper()
 		end)
-		if _exitType then
-			return unpack(_returns, 1, _returns.n)
+		if not _success_1 then
+			return -1
+		elseif _left then
+			return _value
 		end
 	end
 	value = n
 	local deep
 	function helper()
-		local _exitType, _returns = TS.try(function()
-			return TS.TRY_RETURN, table.pack(deep)
-		end, nil, function()
-			bump()
+		local _success_1, _left, _value = pcall(function()
+			return true, deep
 		end)
-		if _exitType then
-			return unpack(_returns, 1, _returns.n)
+		bump()
+		if not _success_1 then
+			error(_left, 0)
+		elseif _left then
+			return _value
 		end
 	end
 	deep = 10
@@ -83,41 +94,43 @@ local function cases(n)
 		local shared
 		if n == 1 then
 			shared = "one"
-			TS.try(function()
+			pcall(function()
 				shared ..= "!"
-			end, function() end)
+			end)
 			print(shared)
-			break
+			_fallthrough = true
 		end
-		if n == 2 then
-			local _exitType, _returns = TS.try(function()
+		if _fallthrough or n == 2 then
+			local _success_1, _left = pcall(function()
 				shared = "two"
 				print(shared)
-				return TS.TRY_BREAK
-			end, function()
-				return TS.TRY_BREAK
+				return true
 			end)
-			if _exitType then
+			if not _success_1 then
+				break
+			elseif _left then
 				break
 			end
 			_fallthrough = true
 		end
 		if _fallthrough or n == 3 then
-			local _exitType, _returns = TS.try(function()
-				return TS.TRY_RETURN, table.pack("three")
-			end, nil, function()
-				print("leaving")
+			local _success_1, _left, _value = pcall(function()
+				return true, "three"
 			end)
-			if _exitType then
-				return unpack(_returns, 1, _returns.n)
+			print("leaving")
+			if not _success_1 then
+				error(_left, 0)
+			elseif _left then
+				return _value
 			end
 		end
-		local _exitType, _returns = TS.try(function()
-			return TS.TRY_BREAK
-		end, nil, function()
-			print("default")
+		local _success_1, _left = pcall(function()
+			return true
 		end)
-		if _exitType then
+		print("default")
+		if not _success_1 then
+			error(_left, 0)
+		elseif _left then
 			break
 		end
 	until true
@@ -127,31 +140,33 @@ end
 local counter = {
 	n = 0,
 	add = function(self, by)
-		local _exitType, _returns = TS.try(function()
+		local _success_1, _left, _value = pcall(function()
 			if by < 0 then
 				error("negative")
 			end
 			self.n += by
-			return TS.TRY_RETURN, table.pack(self.n)
-		end, function(e)
-			print(e)
-			return TS.TRY_RETURN, table.pack(self.n)
+			return true, self.n
 		end)
-		if _exitType then
-			return unpack(_returns, 1, _returns.n)
+		if not _success_1 then
+			local e = _left
+			print(e)
+			return self.n
+		elseif _left then
+			return _value
 		end
 	end,
 	read = function(self)
-		local _exitType, _returns = TS.try(function()
+		local _success_1, _left, _value = pcall(function()
 			local inner = function()
 				return self.n
 			end
-			return TS.TRY_RETURN, table.pack(inner())
-		end, nil, function()
-			self.n = 0
+			return true, inner()
 		end)
-		if _exitType then
-			return unpack(_returns, 1, _returns.n)
+		self.n = 0
+		if not _success_1 then
+			error(_left, 0)
+		elseif _left then
+			return _value
 		end
 	end,
 }
@@ -160,7 +175,7 @@ print(counter:add(2), counter:add(-1), counter:add(3), counter:read(), counter.n
 local function needs(o, xs)
 	local i = 0
 	while true do
-		local _exitType, _returns = TS.try(function()
+		local _success_1, _left, _value = pcall(function()
 			local _original = i
 			i += 1
 			if xs[_original + 1] == nil then
@@ -172,7 +187,7 @@ local function needs(o, xs)
 				if _condition == nil then
 					_condition = i
 				end
-				return TS.TRY_RETURN, table.pack(_condition)
+				return "return", _condition
 			end
 			if i > 2 then
 				local _original_1 = i
@@ -183,8 +198,10 @@ local function needs(o, xs)
 			if xs[_index] == nil then
 				xs[_index] = 7
 			end
-			return TS.TRY_CONTINUE
-		end, function(e)
+			return "continue"
+		end)
+		if not _success_1 then
+			local e = _left
 			local _result
 			if e == "34" then
 				i += 2
@@ -192,90 +209,106 @@ local function needs(o, xs)
 			else
 				_result = i
 			end
-			return TS.TRY_RETURN, table.pack(_result)
-		end)
-		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns, 1, _returns.n)
-		elseif _exitType then
+			return _result
+		elseif _left == "return" then
+			return _value
+		elseif _left then
 			continue
 		end
 	end
 end
 -- The value of an expression, dropped or kept
 local function voids(f)
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(f())
-	end, function()
-		local _ = 0
-		return TS.TRY_RETURN, table.pack(nil)
+	local _success_1, _left, _value = pcall(function()
+		return true, f()
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success_1 then
+		local _ = 0
+		return nil
+	elseif _left then
+		return _value
 	end
 end
 local function nothingLeft(b)
-	local _exitType, _returns = TS.try(function()
+	local _success_1, _left = pcall(function()
 		if b then
-			return TS.TRY_RETURN, table.pack(nil)
-		end
-	end, function(e)
-		error(e)
-	end, function()
-		if not b then
-			return TS.TRY_RETURN, table.pack(nil)
+			return true
 		end
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success_1 then
+		_success_1, _left = pcall(function(e)
+			error(e)
+		end, _left)
+	end
+	if not b then
+		return nil
+	end
+	if not _success_1 then
+		error(_left, 0)
+	elseif _left then
+		return nil
 	end
 end
 -- Three deep, leaving by all of them
 local function deep(way)
 	local seen = {}
 	for i = 0, 2 do
-		local _exitType, _returns = TS.try(function()
-			local _exitType_1, _returns_1 = TS.try(function()
-				local _exitType_2, _returns_2 = TS.try(function()
+		local _success_1, _left, _value = pcall(function()
+			local _success_2, _left_1, _value_1 = pcall(function()
+				local _success_3, _left_2, _value_2 = pcall(function()
 					table.insert(seen, i)
 					if way == 1 then
-						return TS.TRY_RETURN, table.pack(#seen)
+						return "return", #seen
 					end
 					if way == 2 then
-						return TS.TRY_BREAK
+						return "break"
 					end
 					if way == 3 and i < 2 then
-						return TS.TRY_CONTINUE
+						return "continue"
 					end
 					if way == 4 then
 						error("lost")
 					end
-				end, nil, function()
-					table.insert(seen, 10)
 				end)
-				if _exitType_2 then
-					return _exitType_2, _returns_2
+				table.insert(seen, 10)
+				if not _success_3 then
+					error(_left_2, 0)
+				elseif _left_2 == "return" then
+					return "return", _value_2
+				elseif _left_2 == "break" then
+					return "break"
+				elseif _left_2 then
+					return "continue"
 				end
 				table.insert(seen, 20)
-			end, function(e)
-				table.insert(seen, 30)
-				if way == 4 then
-					error(e)
-				end
-			end, function()
-				table.insert(seen, 40)
 			end)
-			if _exitType_1 then
-				return _exitType_1, _returns_1
+			if not _success_2 then
+				_success_2, _left_1, _value_1 = pcall(function(e)
+					table.insert(seen, 30)
+					if way == 4 then
+						error(e)
+					end
+				end, _left_1)
+			end
+			table.insert(seen, 40)
+			if not _success_2 then
+				error(_left_1, 0)
+			elseif _left_1 == "return" then
+				return "return", _value_1
+			elseif _left_1 == "break" then
+				return "break"
+			elseif _left_1 then
+				return "continue"
 			end
 			table.insert(seen, 50)
-		end, function()
-			table.insert(seen, 60)
 		end)
-		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns, 1, _returns.n)
-		elseif _exitType == TS.TRY_BREAK then
+		if not _success_1 then
+			table.insert(seen, 60)
+		elseif _left == "return" then
+			return _value
+		elseif _left == "break" then
 			break
-		elseif _exitType then
+		elseif _left then
 			continue
 		end
 	end
@@ -283,30 +316,30 @@ local function deep(way)
 end
 local function finallyWins(way)
 	for _, x in { 1, 2, 3 } do
-		local _exitType, _returns = TS.try(function()
+		local _success_1, _left, _value = pcall(function()
 			if way == 1 then
-				return TS.TRY_RETURN, table.pack("try")
+				return true, "try"
 			end
 			error("bad")
-		end, function()
-			if way == 2 then
-				return TS.TRY_RETURN, table.pack("catch")
-			end
-			error("again")
-		end, function()
-			if x < 3 then
-				return TS.TRY_CONTINUE
-			end
-			if way == 3 then
-				return TS.TRY_BREAK
-			end
 		end)
-		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns, 1, _returns.n)
-		elseif _exitType == TS.TRY_BREAK then
-			break
-		elseif _exitType then
+		if not _success_1 then
+			_success_1, _left, _value = pcall(function()
+				if way == 2 then
+					return true, "catch"
+				end
+				error("again")
+			end)
+		end
+		if x < 3 then
 			continue
+		end
+		if way == 3 then
+			break
+		end
+		if not _success_1 then
+			error(_left, 0)
+		elseif _left then
+			return _value
 		end
 	end
 	return "after"

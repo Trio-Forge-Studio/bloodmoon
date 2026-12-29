@@ -52,11 +52,10 @@ end
 local rows = { row, row }
 local either = if ok then pair else callback
 nothing()
-local twice
-print((select(2, twice(1))))
-function twice(from)
+local function twice(from)
 	return from, 2
 end
+print((select(2, twice(1))))
 local Box
 do
 	Box = setmetatable({}, {

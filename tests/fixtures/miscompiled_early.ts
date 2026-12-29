@@ -1,4 +1,4 @@
-// What roblox-ts gets wrong: functions that are used above their declaration. `bloodmoon/no-miscompiled` warns of each line that `run/miscompiled_early.json` lets differ.
+// What roblox-ts gets wrong: functions that are used above their declaration.
 /** Prints what `f` gives, or that it threw. */
 function show(name: string, f: () => unknown) {
 	const [ok, value] = pcall(f);

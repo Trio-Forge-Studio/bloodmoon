@@ -47,52 +47,37 @@ With `"declaration": true`, some types that you did not write down cannot be des
 Most lists that Flamework makes of a type have another order than with roblox-ts, or with Bloodmoon up to 0.1.0-alpha.9. Build the server and the client with the same
 version. If your game saves packed data, read [Order of Flamework lists](/docs/flamework-order/) before you publish.
 
-## Wrong results without an error
+## A wrong name in `IsA` of an enum item
 
-The build gives no error for these. We will fix them in a later version.
+In a callback over a list of enum items, such as `items.filter((x) => x.IsA("Nope"))`, a wrong name can keep the build busy for more than ten minutes.
+If a build does not end, look for a name there that no enum has, and correct it.
 
+## Fixed in 0.1.0-alpha.11
+
+Older versions have these problems, and most of them give no error. If you cannot update yet:
+
+- **`Omit` or `Pick` of an array, without a method that `ReadonlyArray` has**, such as `Omit<number[], "join">`. `list[0]` reads and writes one place too low. Use `ReadonlyArray<number>`. If you
+  wrote `list[i + 1]` for such a list, take the `+ 1` out when you update.
+- **A `case` that uses what another `case` declares.** A function, a class or an enum stops the game with an error. A `let` or `const` can be taken for another variable. roblox-ts does the same.
+  Declare it above the `switch`, under a name of its own.
 - **An inner variable with the name of the loop variable.** In a `for (let i = 0; …)`, a block or a `case` declares another `i` and then uses `continue`. If the loop also changes its own `i` in the
   body, or uses it in a function there, it goes on with the value of the inner `i`. Give the inner variable another name.
-- **`Omit` or `Pick` of an array, without a method that `ReadonlyArray` has**, such as `Omit<number[], "join">`. `list[0]` reads and writes one place too low. Use `ReadonlyArray<number>`. If you
-  wrote `list[i + 1]` for such a list, keep the `+ 1` until you change its type. Without methods that only `Array` has, such as `Omit<number[], "push">`, `list[0]` is right since 0.1.0-alpha.10.
+- **A loop that changes its variable behind a `!` or a cast**, such as `i! += 2` in a `for (let i = 0; …)`. The loop goes on as if nothing had changed. roblox-ts does the same. Write `i += 2`.
 - **A string as the key of a list, in a generic function.** With `T extends ReadonlyArray<string>` and `key: keyof T`, `list[key]` is `undefined` if `key` is the string `"0"`. Write
-  `list[tonumber(key) as number]`, or use `key: number`. 0.1.0-alpha.9 does not have this problem.
+  `list[tonumber(key) as number]`, or use `key: number`. Only 0.1.0-alpha.10 has this problem.
 - **A variable of your own with the name `tonumber`.** If the type of a key holds both `"0"` and a name, such as `0 | "0" | "tag"`, `list[key]` calls your variable. Give it another name.
-
-## A slow error for `IsA` of an enum item
-
-If you write a wrong name in the `IsA` of an `EnumItem`, such as `item.IsA("KeyCod")`, the error can take over a minute. Bloodmoon does not hang: write the right name, or wait
-for the error. We will fix it in a later version.
-
-## A build that does not end
-
-A build can run without end and fill the memory. This happens if a function gets a property, and a line above that one calls `map`, `filter`, `find` or `reduce` on a list of that function:
-
-```ts
-function Button() {
-	return new Instance("TextButton");
-}
-export const buttons = [Button].map(create => create());
-Button.displayName = "Button";
-```
-
-Stop the build, and remove the property. Use an object or a constant instead, such as `const NAMES = { button: "Button" }`. A function [cannot have properties](/docs/language/functions/)
-in Luau, so the game would stop at that line in any case. We will fix the build in a later version.
-
-## Files that stay old after an edit
-
-After an edit, Bloodmoon only builds the files that the edit affects. In a few rare cases it misses one. **Delete `out/` and build again**: it is not enough to start `bloodmoon -w`
-again. A build without an `out/` folder, such as on a fresh checkout, does not have the problem.
-
-- **An unused constant with a `delete`**, such as `const ignored = delete settings.volume`. If you add, change or remove that line, a file that imports a value whose type depends on it
-  can keep its old Luau. A condition can then miss its test for `0`. Write `delete settings.volume;` without the constant.
-- **An error that is missing.** A function with a written return type, such as `(): void`, has a local variable with the same name as a variable of the file. If you remove only the
-  declaration of the local one, the function changes the variable of the file. An error in another file that comes from this can be missing.
-- **An unused private member that is not reported**, with `noUnusedLocals`. This happens if you remove the last place where another file reads it as `object["name"]`.
-- **The error `'name' is declared but its value is never read`, though another file reads it** as `object["name"]`. This happens with Flamework and `noUnusedLocals`, with `"incremental": true`
-  or in watch mode, after an edit inside the class of that private member.
-
-We will fix them in a later version.
+- **A name of your own such as `_exp`, `_result`, `_continue` or `_fallthrough`.** Bloodmoon uses these names too, and can take one for the other: a `switch` then goes on with the wrong case, for
+  example. roblox-ts does the same. Use another name.
+- **A field of a class that you declare inside a `for`**, such as `n = i` in a `for (let i = 0; …)`. An object that you create after the loop gets the last `i`. roblox-ts does the same. Copy `i` into a
+  `const` in the loop first.
+- **A build that does not end, and fills the memory.** This happens if a function gets a property, such as `Button.displayName = "Button"`, and a line above that one calls `map`, `filter`, `find` or
+  `reduce` on a list of that function. Stop the build, and remove the property. A function [cannot have properties](/docs/language/functions/) in Luau, so the game would stop at that line in any case.
+- **Files that stay old after an edit.** Delete `out/` and build again after an edit like one of these:
+  - A function assigns to a parameter or a local variable with the name of a variable of the file, as in `function reset(x: number): void { x = 1; }` beside a `let x` of the file. In the edit,
+    another function starts or stops assigning the `x` of the file, or you remove the inner `x`. A file that imports a value whose type depends on `x` can keep its old Luau, or miss an error.
+  - You add, change or remove an unused constant with a `delete`, such as `const ignored = delete settings.volume`. A file that imports a value whose type depends on it can keep its old Luau.
+  - You remove the last place where another file reads a private member as `object["name"]`. With `noUnusedLocals`, the error about the unused member is missing.
+  - You edit the class of such a member, with Flamework, `noUnusedLocals` and `"incremental": true` or watch mode. The build says that the member is never read, though another file still reads it.
 
 ## Fixed in 0.1.0-alpha.10
 
@@ -105,7 +90,7 @@ Older versions have these problems, and their build gives no error. If you canno
 - **A function that is returned inside a `try` or its `catch`**, `return () => n`. The caller gets `undefined`. roblox-ts does the same. Put the function into a variable, and return it
   after the `try`.
 - **`Omit` or `Pick` of an array.** If the type of a list is made from that of an array or a tuple with `Omit`, `Pick` or a mapped type with `as`, `list[0]` reads and writes one place too
-  low. Use `string[]` or `ReadonlyArray<string>`. If you wrote `list[i + 1]` instead, take the `+ 1` out when you update, but not for [these lists](#wrong-results-without-an-error).
+  low. Use `string[]` or `ReadonlyArray<string>`. If you wrote `list[i + 1]` instead, take the `+ 1` out when you update. For a few of these types, it is only right since [0.1.0-alpha.11](#fixed-in-010-alpha11).
 - **A conditional type that asks about an inner function**, such as `typeof get extends () => string ? A : B` in a generic function. It can take the wrong branch. Write the return
   type: `const get = (): T => value`. 0.1.0-alpha.3 to 0.1.0-alpha.9 have this problem.
 - **A line that begins with a parenthesis**, such as `(part as Door).open = true`, after a line such as `const full = !list.isEmpty()` or a `do … while (…)`. The file may not load in Roblox.
@@ -122,8 +107,10 @@ Older versions have these problems, and their build gives no error. If you canno
   problem.
 - **Another version of `@rbxts/t`, with Flamework.** With `"incremental": true` or in watch mode, files can keep the version of `@rbxts/t` that they had before an install. After such
   an install, stop `bloodmoon -w`, delete `out/` and build again. 0.1.0-alpha.4 to 0.1.0-alpha.9 have this problem.
-- **Properties that `bloodmoon pack` leaves out**, such as `"Enabled": false` on a script, which then runs. `rojo build` does the same. Write `"Disabled": true` for it, `CFrame` for
-  `Position` and `Orientation`, `TextColor3` for `TextColor`, and `TextSize` for `FontSize`.
+- **Properties that `bloodmoon pack` loses.** With `"Enabled": false`, a script still runs. `Position` and `Orientation` of a part, `Position` of an attachment, `WorldPivot` of a model and
+  `InputSink` get their default. In a `.rbxl`, so do `Rotation`, `AssemblyLinearVelocity`, the axes of an attachment, `Style` of a truss, `Health`, and the old names `TextColor`,
+  `FontSize` and `TextWrap`. `rojo build` does the same. Write `"Disabled": true` for the script, `CFrame` for the position and rotation, and `TextColor3`, `TextSize` and `TextWrapped`
+  for the old names. After you update, pack your place again.
 - **A `.d.ts` file that names a missing namespace.** This happens with `"declaration": true`, if a file has `import Id = T.Id` for a namespace `T` that contains only types and
   is not exported. Export the namespace.
 

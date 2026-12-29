@@ -1,0 +1,65 @@
+namespace syntax
+
+/// By node: what holds it, found with a list of each node's children. The last that does counts.
+priv fn holders(a: Ast) -> Vec<u32> {
+    let root = a.files[0].root
+    let out: Vec<u32> = [0 for _ in 0..root + 1]
+    for id in 0..root + 1 {
+        for c in a.children(id) { out[c] = id }
+    }
+    out[root] = root
+    out
+}
+
+test "each node knows what holds it, also in what the parser gave up" {
+    provide { std.sys.Host } {
+        let lost: u64 = 0
+        for dir in ["tests/fixtures", "tests/fixtures/refused", "tests/fixtures/conformance"] {
+            for e in std.sys.Fs.list(dir)? {
+                if !e.name.ends_with(".ts") && !e.name.ends_with(".tsx") { continue }
+                let path = "$dir/${e.name}"
+                // As a file of a package it keeps what the parser gave up.
+                let text = std.sys.Fs.read_text(path)?
+                let a = parse_as(Ast.new(), path, text, .Package) catch { Syntax { .. } => continue }
+                let want = holders(a)
+                for id in 0..want.len() {
+                    if id > 0 { assert a.nodes[id].parent == want[id] }
+                    if want[id] == 0 { lost += 1 }
+                }
+                assert a.nodes[0].parent == want[0] || a.nodes[0].parent == 0
+            }
+        }
+        assert lost > 100
+    }
+}
+
+/// What is said of `text`, and where, or "" when it can be read.
+priv fn said_of(text: str) -> str {
+    match try parse_file(Ast.new(), "t.ts", text) {
+        .Ok(_) => ""
+        .Err(why) => "${why.at} ${why.text}"
+    }
+}
+
+/// `before` with `n` sums behind it.
+priv fn sums(before: str, n: u64) -> str { "$before${std.text.repeat(" + 1", n)}" }
+
+test "a tree as deep as it may be is read, and one node more is not" {
+    // The innermost of `n` sums has its numbers `n` below the outermost, which stands 3 below the file.
+    assert said_of(sums("let x = 1", 797)) == ""
+    assert said_of(sums("let x = 1", 798)) == "12 $TOO_DEEP"
+    // What follows does not count, nor what stands before.
+    assert said_of("let a = 1\n${sums("let x = 1", 798)}\nlet b = 1 + 1") == "22 $TOO_DEEP"
+    // The last of all that are too deep is named.
+    assert said_of("${sums("let x = 1", 798)}\n${sums("let y = 1", 799)}") == "3218 $TOO_DEEP"
+    // What the parser gave up counts by itself: here `(a = 1 + 1, b)`, which could have opened an arrow function.
+    assert said_of("${sums("let x = (a = 1", 794)}, b)") == ""
+    assert said_of("${sums("let x = (a = 1", 795)}, b)") == "17 $TOO_DEEP"
+}
+
+test "a file with just enough nodes to be too deep is looked at: one as deep as it may be, and one node more" {
+    // Each call holds the one before it, so every node of the file is on the way down to `a`.
+    let least = parse_file(Ast.new(), "t.ts", "a${std.text.repeat("()", 798)}")?
+    assert least.nodes.len() == MAX_DEPTH.to_u64() + 1
+    assert said_of("a${std.text.repeat("()", 799)}") == "0 $TOO_DEEP"
+}

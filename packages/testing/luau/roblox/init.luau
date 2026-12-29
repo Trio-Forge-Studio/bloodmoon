@@ -18,6 +18,8 @@ local make_spatial = require("@self/spatial")
 local make_text = require("@self/text")
 local make_httpservice = require("@self/httpservice")
 local make_players = require("@self/players")
+local make_character = require("@self/character")
+local make_visits = require("@self/visits")
 local make_reflection = require("@self/reflection")
 local make_input = require("@self/input")
 local make_tweens = require("@self/tween")
@@ -46,6 +48,10 @@ export type Options = {
 	-- Unless it says otherwise, a world is one of the two. One that is both is as a place open in Studio that is not playing,
 	-- which is where most tests run: there a remote reaches its own computer.
 	is_client: boolean?,
+	-- For a world of one side that runs a spec, whose test plays the other side as well: remotes go both ways, and it knows that it
+	-- runs in Studio. What only the server sees is there for a client, but empty, unless the spec itself stands in it. `note`
+	-- goes with the errors that come from the side.
+	spec: { note: string, stands_in: string? }?,
 	-- "Immediate" when absent, which is what a place without the setting has. Studio's templates have "Deferred".
 	signal_behavior: ("Immediate" | "Deferred")?,
 	-- Seconds since 1970, asked once: the world's time goes on from there by itself.
@@ -69,6 +75,8 @@ export type World = {
 	-- For what only Roblox itself does: a player joins, an event fires (`InputBegan`, `Touched`), an instance is made that
 	-- `Instance.new` refuses (`InputObject`).
 	add_player: (name: string?, user_id: number?) -> any,
+	-- What a test does with players, `visits.luau`.
+	visits: any,
 	fire: (object: any, event: string, ...any) -> (),
 	create: (class: string) -> any,
 	on_error: ((thrown: any, trace: string) -> ())?,
@@ -128,6 +136,24 @@ return function(options: Options): World
 	local is_server = options.is_server
 	local is_client = if options.is_client == nil then not is_server else options.is_client
 	assert(is_server or is_client, "a world is a server or a client, or both")
+	local spec = options.spec
+	-- An error of Roblox's that a spec gets because of its side.
+	local function by_side(text: string): string
+		local player = clock.player()
+		return if player
+			then `{text}\nThis runs as {player.Name}, inside \`asPlayer\`.`
+			elseif spec then `{text}\n{spec.note}`
+			else text
+	end
+	local function at_server(): boolean
+		return is_server and clock.player() == nil
+	end
+	local function is_empty(class: string): boolean
+		return spec ~= nil
+			and not is_server
+			and (class == "ServerStorage" or class == "ServerScriptService")
+			and class ~= spec.stands_in
+	end
 	local deferred = options.signal_behavior == "Deferred"
 	local function is_deferred(): boolean
 		return deferred
@@ -145,6 +171,8 @@ return function(options: Options): World
 			collection.tagged(object, tag, is_in, is_quiet)
 		end,
 		text_at = options.text_at,
+		is_empty = is_empty,
+		by_side = by_side,
 		find_id = function(id: number): any
 			return datamodel.find_id(id)
 		end,
@@ -160,19 +188,27 @@ return function(options: Options): World
 			end
 		end,
 	})
-	local on_frame = make_runservice({ instances = instances, clock = clock, is_server = is_server, is_client = is_client })
+	local on_frame = make_runservice({
+		instances = instances,
+		clock = clock,
+		is_server = is_server,
+		is_client = is_client,
+		is_spec = spec ~= nil,
+		by_side = by_side,
+	})
 	local new_random = make_random()
 	-- Its own numbers, so that a GUID more does not change those of a `Random` of the program.
 	make_httpservice({ instances = instances, random = new_random.new(1) })
 	make_input({ instances = instances })
 	make_tweens({ instances = instances, clock = clock, on_frame = on_frame })
 	local players =
-		make_players({ instances = instances, on_frame = on_frame, is_server = is_server, is_client = is_client })
+		make_players({ instances = instances, clock = clock, on_frame = on_frame, is_server = at_server })
 	make_bindables({
 		instances = instances,
 		clock = clock,
-		is_server = is_server,
-		is_client = is_client,
+		is_server = is_server or spec ~= nil,
+		is_client = is_client or spec ~= nil,
+		all = players.all,
 		client = players.client,
 		sender = players.sender,
 	})
@@ -187,12 +223,21 @@ return function(options: Options): World
 		clock = clock,
 		cloud = options.cloud or make_cloud(),
 		pages = make_pages({ instances = instances }),
-		is_server = is_server,
+		is_server = at_server,
+		by_side = by_side,
 		player_count = players.count,
 	}
 	make_datastores(stores)
 	make_memorystores(stores)
-	datamodel = make_datamodel({ classes = classes, instances = instances })
+	datamodel = make_datamodel({ classes = classes, instances = instances, is_empty = is_empty })
+	local around = {
+		instances = instances,
+		clock = clock,
+		players = players,
+		character = nil :: any,
+		service = datamodel.get_service,
+	}
+	around.character = make_character(around)
 
 	local env: { [string]: any } = {}
 	for _, name in ABSENT do
@@ -271,12 +316,13 @@ return function(options: Options): World
 	world.wait_for = clock.wait_for :: any
 	world.waiting = clock.waiting
 	world.owner = function(): any
-		local owner = clock.owner()
-		return if owner == clock.nobody then nil else owner
+		local test = clock.owner().test
+		return if test == clock.nobody then nil else test
 	end
 	world.add_player = function(name: string?, user_id: number?): any
 		return players.add(name, user_id)
 	end
+	world.visits = make_visits(around)
 	world.fire = function(object: any, event: string, ...: any)
 		-- Raises for a name that is no event of it.
 		assert(kind.typeof(object[event]) == "RBXScriptSignal", `{event} is not an event`)

@@ -1,28 +1,29 @@
 // A caught variable counts as constant unless a `let` holds the whole `try`.
 declare function use(...xs: unknown[]): void;
+declare function may(...xs: unknown[]): void;
 let i = 0;
 try {
-	print("a");
+	may("a");
 } catch (e) {
 	use(e, i, i++);
 }
 export const inConst = () => {
 	try {
-		print("b");
+		may("b");
 	} catch (e) {
 		use(e, i++);
 	}
 };
 export let inLet = () => {
 	try {
-		print("c");
+		may("c");
 	} catch (e) {
 		use(e, i++);
 	}
 };
 export function shadow(e: number) {
 	try {
-		print(e);
+		may(e);
 	} catch (e) {
 		const f = (e: string) => e;
 		use(e, f("x"));
@@ -31,20 +32,20 @@ export function shadow(e: number) {
 }
 export function twice() {
 	try {
-		print(1);
+		may(1);
 	} catch (_e) {
 		print(_e);
 		try {
-			print(2);
+			may(2);
 		} catch (e) {
 			print(e, _e);
 			throw _e;
 		}
 	}
 }
-export function names(_exitType: number, _returns: number) {
+export function names(_left: number, _value: number) {
 	try {
-		return _exitType;
+		return _left;
 	} catch {}
-	return _returns;
+	return _value;
 }

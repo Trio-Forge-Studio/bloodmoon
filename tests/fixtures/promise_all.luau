@@ -60,15 +60,16 @@ local mapped = TS.async(function(names, known)
 	-- ▲ ReadonlyArray.map ▲
 	return _fn(_newValue)
 end)
-local failing = TS.async(function()
-	local _exitType, _returns = TS.try(function()
-		TS.await(TS.Promise.all({ 1, TS.Promise.reject("no"), later(2, 2) }))
-		return TS.TRY_RETURN, table.pack("all")
-	end, function(e)
-		return TS.TRY_RETURN, table.pack(`caught {e}`)
+local failing = TS.async(function(why)
+	local _success, _left, _value = pcall(function()
+		TS.await(TS.Promise.all({ 1, if why ~= nil then TS.Promise.reject(why) else 3, later(2, 2) }))
+		return true, "all"
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		local e = _left
+		return `caught {e}`
+	elseif _left then
+		return _value
 	end
 end)
 local inside = TS.async(function()

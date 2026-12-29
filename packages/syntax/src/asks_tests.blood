@@ -1,0 +1,69 @@
+namespace syntax
+
+/// Whether `import()`, and whether a call of `$getModuleTree`, is among all nodes of `a`.
+priv fn asks(a: Ast) -> (bool, bool) {
+    let inside = false
+    let tree = false
+    for n in a.nodes {
+        match n.data {
+            .ImportCall(_) | .TImport { .. } => { inside = true }
+            .Call { callee, .. } => {
+                if a.nodes[callee].data is .Ident(_) && a.text(callee) == "$$getModuleTree" { tree = true }
+            }
+            _ => {}
+        }
+    }
+    (inside, tree)
+}
+
+test "a file with a call or a type of import in it says so, and one with a call for a tree of modules" {
+    provide { std.sys.Host } {
+        let count: u64 = 0
+        for dir in ["tests/fixtures", "tests/fixtures/refused", "tests/fixtures/conformance"] {
+            for e in std.sys.Fs.list(dir)? {
+                if !e.name.ends_with(".ts") && !e.name.ends_with(".tsx") { continue }
+                let path = "$dir/${e.name}"
+                let text = std.sys.Fs.read_text(path)?
+                let a = parse_as(Ast.new(), path, text, .Package) catch { Syntax { .. } => continue }
+                let (inside, tree) = asks(a)
+                assert a.files[0].asks_inside || !inside
+                assert a.files[0].asks_tree || !tree
+                if inside { count += 1 }
+            }
+        }
+        assert count > 5
+    }
+}
+
+test "what is imported in a part that is read twice is asked for once" {
+    // `(` can open an arrow function, `<` types, and a template is read again: each is tried and given up.
+    let texts = [
+        "const x = (import('m'), 1)",
+        "const x = (a = import('m')) => a",
+        "const x = (a = import('m'), b)",
+        "f(a < b, import('m') > c)",
+        "f(a < typeof import('m'), b)",
+        "const x = a < (import('m') as never) ? 1 : 2",
+        "f(a < b, `$${import('m')}`)",
+        "const x = c ? (import('m')) : (b) => b",
+        "type T = (a: import('m').A) => void",
+        "type T = (import('m').A)[]"
+    ]
+    for text in texts {
+        let a = parse_file(Ast.new(), "a.ts", text)?
+        let names = [a.spec_text(s) for s in a.specs(0)]
+        assert names == ["m"]
+    }
+    assert parse_file(Ast.new(), "a.ts", "import a from 'b'; important(1)")?.specs(0).len() == 1
+}
+
+test "a call for a tree of modules is found in each of its forms" {
+    for text in ["$$getModuleTree('m')", "$$getModuleTree?.('m')", "$$getModuleTree<A>('m')", "f((a = $$getModuleTree('m')) => a)"] {
+        let a = parse_file(Ast.new(), "a.ts", text)?
+        let names = [a.spec_text(s) for s in a.tree_specs(0)]
+        assert names == ["m"]
+    }
+    for text in ["$$getModuleTrees('m')", "a.$$getModuleTree('m')", "$$getModuleTree"] {
+        assert parse_file(Ast.new(), "a.ts", text)?.tree_specs(0).len() == 0
+    }
+}

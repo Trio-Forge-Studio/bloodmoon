@@ -36,8 +36,8 @@ pub struct Lower {
     pub exports_early: bool = false
     /// `export =` says what the file gives.
     pub exports_whole: bool = false
-    /// The `try` statements around the code being lowered, in this function or not.
-    pub tries: Vec<TryUses> = []
+    /// By `try`: what is known of it.
+    pub tries: Map<u32, Tried> = Map.new()
     /// By class: the variable that holds it inside itself.
     pub class_ids: Map<u32, luau.Expr>
     /// Where the file uses each variable. Not there until something asks.
@@ -50,6 +50,8 @@ pub struct Lower {
     pub merged: Set<u32> = Set.new()
     /// By statement of a namespace: what to put after it.
     pub exporting: Map<u32, Vec<luau.Stmt>> = Map.new()
+    /// By statement of a list in which functions stand further up than in the file: its number there.
+    pub order: Map<u32, u64> = Map.new()
     pub usage: Usage = Usage {}
     /// How the file uses the variable of its JSX factory. Not there until something asks.
     pub factory_use: Option<FactoryUse> = .None
@@ -61,6 +63,8 @@ pub struct Lower {
     pub primitive_types: Map<u32, bool> = Map.new()
     /// What the file uses of Bloodmoon's own library.
     pub kit: KitUse = KitUse {}
+    /// What the file has asked about the elements of `bloodmoon/ui`.
+    pub elements: ElementUse = ElementUse {}
     /// The types that code for the library was asked to read, as `shape.blood` has them.
     pub shapes: Shapes = Shapes {}
     /// The checks for `is` that stand at the top of the file.
@@ -115,6 +119,7 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.next_temp = 1
     l.renamed = Map.new()
     l.apart = Map.new()
+    l.order = Map.new()
     l.finishers = Map.new()
     l.leaving = Map.new()
     l.chains = Set.new()
@@ -126,7 +131,7 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.slots = Map.new()
     l.exports_early = false
     l.exports_whole = false
-    l.tries = []
+    l.tries = Map.new()
     l.class_ids = Map.new()
     l.uses_of = .None
     l.mixed_seen = Set.new()
@@ -139,6 +144,7 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.calls_of_sym = Map.new()
     l.primitive_types = Map.new()
     l.kit = KitUse {}
+    l.elements = ElementUse {}
     l.shapes = Shapes {}
     l.checks = Checks {}
 }
@@ -179,6 +185,7 @@ priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
     if l.uses_runtime { out.push(runtime_import(l.place.runtime)) }
     if l.kit.places.table is .Some(table) { out.push(.Local { names: [table.clone()], values: [.Table([])] }) }
     out.append_cloned(l.kit.imports)
+    out.append_move(l.buffer_code())
 }
 
 /// Reports something Bloodmoon cannot lower yet.
@@ -384,7 +391,8 @@ priv fn Lower.may_change(l: Lower, a: syntax.Ast, sym: u32) -> bool {
     if a.nodes[at].data is .Param { .. } { return true }
     while at != 0 {
         match a.nodes[at].data {
-            .Var { kind, .. } => { return kind == syntax.VarKind.Let }
+            // Another file can assign a `var` that is there for all, and is not asked.
+            .Var { kind, .. } => { return kind != syntax.VarKind.Const }
             .File(_) => { return false }
             _ => { at = a.parent(at) }
         }
@@ -674,7 +682,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     }
     if a.nodes[block].data is .Case { cond: .Some(test_node), .. } && test_node == at { return }
     // What a file as a whole declares comes after its statements.
-    if statement != block && a.nodes[at].start > a.nodes[statement].start { return }
+    if statement != block && l.stands_after(a, at, statement) { return }
     if at == statement {
         if a.nodes[statement].data is .Func { mods, .. } && !mods.is_async { return }
         if a.nodes[statement].data is .Class { .. } { return }
@@ -683,7 +691,8 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         while up != statement && !(a.nodes[up].data is .Func { .. }) { up = a.parent(up) }
         if up == statement && a.nodes[statement].data is .Var { .. } { return }
     }
-    if in_param(a, statement) { return }
+    // A function that stands further up than in the file needs what it reads there.
+    if in_param(a, statement) && !l.order.contains(statement) { return }
     let _ = l.hoisted.insert(sym)
     l.check_name(a, id)
     l.hoist_at(at, sym)
@@ -777,7 +786,7 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
             let x = luau.take(mut sides[0])
             let y = luau.take(mut sides[1])
             if op is .InstanceOf { return l.instance_test(a, id, right, move x, move y) }
-            if op == syntax.Op.In { return luau.binary(luau.index(move y, move x), "~=", .Nil) }
+            if op == syntax.Op.In { return l.is_in(mut out, move x, l.type_of(a, left), move y, l.type_of(a, right)) }
             l.operator(mut out, move x, l.type_of(a, left), op, move y, l.type_of(a, right))
         }
         .Assign { op, left, right } => {
@@ -989,6 +998,7 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
     l.check_overloads(a, func)
     // A cast around it says how it is called.
     if l.takes_self(a, func, l.type_of(a, func)) { out.push(luau.name("self")) }
+    l.declare_late_params(a, params, mut body)
     for p in params {
         let .Param { name, init, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This { continue }
@@ -1002,7 +1012,9 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
         if plain { l.check_name(a, name) }
         if rest {
             varargs = true
-            body.push(.Local { names: [id.clone()], values: [.Array([.VarArgs])] })
+            let all: luau.Expr = .Array([.VarArgs])
+            let is_there = plain && l.hoisted.contains(l.c.b.of[name])
+            body.push(if is_there { .Assign { target: id.clone(), op: "=", value: move all } } else { .Local { names: [id.clone()], values: [move all] } })
         } else {
             out.push(id.clone())
         }
@@ -1034,6 +1046,7 @@ pub fn Lower.function(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     if kind == syntax.FuncKind.Expr && name is .Some(n) { l.refuse(n, rbxts.NO_FUNCTION_EXPRESSION_NAME) }
     let code: Vec<luau.Stmt> = []
     let head = l.params(a, id, mut code)
+    let opening = code.len()
     if body is .Some(b) {
         if a.nodes[b].data is .Block(stmts) {
             code.append_move(l.statements(a, b, stmts))
@@ -1043,5 +1056,5 @@ pub fn Lower.function(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
             code.push(.Return(move values))
         }
     }
-    l.wrapped(a, id, move head, move code)
+    l.wrapped(a, id, move head, opening, move code)
 }

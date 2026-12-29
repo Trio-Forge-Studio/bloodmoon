@@ -15,6 +15,7 @@ export const pages = [
 		items: [
 			page("Install", "installation", "Add Bloodmoon to a project"),
 			page("Your first game", "first-game", "A tutorial, from an empty folder"),
+			page("Publish your game", "publish", "And update it, or go back"),
 			page("Migrate a game", "from-roblox-ts", "Coming from roblox-ts"),
 		],
 	},
@@ -23,6 +24,7 @@ export const pages = [
 		about: "What to type, with every option.",
 		items: [
 			page("All commands", "commands", "One line each, and the exit codes"),
+			page("init", "commands/init", "Start a new game"),
 			page("build", "commands/build", "Compile TypeScript to Luau"),
 			page("watch", "commands/watch", "Rebuild on every save"),
 			page("lint", "commands/lint", "Find and fix mistakes"),
@@ -30,6 +32,7 @@ export const pages = [
 			page("test", "commands/test", "Run tests without Studio"),
 			page("trace", "commands/trace", "Find the line of an error"),
 			page("pack", "commands/pack", "Build a place or model file"),
+			page("tree", "commands/tree", "Types for the instances in your game"),
 			page("sourcemap", "commands/sourcemap", "Map files to instances"),
 			page("serve", "commands/serve", "Sync to Studio (experimental)"),
 			page("studio", "commands/studio", "The plugin for Studio (experimental)"),
@@ -76,10 +79,24 @@ export const pages = [
 		],
 	},
 	{
+		label: "Library",
+		about: "Functions for your game, from `bloodmoon/...`.",
+		items: [
+			page("Overview", "library", "What is in it, and what to import"),
+			page("Random numbers", "library/random", "Weights, seeds, bad luck protection"),
+			page("Move and round", "library/maths", "`roundTo`, `moveTowards`, `damp`"),
+			page("Curves", "library/curves", "Tracks, roads and camera paths"),
+			page("match", "library/match", "One value for each case"),
+			page("Check a value", "library/check", "`is<T>(value)`, and types with limits"),
+		],
+	},
+	{
 		label: "Integrations",
 		about: "The tools and packages around it.",
 		items: [
 			page("Studio and Rojo", "studio", "Sync your game to Studio"),
+			page("Your map", "map", "In the place or in the project"),
+			page("Images and sounds", "images-and-sounds", "Upload them, and use their IDs"),
 			page("Packages from npm", "packages", "Install and import them"),
 			page("Flamework", "flamework", "Built in, and how to enable it"),
 			page("React", "react", "UI with JSX"),
