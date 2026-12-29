@@ -20,6 +20,7 @@ The Luau of `packages/testing/luau` is in the program, as `own/host.luau` and so
 | `src/machine.blood` | The door: `open`, `close`, `give`, `seal`, `load`, `run`, `told`, and the text of an error in what `run` and `load` give. Its top lists what a program finds in `host` |
 | `src/main.blood` | The program |
 | `build.mjs`, `try.mjs` | What compiles the C++ and puts the Luau of `packages/testing/luau` in, and what tries the whole |
+| `src/scenes.blood` | `host.layout` and `host.solve`: places and sizes, by `packages/layout`, whose source and fonts `build.mjs` copies in |
 | `shim.cpp` | The only C++ of ours. No exception of Luau leaves it, and it never calls Blood |
 | `luau/` | Luau 0.751 as Roblox publishes it, commit 658989e, MIT: `LICENSE.txt` and `lua_LICENSE.txt` |
 

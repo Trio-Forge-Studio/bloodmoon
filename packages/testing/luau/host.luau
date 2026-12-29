@@ -117,6 +117,7 @@ local function place_of(path: string): spec.Place
 			table.insert(output, { kind = kind, text = text })
 		end,
 		text_at = text_of,
+		layout = { open = machine.layout, solve = machine.solve },
 	})
 	world.build(tree.root)
 	local env = world.env

@@ -1,0 +1,130 @@
+/// The calculation of `packages/layout`, for `host.layout`: `shim.cpp` calls the functions below while a program of Luau waits.
+///
+/// They run under frames of Luau and C++. So they may not fail and not trap, as that ends the program, and they keep nothing
+/// of the bytes that they are lent.
+namespace machine
+
+/// The scenes of all worlds that a machine has, and the fonts, which they share. It lives in a box that C++ holds by its number.
+priv struct Layouts {
+    scenes: Vec<layout.Scene>,
+    /// The scenes that nobody has any more.
+    free: Vec<u64>,
+    fonts: layout.Fonts,
+    /// How many of `fonts.missing` were asked for.
+    asked: u64,
+}
+
+priv const LAYOUTS: std.hot.BoxKey<Layouts> = std.hot.box_key<Layouts>()
+
+/// What the functions answer when they cannot do it.
+priv const WRONG: i64 = -1
+
+fn layouts_open() -> u64 {
+    std.hot.box_new<Layouts>(Layouts { scenes: [], free: [], fonts: layout.Fonts { all: [], missing: [] }, asked: 0 })
+}
+
+/// An empty scene: its number.
+@c_fn("bm_layout_new")
+pub fn layout_new(state: u64) -> i64 {
+    let ticket = match std.hot.try_box_ticket<Layouts>(state, LAYOUTS) {
+        .Claimed(t) => move t
+        .Invalid | .Busy => return WRONG
+    }
+    let (lease, l) = std.hot.box_open<Layouts>(move ticket)
+    let number = l.scenes.len()
+    if l.free.is_empty() { l.scenes.push(layout.Scene.new()) } else { number = l.free.pop() ?? 0 }
+    std.hot.box_restore<Layouts>(move lease, move l)
+    number.to_i64()
+}
+
+@c_fn("bm_layout_drop")
+pub fn layout_drop(state: u64, scene: u64) -> i64 {
+    let ticket = match std.hot.try_box_ticket<Layouts>(state, LAYOUTS) {
+        .Claimed(t) => move t
+        .Invalid | .Busy => return WRONG
+    }
+    let (lease, l) = std.hot.box_open<Layouts>(move ticket)
+    let done = WRONG
+    if scene < l.scenes.len() {
+        l.scenes[scene] = layout.Scene.new()
+        l.free.push(scene)
+        done = 0
+    }
+    std.hot.box_restore<Layouts>(move lease, move l)
+    done
+}
+
+/// Takes the changes and works everything out: how many bytes the answers have.
+@c_fn("bm_layout_solve")
+pub fn layout_solve(state: u64, scene: u64, changes: [u8]) -> i64 {
+    let ticket = match std.hot.try_box_ticket<Layouts>(state, LAYOUTS) {
+        .Claimed(t) => move t
+        .Invalid | .Busy => return WRONG
+    }
+    let (lease, l) = std.hot.box_open<Layouts>(move ticket)
+    let done = WRONG
+    if scene < l.scenes.len() && l.scenes[scene].take(changes) {
+        l.scenes[scene].solve(mut l.fonts)
+        done = l.scenes[scene].answer_size().to_i64()
+    }
+    std.hot.box_restore<Layouts>(move lease, move l)
+    done
+}
+
+/// Writes the answers.
+@c_fn("bm_layout_answer")
+pub fn layout_answer(state: u64, scene: u64, mut out: [u8]) -> i64 {
+    let ticket = match std.hot.try_box_ticket<Layouts>(state, LAYOUTS) {
+        .Claimed(t) => move t
+        .Invalid | .Busy => return WRONG
+    }
+    let (lease, l) = std.hot.box_open<Layouts>(move ticket)
+    let done = WRONG
+    if scene < l.scenes.len() && out.len() >= l.scenes[scene].answer_size() {
+        l.scenes[scene].answer(mut out)
+        done = 0
+    }
+    std.hot.box_restore<Layouts>(move lease, move l)
+    done
+}
+
+/// Writes the name of a font that a text asked for and that is not there, `GothamSSm 500` or, slanted, `GothamSSm 500/`: how long it
+/// is, and 0 when there is none that was not asked for before.
+@c_fn("bm_layout_missing")
+pub fn layout_missing(state: u64, mut out: [u8]) -> i64 {
+    let ticket = match std.hot.try_box_ticket<Layouts>(state, LAYOUTS) {
+        .Claimed(t) => move t
+        .Invalid | .Busy => return WRONG
+    }
+    let (lease, l) = std.hot.box_open<Layouts>(move ticket)
+    let size: u64 = 0
+    while size == 0 && l.asked < l.fonts.missing.len() {
+        let name = std.bytes.of_str(l.fonts.missing[l.asked].name())
+        l.asked += 1
+        if name.len() > out.len() { continue }
+        size = name.len()
+        for k in 0..size { out[k] = name[k] }
+    }
+    std.hot.box_restore<Layouts>(move lease, move l)
+    size.to_i64()
+}
+
+/// Gives the font that was asked for last.
+@c_fn("bm_layout_font")
+pub fn layout_font(state: u64, data: [u8]) -> i64 {
+    let ticket = match std.hot.try_box_ticket<Layouts>(state, LAYOUTS) {
+        .Claimed(t) => move t
+        .Invalid | .Busy => return WRONG
+    }
+    let (lease, l) = std.hot.box_open<Layouts>(move ticket)
+    let done = WRONG
+    if l.asked > 0 && l.asked <= l.fonts.missing.len() {
+        let face = l.fonts.missing[l.asked - 1].clone()
+        if layout.read_font(face.family, face.weight, face.is_italic, data.to_vec()) is .Some(font) {
+            l.fonts.all.push(move font)
+            done = 0
+        }
+    }
+    std.hot.box_restore<Layouts>(move lease, move l)
+    done
+}

@@ -1,0 +1,240 @@
+namespace layout
+
+/// Where a UIListLayout or a UIGridLayout puts its objects.
+struct Arranged { places: Vec<Rect>, inners: Vec<Size>, content: Size, doubt: Doubt }
+
+/// One object of a list: how long it is in the direction of the list, how thick across it.
+@derive(Copy)
+priv struct Item {
+    long: f64,
+    thick: f64,
+    at: f64 = 0.0,
+    across: f64 = 0.0,
+    grow: f64 = 0.0,
+    shrink: f64 = 0.0,
+    /// 1 start, 2 center, 3 end, 4 as thick as its line
+    line: f64 = 1.0,
+    least: f64 = 0.0,
+    most: f64 = 1e9,
+}
+
+/// `wide` and `high`: the object that holds them grows on that side, so there is no end to spread to, and `most` is how far it may. `whole` is
+/// what the gap of a list is a share of.
+fn Scene.arranged(mut s: Scene, mut f: Fonts, k: u64, order: Vec<u64>, box: Rect, whole: Size, scale: f64, wide: bool, high: bool, most: Size) -> Arranged {
+    if s.kinds[k] == GRID { return s.in_grid(k, order, box, scale, wide, high, most) }
+    if s.kinds[k] == LIST { return s.in_list(mut f, k, order, box, whole, scale, wide, high, most) }
+    let places: Vec<Rect> = []
+    let inners: Vec<Size> = []
+    for _ in order { places.push(Rect {}); inners.push(Size {}) }
+    Arranged { places: move places, inners: move inners, content: Size {}, doubt: Doubt { why: NO_LAYOUT, whose: k.to_u32() } }
+}
+
+/// Where something begins that has to lie at the start (1), in the middle (0) or at the end (2) of a room.
+priv fn begins(how: f64, room: f64, size: f64) -> f64 { if how == 0.0 { (room - size) / 2.0 } else if how == 2.0 { room - size } else { 0.0 } }
+
+/// The gap between things that spread over a room, and where the first one begins. `how` is a UIFlexAlignment.
+priv fn spread(how: f64, room: f64, sum: f64, count: u64, gap: f64) -> (f64, f64) {
+    let n = count.to_f64()
+    let parts = if how == 3.0 { n - 1.0 } else if how == 2.0 { n } else { n + 1.0 }
+    let between = if parts <= 0.0 { gap } else { std.num.max(gap, (room - sum) / parts) }
+    (between, if how == 3.0 { 0.0 } else { (room - sum - between * (n - 1.0)) / 2.0 })
+}
+
+priv fn Scene.in_list(mut s: Scene, mut f: Fonts, k: u64, order: Vec<u64>, box: Rect, base: Size, scale: f64, wide: bool, high: bool, most: Size) -> Arranged {
+    let is_row = s.at(k, FILL_DIRECTION) == 0.0
+    let room = if is_row { box.w } else { box.h }
+    let depth = if is_row { box.h } else { box.w }
+    let grows_long = if is_row { wide } else { high }
+    let grows_thick = if is_row { high } else { wide }
+    let gap = s.udim(k, GAP, if is_row { base.w } else { base.h }, scale)
+    let along = s.at(k, if is_row { HORIZONTAL_ALIGNMENT } else { VERTICAL_ALIGNMENT })
+    let across = s.at(k, if is_row { VERTICAL_ALIGNMENT } else { HORIZONTAL_ALIGNMENT })
+    let flex = if grows_long { 0.0 } else { s.at(k, if is_row { HORIZONTAL_FLEX } else { VERTICAL_FLEX }) }
+    let flex_across = if grows_thick { 0.0 } else { s.at(k, if is_row { VERTICAL_FLEX } else { HORIZONTAL_FLEX }) }
+    let wraps = s.is(k, WRAPS)
+    let doubt = Doubt {}
+    let items: Vec<Item> = []
+    let inners: Vec<Size> = []
+    // On a side that grows a share is of all there is, which is only known of a whole width.
+    let of = Size { w: if wide { most.w } else { box.w }, h: if high { most.h } else { box.h } }
+    for one in order {
+        if (wide && s.at(one, SIZE) != 0.0 && (s.at(one, SIZE) != 1.0 || is_row)) || (high && s.at(one, SIZE + 2) != 0.0) { doubt = Doubt { why: CIRCLE, whose: k.to_u32() } }
+        let it = s.size(mut f, one, of, scale, most)
+        doubt = or(doubt, it.doubt)
+        inners.push(it.inner)
+        items.push(s.item(k, one, it.size, is_row, flex, flex_across, across, scale))
+    }
+    // The lines: from which item each one begins.
+    let limit = if !wraps { 1e9 } else if !grows_long { room } else if is_row { most.w } else { most.h }
+    let starts: Vec<u64> = []
+    // In half the digits, as Roblox adds: three thirds of 100 are more than 100, and three of 101 are not more than 101.
+    let long: f32 = 0.0
+    for a in 0..items.len() {
+        let more = long + gap.to_f32() + items[a].long.to_f32()
+        if starts.is_empty() || more > limit.to_f32() { starts.push(a); long = items[a].long.to_f32() } else { long = more }
+    }
+    starts.push(items.len())
+    let lines = starts.len() - 1
+    let longest: f64 = 0.0
+    let thick: Vec<f64> = []
+    for r in 0..lines {
+        let from = starts[r]
+        let to = starts[r + 1]
+        if !grows_long { stretch(mut items, from, to, room - gap * (to - from - 1).to_f64(), !wraps) }
+        let sum: f64 = 0.0
+        let deep: f64 = 0.0
+        for a in from..to {
+            if is_row && s.at(order[a], AUTOMATIC_SIZE) >= 2.0 {
+                // It has another width now, and its text perhaps other lines.
+                let (high_now, d) = s.high_at(mut f, order[a], items[a].long, box, scale, most)
+                items[a].thick = high_now
+                doubt = or(doubt, d)
+            }
+            sum += items[a].long
+            deep = std.num.max(deep, items[a].thick)
+        }
+        let count = to - from
+        let whole = sum + gap * (count - 1).to_f64()
+        longest = std.num.max(longest, whole)
+        let (between, at) = if flex >= 2.0 { spread(flex, room, sum, count, gap) } else { (gap, if grows_long { 0.0 } else { begins(along, room, whole) }) }
+        for a in from..to {
+            items[a].at = at
+            at += items[a].long + between
+        }
+        thick.push(deep)
+    }
+    let deep: f64 = 0.0
+    for t in thick { deep += t }
+    let between = gap
+    let at = if grows_thick { 0.0 } else { begins(across, depth, deep + gap * (lines.to_f64() - 1.0)) }
+    if flex_across == 1.0 && lines > 0 {
+        let more = std.num.max(0.0, depth - deep - gap * (lines - 1).to_f64()) / lines.to_f64()
+        for r in 0..lines { thick[r] += more; deep += more }
+        at = 0.0
+    } else if flex_across >= 2.0 {
+        let (b, first) = spread(flex_across, depth, deep, lines, gap)
+        between = b
+        at = first
+    }
+    for r in 0..lines {
+        for a in starts[r]..starts[r + 1] {
+            let it = items[a]
+            if it.line == 4.0 { items[a].thick = thick[r] }
+            items[a].across = at + (if it.line == 2.0 { (thick[r] - it.thick) / 2.0 } else if it.line == 3.0 { thick[r] - it.thick } else { 0.0 })
+        }
+        at += thick[r] + between
+    }
+    let places: Vec<Rect> = []
+    for a in 0..items.len() {
+        let it = items[a]
+        // One that the list has made larger or smaller is not as it was measured.
+        let now = if is_row { Size { w: it.long, h: it.thick } } else { Size { w: it.thick, h: it.long } }
+        let was = s.measured[order[a]].a.sized.size
+        if (now.w - was.w).abs() > 0.01 { inners[a].w = now.w }
+        if (now.h - was.h).abs() > 0.01 { inners[a].h = now.h }
+        places.push(if is_row { Rect { x: box.x + it.at, y: box.y + it.across, w: it.long, h: it.thick } } else { Rect { x: box.x + it.across, y: box.y + it.at, w: it.thick, h: it.long } })
+    }
+    let whole = if lines == 0 { 0.0 } else { deep + gap * (lines - 1).to_f64() }
+    Arranged { places: move places, inners: move inners, content: if is_row { Size { w: longest, h: whole } } else { Size { w: whole, h: longest } }, doubt }
+}
+
+priv fn Scene.item(s: Scene, k: u64, one: u64, size: Size, is_row: bool, flex: f64, flex_across: f64, across: f64, above: f64) -> Item {
+    let it = if is_row { Item { long: size.w, thick: size.h } } else { Item { long: size.h, thick: size.w } }
+    if flex == 1.0 { it.grow = 1.0; it.shrink = 1.0 }
+    let line = s.at(k, LINE_ALIGNMENT)
+    if s.part(one, FLEX_ITEM) is .Some(own) {
+        let mode = s.at(own, FLEX_MODE)
+        it.grow = if mode == 1.0 || mode == 3.0 { 1.0 } else if mode == 4.0 { s.at(own, GROW_RATIO) } else { 0.0 }
+        it.shrink = if mode == 2.0 || mode == 3.0 { 1.0 } else if mode == 4.0 { s.at(own, SHRINK_RATIO) } else { 0.0 }
+        if s.at(own, FLEX_LINE_ALIGNMENT) != 0.0 { line = s.at(own, FLEX_LINE_ALIGNMENT) }
+    }
+    it.line = if line != 0.0 { line } else if flex_across == 1.0 { 4.0 } else if across == 0.0 { 2.0 } else if across == 2.0 { 3.0 } else { 1.0 }
+    if s.part(one, SIZE_LIMIT) is .Some(l) {
+        let side: u64 = if is_row { 0 } else { 1 }
+        let scale = s.scale_of(one, above)
+        it.least = s.at(l, LEAST + side) * scale
+        it.most = s.at(l, MOST + side) * scale
+    }
+    it
+}
+
+/// Shares out what is left of a line, or takes away what is too much. Who comes to a limit stops there, and the others share again.
+priv fn stretch(mut items: Vec<Item>, from: u64, to: u64, room: f64, may_shrink: bool) {
+    let done: Vec<bool> = std.Vec.filled(to - from, false)
+    let first = items.clone()
+    for _ in from..to {
+        let left = room
+        let weight: f64 = 0.0
+        for a in from..to { left -= if done[a - from] { items[a].long } else { first[a].long } }
+        if left.abs() < 1e-9 || (left < 0.0 && !may_shrink) { return }
+        for a in from..to { if !done[a - from] { weight += if left > 0.0 { items[a].grow } else { items[a].shrink * first[a].long } } }
+        if weight <= 0.0 { return }
+        let stopped = false
+        for a in from..to {
+            if done[a - from] { continue }
+            let part = if left > 0.0 { items[a].grow } else { items[a].shrink * first[a].long }
+            let long = first[a].long + left * part / weight
+            let held = std.num.max(std.num.max(0.0, items[a].least), std.num.min(long, items[a].most))
+            items[a].long = held
+            if (held - long).abs() > 1e-9 { done[a - from] = true; stopped = true }
+        }
+        if !stopped { return }
+    }
+}
+
+/// How high an object with AutomaticSize is once a list has given it a width.
+priv fn Scene.high_at(mut s: Scene, mut f: Fonts, i: u64, width: f64, box: Rect, above: f64, most: Size) -> (f64, Doubt) {
+    let it = s.size(mut f, i, Size { w: box.w, h: box.h }, above, most)
+    if (it.size.w - width).abs() < 0.01 { return (it.size.h, it.doubt) }
+    let scale = s.scale_of(i, above)
+    let own = if above == 0.0 { 1.0 } else { scale / above }
+    let from = Size { w: width, h: s.at(i, SIZE + 2) * box.h * own + s.at(i, SIZE + 3) * scale }
+    let now = s.grown(mut f, i, from, scale, 2.0, most)
+    (now.size.h, now.doubt)
+}
+
+priv fn Scene.in_grid(s: Scene, k: u64, order: Vec<u64>, box: Rect, scale: f64, wide: bool, high: bool, most: Size) -> Arranged {
+    let room = Size { w: if wide { most.w } else { box.w }, h: if high { most.h } else { box.h } }
+    let w = s.udim(k, CELL_SIZE, room.w, scale)
+    let h = s.udim(k, CELL_SIZE + 2, room.h, scale)
+    let gap_w = s.udim(k, CELL_PADDING, box.w, scale)
+    let gap_h = s.udim(k, CELL_PADDING + 2, box.h, scale)
+    let doubt = Doubt {}
+    if (wide && s.at(k, CELL_PADDING) != 0.0) || (high && s.at(k, CELL_PADDING + 2) != 0.0) {
+        doubt = Doubt { why: CIRCLE, whose: k.to_u32() }
+    }
+    let places: Vec<Rect> = []
+    let inners: Vec<Size> = []
+    let count = order.len()
+    if count == 0 { return Arranged { places: move places, inners: move inners, content: Size {}, doubt } }
+    let is_row = s.at(k, FILL_DIRECTION) == 0.0
+    let in_line = if is_row { cells_in(room.w, w, gap_w) } else { cells_in(room.h, h, gap_h) }
+    let cells = s.at(k, MOST_CELLS)
+    if cells > 0.0 { in_line = std.num.min(in_line, cells.to_u64()) }
+    in_line = std.num.max(1, std.num.min(in_line, count))
+    let lines = (count + in_line - 1) / in_line
+    let columns = if is_row { in_line } else { lines }
+    let rows = if is_row { lines } else { in_line }
+    let content = Size { w: columns.to_f64() * (w + gap_w) - gap_w, h: rows.to_f64() * (h + gap_h) - gap_h }
+    let x = box.x + begins(s.at(k, HORIZONTAL_ALIGNMENT), box.w, content.w)
+    let y = box.y + begins(s.at(k, VERTICAL_ALIGNMENT), box.h, content.h)
+    let corner = s.at(k, START_CORNER)
+    for a in 0..count {
+        let column = if is_row { a % in_line } else { a / in_line }
+        let row = if is_row { a / in_line } else { a % in_line }
+        if corner == 1.0 || corner == 3.0 { column = columns - 1 - column }
+        if corner >= 2.0 { row = rows - 1 - row }
+        // A constraint is stronger than the cell, and what it leaves stands in the middle.
+        let size = s.limited(order[a], Size { w, h }, Size { w: box.w, h: box.h }, s.scale_of(order[a], scale))
+        inners.push(size)
+        places.push(Rect { x: x + column.to_f64() * (w + gap_w) + (w - size.w) / 2.0, y: y + row.to_f64() * (h + gap_h) + (h - size.h) / 2.0, w: size.w, h: size.h })
+    }
+    Arranged { places: move places, inners: move inners, content, doubt }
+}
+
+/// How many cells stand side by side in a room, one at least.
+priv fn cells_in(room: f64, cell: f64, gap: f64) -> u64 {
+    if cell + gap <= 0.0 { return 1_000_000 }
+    let n = ((room + gap) / (cell + gap) + 0.0001).floor()
+    if n < 1.0 { 1 } else if n > 1e6 { 1_000_000 } else { n.to_u64() }
+}

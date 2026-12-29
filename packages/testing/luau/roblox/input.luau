@@ -13,9 +13,10 @@ local function always(value: any)
 	end
 end
 
--- parts: instances
-return function(parts: any)
+-- parts: instances, window (a Vector2, or nil). Gives the size of the window.
+return function(parts: any): any
 	local instances = parts.instances
+	local window = parts.window or WINDOW
 	local Vector2 = vectors.Vector2
 	local NONE = enum.library.UserInputType.None
 
@@ -74,7 +75,7 @@ return function(parts: any)
 		get = { CursorPosition = always(-1), SelectionStart = always(-1) },
 		set = { CursorPosition = function() end, SelectionStart = function() end },
 	})
-	instances.define("Camera", { get = { ViewportSize = always(WINDOW) } })
+	instances.define("Camera", { get = { ViewportSize = always(window) } })
 	-- An input a test makes: nothing yet.
 	instances.define("InputObject", {
 		get = {
@@ -104,4 +105,5 @@ return function(parts: any)
 			UnbindAllActions = function() end,
 		},
 	})
+	return window
 end

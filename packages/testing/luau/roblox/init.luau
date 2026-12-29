@@ -16,6 +16,7 @@ local make_collection = require("@self/collection")
 local make_bindables = require("@self/bindable")
 local make_spatial = require("@self/spatial")
 local make_text = require("@self/text")
+local make_layout = require("@self/layout")
 local make_httpservice = require("@self/httpservice")
 local make_players = require("@self/players")
 local make_character = require("@self/character")
@@ -61,6 +62,10 @@ export type Options = {
 	text_at: ((where: any) -> string)?,
 	-- The stores, for worlds that are servers of one game. Without it a world has its own.
 	cloud: make_cloud.Cloud?,
+	-- What works out places and sizes. Without it `AbsoluteSize` and the like are absent.
+	layout: make_layout.Engine?,
+	-- The size of the window, a Vector2. 1280 by 720 when absent.
+	window: any?,
 }
 
 export type World = {
@@ -199,7 +204,7 @@ return function(options: Options): World
 	local new_random = make_random()
 	-- Its own numbers, so that a GUID more does not change those of a `Random` of the program.
 	make_httpservice({ instances = instances, random = new_random.new(1) })
-	make_input({ instances = instances })
+	local window = make_input({ instances = instances, window = options.window })
 	make_tweens({ instances = instances, clock = clock, on_frame = on_frame })
 	local players =
 		make_players({ instances = instances, clock = clock, on_frame = on_frame, is_server = at_server })
@@ -215,6 +220,9 @@ return function(options: Options): World
 	make_spatial({ instances = instances, on_frame = on_frame })
 	make_lighting({ instances = instances })
 	make_text({ instances = instances })
+	if options.layout then
+		make_layout({ instances = instances, clock = clock, engine = options.layout, window = window })
+	end
 	make_scripts({ instances = instances })
 	make_debris({ instances = instances, clock = clock })
 	make_reflection({ instances = instances })

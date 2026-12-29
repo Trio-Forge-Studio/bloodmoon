@@ -1,0 +1,392 @@
+namespace layout
+
+// An interface as a text: an object on each line, further in than the one that holds it. `size=0.5,10,1,0` is a UDim2,
+// `size=30,20` one of offsets alone; an enum is its number. `solved` writes `x,y w,h` for each box, places from the first one on.
+
+priv const FONTS: str = "packages/layout/fonts"
+
+/// The fonts of this package: the faces that `names` begins with, of `list.txt`.
+priv fn fonts(names: str) -> Fonts needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let f = Fonts { all: [], missing: [] }
+    for line in std.sys.Fs.read_text("$FONTS/list.txt")?.lines() {
+        let parts: Vec<str> = []
+        for p in line.split(" ") { parts.push(p.clone()) }
+        if !names.contains(parts[0]) { continue }
+        let data = std.sys.Fs.read("$FONTS/${parts[2]}")?
+        let weight = std.num.parse_f64(parts[1][0..3]) ?? 0.0
+        if read_font(parts[0], weight, parts[1].ends_with("/"), move data) is .Some(one) { f.all.push(move one) }
+    }
+    f
+}
+
+priv const SCREEN: str = "root size=0,0,800,600"
+
+/// The slot of a name and how many numbers belong there.
+priv fn slot_of(kind: u8, name: str) -> u64 {
+    match name {
+        "size" => SIZE
+        "pad" => PADDING_LEFT
+        "at" => POSITION
+        "anchor" => ANCHOR
+        "visible" => VISIBLE
+        "square" => SIZE_CONSTRAINT
+        "auto" => AUTOMATIC_SIZE
+        "turn" => ROTATION
+        "order" => LAYOUT_ORDER
+        "border" => BORDER
+        "font" => FONT_WEIGHT
+        "px" => TEXT_SIZE
+        "wrapped" => TEXT_WRAPPED
+        "scaled" => TEXT_SCALED
+        "cut" => TEXT_TRUNCATE
+        "height" => LINE_HEIGHT
+        "canvas" => CANVAS_SIZE
+        "scrolled" => CANVAS_POSITION
+        "autocanvas" => AUTOMATIC_CANVAS
+        "inset" => VERTICAL_INSET
+        "gap" => if kind == GRID { CELL_PADDING } else { GAP }
+        "across" => FILL_DIRECTION
+        "sort" => SORT_ORDER
+        "align" => HORIZONTAL_ALIGNMENT
+        "wraps" => WRAPS
+        "flex" => HORIZONTAL_FLEX
+        "line" => LINE_ALIGNMENT
+        "cell" => CELL_SIZE
+        "corner" => START_CORNER
+        "cells" => MOST_CELLS
+        "mode" => FLEX_MODE
+        "itemline" => FLEX_LINE_ALIGNMENT
+        _ => 0
+    }
+}
+
+priv fn kind_of(name: str) -> u8 {
+    match name {
+        "root" => ROOT
+        "text" => TEXT
+        "scroll" => SCROLL
+        "folder" => OTHER
+        "list" => LIST
+        "grid" => GRID
+        "padding" => PADDING
+        "scale" => SCALING
+        "limit" => SIZE_LIMIT
+        "textlimit" => TEXT_LIMIT
+        "aspect" => ASPECT
+        "item" => FLEX_ITEM
+        "strange" => STRANGE
+        _ => BOX
+    }
+}
+
+priv fn put_u32(mut out: Vec<u8>, v: u64) { for k in 0..4 { out.push(((v >> (8 * k)) & 255).to_u8()) } }
+
+priv fn head(mut out: Vec<u8>, what: u8, about: u64, count: u64, i: u64) {
+    out.push(what)
+    out.push(about.to_u8())
+    out.push((count & 255).to_u8())
+    out.push((count >> 8).to_u8())
+    put_u32(mut out, i)
+}
+
+priv fn numbers(mut out: Vec<u8>, i: u64, slot: u64, all: Vec<f64>) {
+    head(mut out, 2, slot, all.len(), i)
+    for v in all { for k in 0..8 { out.push(((v.to_bits() >> (8 * k)) & 255).to_u8()) } }
+}
+
+priv fn text(mut out: Vec<u8>, i: u64, which: u8, words: str) {
+    head(mut out, 3, which.to_u64(), 0, i)
+    put_u32(mut out, words.len)
+    for b in std.bytes.of_str(words) { out.push(b) }
+}
+
+/// The changes that make an interface out of nothing.
+priv fn told(ui: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let above: Vec<u64> = []
+    let i: u64 = 0
+    for line in "$SCREEN\n$ui".lines() {
+        if std.text.trim(line).is_empty() { continue }
+        let deep: u64 = 0
+        while line.byte(deep) == 32 { deep += 1 }
+        let depth = if i == 0 { 0 } else { deep / 2 + 1 }
+        let kind: u8 = OTHER
+        for part in std.text.trim(line).split(" ") {
+            let eq = part.find("=") ?? part.len
+            let name = part[0..eq]
+            if eq == part.len {
+                kind = kind_of(name)
+                head(mut out, 1, kind.to_u64(), 0, i)
+                if kind == BOX || kind == TEXT || kind == SCROLL { numbers(mut out, i, VISIBLE, [1.0]) }
+                if kind == TEXT { numbers(mut out, i, TEXT_SIZE, [16.0]); numbers(mut out, i, LINE_HEIGHT, [1.0]); numbers(mut out, i, FONT_WEIGHT, [500.0]); text(mut out, i, FAMILY, "GothamSSm") }
+                if kind == SCROLL { numbers(mut out, i, BAR, [12.0]); numbers(mut out, i, SCROLLING, [1.0]) }
+                if kind == LIST || kind == GRID { numbers(mut out, i, SORT_ORDER, [2.0]); numbers(mut out, i, HORIZONTAL_ALIGNMENT, [1.0, 1.0]) }
+                if kind == LIST { numbers(mut out, i, FILL_DIRECTION, [1.0]) }
+                continue
+            }
+            let value = part[eq + 1..part.len].clone()
+            if name == "words" { text(mut out, i, WORDS, value.replace("_", " ").replace("|", "\n")); continue }
+            if name == "family" { text(mut out, i, FAMILY, value); continue }
+            if name == "name" { text(mut out, i, NAME, value); continue }
+            let all: Vec<f64> = []
+            for v in value.split(",") { all.push(std.num.parse_f64(v) ?? 0.0) }
+            let is_udim2 = name == "size" || name == "at" || name == "canvas" || name == "cell" || (name == "gap" && kind == GRID)
+            if is_udim2 && all.len() == 2 { all = [0.0, all[0], 0.0, all[1]] }
+            numbers(mut out, i, slot_of(kind, name), all)
+        }
+        while above.len() > depth { let _ = above.pop() ?? 0 }
+        if above.len() > 0 { head(mut out, 4, 0, 0, i); put_u32(mut out, above[above.len() - 1]) }
+        above.push(i)
+        i += 1
+    }
+    out
+}
+
+priv fn short(v: f64) -> str {
+    let k = (v * 100.0).round() / 100.0
+    if k == 0.0 { return "0" }
+    if k == k.round() { "${k.to_i64()}" } else { "$k" }
+}
+
+priv fn shown(s: Scene) -> str {
+    let out = ""
+    let first = s.found[1].place
+    for i in 2..s.kinds.len() {
+        if !is_gui(s.kinds[i]) { continue }
+        let at = s.found[i].place
+        if out != "" { out.push(" | ") }
+        out.push("${short(at.x - first.x)},${short(at.y - first.y)} ${short(at.w)},${short(at.h)}")
+        if s.found[i].doubt.why != SURE { out.push(" ?${s.found[i].doubt.why}") }
+    }
+    out
+}
+
+/// Without fonts.
+priv fn solved(ui: str) -> str {
+    let s = Scene.new()
+    let f = Fonts { all: [], missing: [] }
+    if !s.take(told(ui)) { return "not taken" }
+    s.solve(mut f)
+    shown(s)
+}
+
+/// The size of the text in the second object, its room and whether it fits.
+priv fn measured(mut f: Fonts, ui: str) -> str {
+    let s = Scene.new()
+    if !s.take(told("box size=600,600\n$ui")) { return "not taken" }
+    s.solve(mut f)
+    let one = s.found[2]
+    let doubt = if one.text_doubt.why != SURE { " ?${one.text_doubt.why}" } else { "" }
+    "${short(one.text.w)},${short(one.text.h)} in ${short(one.place.w)},${short(one.place.h)}${if one.fits { "" } else { " no" }}$doubt"
+}
+
+test "a box takes a share of its parent and an offset" {
+    assert solved("box size=101,57 at=3,4\n  box size=0.5,1,0.5,2 at=0.5,0,0.5,-3") == "50.5,25.5 51.5,30.5"
+    assert solved("box size=200,100\n  box size=33,33 at=0.5,0,0.5,0 anchor=0.5,1.5") == "83.5,17 33,33"
+    assert solved("box size=200,100\n  box size=1,-250,0,30") == "0,0 -50,30"
+    assert solved("box size=200,100\n  box size=0.5,1,0.5,2 square=1\n  box size=0.5,1,0.5,2 square=2") == "0,0 101,102 | 0,0 51,52"
+    assert solved("box size=200,100\n  folder\n    box size=0.5,0,0.5,0 at=5,5") == "5,5 100,50"
+}
+
+test "a screen in a screen has its own place" {
+    for between in ["box size=200,100", "folder"] {
+        assert solved("$between\n  root size=5,6,40,30\n    box size=1,0,0.5,0").ends_with("5,6 40,15")
+    }
+}
+
+test "a padding, a border and constraints" {
+    assert solved("box size=200,100\n  padding size=0.1,3,0.2,0,0.1,0,0,-20\n  box size=1,0,1,0\n  box size=0.5,0,0.5,0 at=0.5,0,0.5,0") == "23,10 137,110 | 91.5,65 68.5,55"
+    assert solved("box size=200,100\n  padding pad=0,10\n  padding pad=0,30\n  box size=1,0,1,0") == "10,0 190,100"
+    assert solved("box size=200,100\n  box size=0.5,0,0.5,0 border=5,2\n    box size=1,0,1,0") == "0,0 100,50 | 5,5 90,40"
+    assert solved("box size=200,100\n  padding size=0,150,0,150\n  box size=1,0,1,0") == "50,0 100,100"
+    assert solved("box size=200,100\n  box size=1,0,1,0\n    limit size=0,0,50,60\n  box size=0.1,0,0.1,0\n    limit size=50,60,1e9,1e9") == "0,0 50,60 | 0,0 50,60"
+    assert solved("box size=200,100\n  box size=1,0,1,0\n    aspect size=2,0,0\n    limit size=0,0,50,60\n  box size=0.5,0,0.8,0\n    aspect size=0.5,0,0") == "0,0 50,25 | 0,0 40,80"
+    assert solved("box size=200,100\n  box size=0.5,0,0.8,0\n    aspect size=4,1,1\n  box size=0.5,0,0.8,0\n    aspect size=4,1,0") == "0,0 200,50 | 0,0 100,25"
+}
+
+test "a scale is for the size, the offsets and all within" {
+    assert solved("box size=200,100\n  scale size=1.5\n  padding pad=0,10\n  box size=0.5,10,0.5,10 at=0.5,10,0.5,10") == "172.5,90 157.5,90"
+    assert solved("box size=200,100\n  box size=0.5,10,0.5,10 at=100,100\n    scale size=0.5\n    limit size=0,0,60,60") == "100,100 30,30"
+}
+
+test "what stands in a turned box moves around its middle" {
+    assert solved("box size=200,100 turn=90\n  box size=100,50") == "75,-25 100,50"
+    assert solved("box size=200,100 turn=30\n  box size=0.5,0,0.5,0 at=20,20 turn=10\n    box size=1,0,1,0") == "26.52,5.67 100,50 | 26.52,5.67 100,50"
+}
+
+priv const THREE: str = "\n  box size=30,20 order=1\n  box size=50,40 order=2\n  box size=20,10 order=3"
+
+test "a list puts one after the other" {
+    assert solved("box size=200,100\n  list gap=0.05,1 align=0,2$THREE") == "85,18 30,20 | 75,44 50,40 | 90,90 20,10"
+    assert solved("box size=200,100\n  list across=0 gap=0,5 align=2,0$THREE") == "90,40 30,20 | 125,30 50,40 | 180,45 20,10"
+    assert solved("box size=80,50\n  list across=0 align=0,2$THREE") == "-10,30 30,20 | 20,10 50,40 | 70,40 20,10"
+    assert solved("box size=200,100\n  list sort=0\n  box name=b size=1,1\n  box name=a10 size=1,1\n  box name=a2 size=1,1\n  box name=B size=1,1") == "0,3 1,1 | 0,1 1,1 | 0,2 1,1 | 0,0 1,1"
+    assert solved("box size=200,100\n  list gap=0,5\n  box size=30,20\n  box size=50,40 visible=0 at=7,7\n  box size=20,10") == "0,0 30,20 | 7,7 50,40 | 0,25 20,10"
+}
+
+test "a list goes on in the next line, spreads and stretches" {
+    assert solved("box size=100,70\n  list across=0 wraps=1 gap=0,5$THREE\n  box size=60,20 order=4") == "0,0 30,20 | 35,0 50,40 | 0,45 20,10 | 25,45 60,20"
+    assert solved("box size=200,100\n  list across=0 flex=3 gap=0,4$THREE") == "0,0 30,20 | 80,0 50,40 | 180,0 20,10"
+    assert solved("box size=200,100\n  list across=0 flex=1$THREE") == "0,0 63.33,20 | 63.33,0 83.33,40 | 146.67,0 53.33,10"
+    assert solved("box size=60,100\n  list across=0 flex=1$THREE") == "0,0 18,20 | 18,0 30,40 | 48,0 12,10"
+    assert solved("box size=200,100\n  list across=0 line=4$THREE") == "0,0 30,40 | 30,0 50,40 | 80,0 20,40"
+    assert solved("box size=200,100\n  list across=0 flex=1\n  box size=30,20\n    limit size=0,0,40,1000\n  box size=50,40\n  box size=20,10") == "0,0 40,20 | 40,0 95,40 | 135,0 65,10"
+    assert solved("box size=200,100\n  list across=0\n  box size=30,20\n    item mode=4,1,0\n  box size=50,40\n    item mode=4,3,0") == "0,0 60,20 | 60,0 140,40"
+}
+
+priv const FOUR: str = "\n  box order=1\n  box order=2\n  box order=3\n  box order=4"
+
+test "a grid" {
+    assert solved("box size=200,100\n  grid cell=60,20 gap=5,7$FOUR") == "0,0 60,20 | 65,0 60,20 | 130,0 60,20 | 0,27 60,20"
+    assert solved("box size=200,100\n  grid cell=60,20 gap=5,7 corner=3$FOUR") == "130,27 60,20 | 65,27 60,20 | 0,27 60,20 | 130,0 60,20"
+    assert solved("box size=200,100\n  grid cell=60,20 gap=5,7 cells=2 align=2,2$FOUR") == "75,53 60,20 | 140,53 60,20 | 75,80 60,20 | 140,80 60,20"
+    assert solved("box size=125,100\n  grid cell=60,20 gap=5,7$FOUR") == "0,0 60,20 | 65,0 60,20 | 0,27 60,20 | 65,27 60,20"
+}
+
+test "a box as large as what is in it" {
+    assert solved("box size=600,600\n  box size=10,10 auto=3\n    box size=30,40 at=5,6") == "0,0 35,46 | 5,6 30,40"
+    assert solved("box size=600,600\n  box size=10,10 auto=2\n    padding size=0,3,0,4,0,5,0,6\n    list gap=0,5\n    box size=1,0,0,20\n    box size=50,5") == "0,0 10,41 | 3,5 3,20 | 3,30 50,5"
+    assert solved("box size=600,600\n  box auto=3\n    box auto=3 at=3,3\n      box size=30,40") == "0,0 33,43 | 3,3 30,40 | 3,3 30,40"
+    // A share of a side that grows, as Studio has it: worked out twice, and then left.
+    assert solved("box size=600,600\n  box size=10,10 auto=1\n    box size=0.5,20,0,20") == "0,0 32.5,10 | 0,0 32.5,20"
+    assert solved("box size=600,600\n  box size=10,10 auto=1\n    limit size=0,0,25,25\n    box size=30,20") == "0,0 30,10 | 0,0 30,20"
+    assert solved("box size=600,600\n  box size=10,10 auto=1\n    padding size=0.1,0,0,0,0.1,0,0,0\n    box size=30,40") == "0,0 30,10 | 3,1 30,40"
+    assert solved("box size=600,600\n  box size=10,10 auto=3\n    limit size=60,60,1e9,1e9\n    aspect size=2,0,0\n    box size=30,20") == "0,0 60,60 | 0,0 30,20"
+}
+
+test "a scrolling frame" {
+    assert solved("box size=200,100\n  scroll size=100,100 canvas=0,300 scrolled=0,50\n    box size=1,0,0.5,0") == "0,0 100,100 | 0,-50 100,150"
+    assert solved("box size=200,100\n  scroll size=100,100 canvas=0,300 scrolled=0,500 inset=1\n    box size=1,0,0.5,0") == "0,0 100,100 | 0,-200 88,150"
+    let s = Scene.new()
+    let f = Fonts { all: [], missing: [] }
+    assert s.take(told("box size=200,100\n  scroll size=100,100 autocanvas=2\n    list\n    box size=1,0,0,80\n    box size=1,0,0,80"))
+    s.solve(mut f)
+    assert s.found[2].canvas.h == 160.0 && s.found[2].canvas.w == 100.0 && s.found[2].window.w == 88.0 && s.found[3].content.h == 160.0
+}
+
+test "an object in no screen" {
+    let s = Scene.new()
+    let f = Fonts { all: [], missing: [] }
+    // The object 2 stands in nothing, and 3 in it.
+    let more: Vec<u8> = told("box size=200,100")
+    head(mut more, 1, BOX.to_u64(), 0, 2)
+    numbers(mut more, 2, SIZE, [0.5, 10.0, 0.0, 20.0, 0.0, 7.0, 0.0, 7.0])
+    head(mut more, 1, BOX.to_u64(), 0, 3)
+    numbers(mut more, 3, SIZE, [1.0, 0.0, 1.0, 0.0, 0.0, 3.0, 0.0, 3.0])
+    head(mut more, 4, 0, 0, 3)
+    put_u32(mut more, 2)
+    assert s.take(more)
+    s.solve(mut f)
+    // Nor does it grow with what it holds.
+    let grows: Vec<u8> = []
+    numbers(mut grows, 2, AUTOMATIC_SIZE, [3.0])
+    head(mut grows, 1, BOX.to_u64(), 0, 4)
+    numbers(mut grows, 4, SIZE, [0.0, 90.0, 0.0, 90.0])
+    numbers(mut grows, 4, VISIBLE, [1.0])
+    head(mut grows, 4, 0, 0, 4)
+    put_u32(mut grows, 2)
+    assert s.take(grows)
+    s.solve(mut f)
+    let (a, b) = (s.found[2].place, s.found[3].place)
+    assert a.x == 0.0 && a.w == 10.0 && a.h == 20.0 && b.x == 3.0 && b.w == 10.0
+}
+
+test "a scrolling frame that grows around a share of itself is not known" {
+    assert solved("box size=200,100\n  scroll size=0,50 auto=1\n    box size=1,0,0,9").contains("?5")
+    assert solved("box size=200,100\n  scroll size=0,50 auto=1\n    box size=30,9") == "0,0 30,50 | 0,0 30,9"
+}
+
+test "numbers that no interface has end, and stay numbers" {
+    let deep = "box size=100,100"
+    let inset = "\n  "
+    for _ in 0..27 {
+        deep.push("${inset}box size=1e12,5,1e12,5 auto=3${inset}  scale size=1e12")
+        inset.push("  ")
+    }
+    deep.push("${inset}grid cell=1e12,5,1e12,5 gap=5,7${inset}box size=10,10${inset}box size=10,10")
+    let all = solved(deep)
+    assert !all.contains("nan") && !all.contains("inf") && !all.contains("NaN")
+    provide { std.sys.Host } {
+        let f = fonts("GothamSSm")?
+        assert measured(mut f, "  box size=1,1\n    scale size=1e9\n    text size=1,100 scaled=1 words=WW\n      scale size=1e9").len > 0
+    }
+}
+
+test "a frame is as large as it is whatever its canvas is" {
+    let s = Scene.new()
+    let f = Fonts { all: [], missing: [] }
+    assert s.take(told("box size=200,100\n  scroll size=100,100 autocanvas=2\n    text auto=2 words=x"))
+    s.solve(mut f)
+    assert s.found[2].doubt.why == SURE && s.found[2].text_doubt.why == NO_FONT && s.found[3].doubt.why == NO_FONT
+}
+
+test "a layout that is not known, and changes that are wrong" {
+    assert solved("box size=200,100\n  strange\n  box size=10,10") == "0,0 0,0 ?4"
+    let s = Scene.new()
+    assert !s.take([1, 1, 0, 0, 5, 0, 0, 0])
+    assert !s.take([9, 0, 0, 0, 0, 0, 0, 0])
+    assert !s.take([1, 1, 0])
+    assert s.take([1, 1, 0, 0, 0, 0, 0, 0]) && !s.take([2, 0, 9, 0, 0, 0, 0, 0]) && !s.take([4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+}
+
+test "an object can move, go and be used again" {
+    let s = Scene.new()
+    let f = Fonts { all: [], missing: [] }
+    assert s.take(told("box size=200,100\n  box size=0.5,0,0.5,0\n    box size=0.5,0,0.5,0"))
+    s.solve(mut f)
+    assert s.found[3].place.w == 50.0
+    let more: Vec<u8> = []
+    head(mut more, 4, 0, 0, 3)
+    put_u32(mut more, 1)
+    head(mut more, 5, 0, 0, 2)
+    assert s.take(more)
+    s.solve(mut f)
+    assert s.found[3].place.w == 100.0 && s.kids[1].len() == 1
+    let answers: Vec<u8> = std.Vec.filled(s.answer_size(), 0)
+    s.answer(mut answers)
+    assert std.f64.from_bits(std.bytes.load_u64_le(answers, (3 * ANSWER + 2) * 8)) == 100.0
+}
+
+test "the size of a text" {
+    provide { std.sys.Host } {
+        let f = fonts("GothamSSm")?
+        assert measured(mut f, "  text size=100,40 words=") == "0,16 in 100,40"
+        assert measured(mut f, "  text auto=3 words=Boutique") == "66,16 in 66,16"
+        assert measured(mut f, "  text size=66,16 words=Boutique") == "66,16 in 66,16"
+        assert measured(mut f, "  text size=50,16 words=Boutique") == "66,16 in 50,16 no"
+        assert measured(mut f, "  text size=100,99 height=1.2 words=ab|c|d") == "18,54.4 in 100,99"
+        assert measured(mut f, "  text size=100,99 words=猫") == "0,16 in 100,99 ?2" || measured(mut f, "  text size=100,99 words=猫").ends_with("?2")
+        assert measured(mut f, "  text size=100,99 font=800 words=a").ends_with("?1")
+        assert f.missing.len() == 1 && f.missing[0].weight == 800.0
+    }
+}
+
+test "a text that wraps, is cut or scaled" {
+    provide { std.sys.Host } {
+        let f = fonts("GothamSSm")?
+        let tall = measured(mut f, "  text size=120,0 auto=2 wrapped=1 words=Un_chat_te_suit_partout_et_ramasse")
+        assert tall == "103,48 in 120,48"
+        assert measured(mut f, "  text size=120,20 wrapped=1 words=Un_chat_te_suit_partout_et_ramasse").ends_with(",16 in 120,20 no")
+        assert measured(mut f, "  text size=8,20 cut=1 words=Félix") == "0,16 in 8,20 no"
+        assert measured(mut f, "  text size=100,20 cut=2 words=Félix_le_Grand_Dévoreur").ends_with(",16 in 100,20 no")
+        assert measured(mut f, "  text size=300,20 scaled=1 words=Boutique").contains(",20 in 300,20")
+        assert measured(mut f, "  text size=300,90 scaled=1 words=Boutique\n    textlimit pad=1,20").contains(",20 in 300,90")
+        // So large that not each size is tried.
+        assert measured(mut f, "  text size=100,100 scaled=1 words=A|A\n    scale size=200").contains(",20000 in 20000,20000")
+    }
+}
+
+/// Boxes in boxes that all grow with what is in them, and a list of many.
+test "deep and wide interfaces do not take long" {
+    let deep = "box size=600,600"
+    let inset = "\n  "
+    for _ in 0..60 {
+        deep.push("${inset}box auto=3${inset}  list")
+        inset.push("  ")
+    }
+    deep.push("${inset}box size=10,10")
+    assert solved(deep).ends_with("0,0 10,10 | 0,0 10,10")
+    let wide = "box size=600,600\n  list"
+    for k in 0..2000 { wide.push("\n  box size=1,0,0,10 order=${2000 - k}") }
+    assert solved(wide).ends_with("0,0 600,10")
+}

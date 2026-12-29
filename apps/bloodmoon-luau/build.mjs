@@ -1,6 +1,6 @@
 // node apps/bloodmoon-luau/build.mjs [OUT]
 //
-// Compiles Luau, `shim.cpp` and the files of `packages/testing/luau` into one library in `apps/bloodmoon-luau/lib`, which `blood build` and
+// Compiles Luau, `shim.cpp`, the files of `packages/testing/luau` and the fonts of `packages/layout` into one library in `apps/bloodmoon-luau/lib`, which `blood build` and
 // `blood test` in this folder link; with OUT also builds the program `bloodmoon-luau`, as OUT. What did not change is
 // not compiled again, so `apps/bloodmoon-luau/lib` is worth keeping between two runs on a build machine.
 //
@@ -85,7 +85,57 @@ extern "C" size_t bm_luau_file(unsigned number, char* out, size_t room)
 `;
 if (!fs.existsSync(texts) || fs.readFileSync(texts, "utf8") !== text) fs.writeFileSync(texts, text);
 
-const sources = [...PARTS.flatMap(p => files(path.join(here, "luau", p, "src"))).filter(f => f.endsWith(".cpp")), path.join(here, "shim.cpp"), texts];
+
+// `packages/layout` itself becomes a part of the program's own source. A dependency would make this folder a member of the workspace at
+// the top, and then Bloodmoon's own build and tests would want Luau.
+const layout = path.join(here, "src/layout");
+const from = path.join(here, "../../packages/layout/src");
+const wanted = fs.readdirSync(from).filter(f => f.endsWith(".blood") && !f.endsWith("_tests.blood"));
+fs.mkdirSync(layout, { recursive: true });
+for (const f of fs.readdirSync(layout)) if (!wanted.includes(f)) fs.rmSync(path.join(layout, f));
+for (const f of wanted) {
+	const text = fs.readFileSync(path.join(from, f), "utf8");
+	const copy = path.join(layout, f);
+	if (!fs.existsSync(copy) || fs.readFileSync(copy, "utf8") !== text) fs.writeFileSync(copy, text);
+}
+
+// The fonts of `packages/layout/fonts`, for `bm_font`, as numbers: a literal of that size takes a compiler long to read as text.
+const fontFolder = path.join(here, "../../packages/layout/fonts");
+const faces = fs.readFileSync(path.join(fontFolder, "list.txt"), "utf8").trim().split(/\r?\n/).map(line => line.split(" "));
+const fontText = `// Made by apps/bloodmoon-luau/build.mjs from packages/layout/fonts.
+#include <cstddef>
+#include <cstring>
+
+${faces.map(([, , file], i) => {
+	const bytes = fs.readFileSync(path.join(fontFolder, file));
+	const words = [];
+	for (let at = 0; at < bytes.length; at += 8) {
+		const part = Buffer.alloc(8);
+		bytes.copy(part, 0, at, at + 8);
+		words.push(`0x${part.readBigUInt64LE().toString(16)}`);
+	}
+	return `// ${file}\nstatic const unsigned long long font${i}[] = {${words.join(",")}};`;
+}).join("\n")}
+
+const unsigned char* bm_font(const char* name, size_t name_size, size_t* size)
+{
+    static const struct { const char* name; const void* data; size_t size; } all[] = {
+${faces.map(([family, weight, file], i) => `        {"${family} ${weight}", font${i}, ${fs.statSync(path.join(fontFolder, file)).size}},`).join("\n")}
+    };
+    for (const auto& one : all)
+    {
+        if (strlen(one.name) != name_size || memcmp(one.name, name, name_size) != 0)
+            continue;
+        *size = one.size;
+        return static_cast<const unsigned char*>(one.data);
+    }
+    return nullptr;
+}
+`;
+const fonts = path.join(lib, "fonts.cpp");
+if (!fs.existsSync(fonts) || fs.readFileSync(fonts, "utf8") !== fontText) fs.writeFileSync(fonts, fontText);
+
+const sources = [...PARTS.flatMap(p => files(path.join(here, "luau", p, "src"))).filter(f => f.endsWith(".cpp")), path.join(here, "shim.cpp"), texts, fonts];
 // An object is named after all that it is made of. The headers change only with the version of Luau.
 const digest = parts => parts.reduce((h, p) => h.update(p).update("\0"), createHash("sha256")).digest("hex").slice(0, 32);
 const common = digest([ask("--version"), ...flags, ...files(path.join(here, "luau")).filter(f => f.endsWith(".h")).map(f => fs.readFileSync(f))]);

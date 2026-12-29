@@ -1,0 +1,347 @@
+namespace layout
+
+/// Without an end: for a side that grows with what is in it.
+priv const ENDLESS: f64 = 1e9
+
+/// Turns what stands in a turned object: its middle as if nothing were turned, and where that middle is.
+@derive(Copy)
+priv struct Turn { angle: f64 = 0.0, x: f64 = 0.0, y: f64 = 0.0, to_x: f64 = 0.0, to_y: f64 = 0.0 }
+
+@derive(Copy)
+priv struct Pads { l: f64 = 0.0, r: f64 = 0.0, t: f64 = 0.0, b: f64 = 0.0 }
+
+priv fn or(a: Doubt, b: Doubt) -> Doubt { if a.why != SURE { a } else { b } }
+
+/// Works out all places and sizes. A font that is not there is in `f.missing` afterwards, and what it was for is in doubt.
+pub fn Scene.solve(mut s: Scene, mut f: Fonts) {
+    s.turn += 1
+    // A screen has its own place wherever it stands, also in another one.
+    for i in 0..s.kinds.len() { if s.above[i] == NOBODY || s.kinds[i] == ROOT { s.solve_top(mut f, i) } }
+}
+
+priv fn Scene.solve_top(mut s: Scene, mut f: Fonts, i: u64) {
+    if s.kinds[i] == ROOT {
+        s.is_loose = false
+        let at = Rect { x: s.at(i, SIZE), y: s.at(i, SIZE + 1), w: s.at(i, SIZE + 2), h: s.at(i, SIZE + 3) }
+        let size = Size { w: at.w, h: at.h }
+        s.found[i] = Found { place: at }
+        s.place_inside(mut f, i, at, size, s.scale_of(i, 1.0), Turn {}, Doubt {}, size)
+        return
+    }
+    if is_gui(s.kinds[i]) {
+        // Outside a screen an object has the size of its offsets, stands at 0, and no text is measured.
+        s.is_loose = true
+        let it = s.size(mut f, i, Size {}, 1.0, Size {})
+        s.place(mut f, i, Rect { x: 0.0, y: 0.0, w: it.size.w, h: it.size.h }, it.inner, 1.0, Turn {}, it.doubt, Size {}, false)
+        return
+    }
+    if s.kinds[i] == OTHER { for k in s.kids[i].clone() { if s.kinds[k.to_u64()] != ROOT { s.solve_top(mut f, k.to_u64()) } } }
+}
+
+fn Scene.scale_of(s: Scene, i: u64, above: f64) -> f64 {
+    let .Some(k) = s.part(i, SCALING) else { return above }
+    finite(above * s.at(k, SCALE))
+}
+
+/// What the border and the padding of an object take from each side.
+priv fn Scene.pads(s: Scene, i: u64, of: Size, scale: f64) -> Pads {
+    let edge = if s.kinds[i] == ROOT || s.at(i, BORDER_MODE) == 0.0 { 0.0 } else { s.at(i, BORDER) * scale * s.at(i, BORDER_MODE) / 2.0 }
+    let .Some(p) = s.part(i, PADDING) else { return Pads { l: edge, r: edge, t: edge, b: edge } }
+    Pads {
+        l: edge + s.udim(p, PADDING_LEFT, of.w, scale), r: edge + s.udim(p, PADDING_RIGHT, of.w, scale)
+        t: edge + s.udim(p, PADDING_TOP, of.h, scale), b: edge + s.udim(p, PADDING_BOTTOM, of.h, scale)
+    }
+}
+
+/// Where the children of an object of this size have their room. A padding that is larger than the object turns the room around.
+priv fn room_in(p: Pads, of: Size) -> Rect {
+    let w = of.w - p.l - p.r
+    let h = of.h - p.t - p.b
+    let x = if w < 0.0 && of.w >= 0.0 { p.l + w } else { p.l }
+    let y = if h < 0.0 && of.h >= 0.0 { p.t + h } else { p.t }
+    Rect { x, y, w: if of.w >= 0.0 { w.abs() } else { 0.0 }, h: if of.h >= 0.0 { h.abs() } else { 0.0 } }
+}
+
+/// How far a child may grow with AutomaticSize: to the room of its parent, or, where that grows too, as far as that may.
+priv fn Scene.most_in(s: Scene, i: u64, p: Pads, room: Rect, most: Size) -> Size {
+    let auto = if is_gui(s.kinds[i]) { s.at(i, AUTOMATIC_SIZE) } else { 0.0 }
+    Size {
+        w: if auto == 1.0 || auto == 3.0 { std.num.max(0.0, most.w - p.l - p.r) } else { room.w }
+        h: if auto >= 2.0 { std.num.max(0.0, most.h - p.t - p.b) } else { room.h }
+    }
+}
+
+/// Where an object of this size stands in its box by its own `Position` and `AnchorPoint`.
+fn Scene.stand(s: Scene, i: u64, box: Rect, size: Size, scale: f64) -> Rect {
+    Rect {
+        x: box.x + s.udim(i, POSITION, box.w, scale) - share(s.at(i, ANCHOR)) * size.w
+        y: box.y + s.udim(i, POSITION + 2, box.h, scale) - share(s.at(i, ANCHOR + 1)) * size.h
+        w: size.w, h: size.h
+    }
+}
+
+priv fn share(v: f64) -> f64 { std.num.max(0.0, std.num.min(1.0, v)) }
+
+/// The size of an object. `most` is how far it may grow for a text, or for children that take a share of it.
+fn Scene.size(mut s: Scene, mut f: Fonts, i: u64, room: Size, above: f64, most: Size) -> Sized {
+    // Without a share of its parent an object is as large in every parent, and is asked for with many.
+    let needs = s.at(i, SIZE) != 0.0 || s.at(i, SIZE + 2) != 0.0 || s.part(i, ASPECT).is_some()
+    let asked = if needs { room } else { Size {} }
+    let far = if s.at(i, AUTOMATIC_SIZE) != 0.0 { most } else { Size {} }
+    for known in [s.measured[i].a, s.measured[i].b] {
+        if known.turn == s.turn && known.room.w == asked.w && known.room.h == asked.h && known.scale == above && known.most.w == far.w && known.most.h == far.h { return known.sized }
+    }
+    let sized = s.work_out(mut f, i, asked, above, far)
+    s.measured[i] = Measured { a: Answer { turn: s.turn, room: asked, scale: above, most: far, sized }, b: s.measured[i].a }
+    sized
+}
+
+priv fn Scene.work_out(mut s: Scene, mut f: Fonts, i: u64, room: Size, above: f64, most: Size) -> Sized {
+    let scale = s.scale_of(i, above)
+    let own = if above == 0.0 { 1.0 } else { finite(scale / above) }
+    let kind = s.at(i, SIZE_CONSTRAINT)
+    let rw = if kind == 2.0 { room.h } else { room.w }
+    let rh = if kind == 1.0 { room.w } else { room.h }
+    let size = Size { w: finite(s.at(i, SIZE) * rw * own + s.at(i, SIZE + 1) * scale), h: finite(s.at(i, SIZE + 2) * rh * own + s.at(i, SIZE + 3) * scale) }
+    // Outside a screen nothing grows with what it holds.
+    if s.at(i, AUTOMATIC_SIZE) != 0.0 && !s.is_loose { return s.grown(mut f, i, s.held(i, size, scale), scale, s.at(i, AUTOMATIC_SIZE), most) }
+    let held = s.limited(i, size, room, scale)
+    held = Size { w: finite(held.w), h: finite(held.h) }
+    Sized { size: held, inner: held }
+}
+
+/// What UISizeConstraint leaves of a size. One whose least is over its most does nothing.
+priv fn Scene.held(s: Scene, i: u64, of: Size, scale: f64) -> Size {
+    let .Some(k) = s.part(i, SIZE_LIMIT) else { return of }
+    if s.at(k, LEAST) > s.at(k, MOST) || s.at(k, LEAST + 1) > s.at(k, MOST + 1) { return of }
+    Size {
+        w: std.num.max(s.at(k, LEAST) * scale, std.num.min(of.w, s.at(k, MOST) * scale))
+        h: std.num.max(s.at(k, LEAST + 1) * scale, std.num.min(of.h, s.at(k, MOST + 1) * scale))
+    }
+}
+
+/// What UISizeConstraint and UIAspectRatioConstraint leave of a size.
+fn Scene.limited(s: Scene, i: u64, of: Size, room: Size, scale: f64) -> Size {
+    let size = s.held(i, of, scale)
+    let .Some(k) = s.part(i, ASPECT) else { return size }
+    let ratio = s.at(k, ASPECT_RATIO)
+    if ratio <= 0.0 { return size }
+    if s.at(k, ASPECT_TYPE) == 0.0 { return within(size, ratio) }
+    let by_side = if s.at(k, DOMINANT_AXIS) == 0.0 { Size { w: size.w, h: size.w / ratio } } else { Size { w: size.h * ratio, h: size.h } }
+    if by_side.w <= room.w && by_side.h <= room.h { by_side } else { within(room, ratio) }
+}
+
+/// The largest of this shape in a box.
+priv fn within(box: Size, ratio: f64) -> Size {
+    if box.w / ratio <= box.h { Size { w: box.w, h: box.w / ratio } } else { Size { w: box.h * ratio, h: box.h } }
+}
+
+/// A size with AutomaticSize: at least what it was, and as large as what is in it. No constraint holds that back.
+///
+/// As measured in Studio, Roblox goes over the children twice. The first time they take their share of the size from before, and the
+/// scale of a position does not count; the second time all of it is of what came out. There it stops, though the object may have grown
+/// again, and so the children stand as in the size of the first time.
+fn Scene.grown(mut s: Scene, mut f: Fonts, i: u64, from: Size, scale: f64, auto: f64, most: Size) -> Sized {
+    let wide = auto != 2.0
+    let high = auto != 1.0
+    let (first, d) = s.content(mut f, i, from, scale, wide, high, most, true)
+    let inner = Size { w: if wide { std.num.max(from.w, first.w) } else { from.w }, h: if high { std.num.max(from.h, first.h) } else { from.h } }
+    inner = Size { w: finite(inner.w), h: finite(inner.h) }
+    let (all, more) = s.content(mut f, i, inner, scale, wide, high, most, false)
+    let is_grid = s.layout_of(i) is .Some(k) && s.kinds[k] == GRID
+    let size = if is_grid { inner } else { Size { w: if wide { std.num.max(from.w, all.w) } else { from.w }, h: if high { std.num.max(from.h, all.h) } else { from.h } } }
+    let doubt = or(d, more)
+    // A ScrollingFrame without a size of its own, around children that take a share of it, does not stay at nothing in Roblox. How large it
+    // gets was not measured.
+    if s.kinds[i] == SCROLL {
+        for one in s.inside(i) {
+            if s.is(one, VISIBLE) && ((wide && size.w == 0.0 && s.at(one, SIZE) != 0.0) || (high && size.h == 0.0 && s.at(one, SIZE + 2) != 0.0)) { doubt = or(doubt, Doubt { why: CIRCLE, whose: i.to_u32() }) }
+        }
+    }
+    Sized { size: Size { w: finite(size.w), h: finite(size.h) }, inner, doubt }
+}
+
+/// The room that a text has. On a side that grows it is that of the parent, or what a constraint leaves of it.
+priv fn Scene.text_room(s: Scene, i: u64, of: Size, scale: f64, most: Size) -> Size {
+    let auto = s.at(i, AUTOMATIC_SIZE)
+    let whole = Size { w: if auto == 1.0 || auto == 3.0 { most.w } else { of.w }, h: if auto >= 2.0 { most.h } else { of.h } }
+    if auto != 0.0 && s.part(i, SIZE_LIMIT) is .Some(k) {
+        if auto != 2.0 { whole.w = std.num.min(whole.w, s.at(k, MOST) * scale) }
+        if auto != 1.0 { whole.h = std.num.min(whole.h, s.at(k, MOST + 1) * scale) }
+    }
+    let p = s.pads(i, of, scale)
+    Size { w: std.num.max(0.0, whole.w - p.l - p.r), h: std.num.max(0.0, whole.h - p.t - p.b) }
+}
+
+/// How large that is which an object of this size holds, with its padding. `is_first`: see `grown`.
+priv fn Scene.content(mut s: Scene, mut f: Fonts, i: u64, size: Size, scale: f64, wide: bool, high: bool, most: Size, is_first: bool) -> (Size, Doubt) {
+    let p = s.pads(i, size, scale)
+    let room = room_in(p, size)
+    let far = Size { w: if wide { std.num.max(0.0, most.w - p.l - p.r) } else { room.w }, h: if high { std.num.max(0.0, most.h - p.t - p.b) } else { room.h } }
+    let out = Size {}
+    let doubt = Doubt {}
+    if s.kinds[i] == TEXT {
+        let (laid, d) = s.laid(mut f, i, s.text_room(i, size, scale, most), scale)
+        out = laid.bounds
+        doubt = d
+    }
+    let all = s.inside(i)
+    if s.layout_of(i) is .Some(k) {
+        let order = s.sorted(k, all)
+        let laid = s.arranged(mut f, k, order, Rect { x: 0.0, y: 0.0, w: room.w, h: room.h }, Size { w: room.w, h: room.h }, scale, wide, high, far)
+        out = Size { w: std.num.max(out.w, laid.content.w), h: std.num.max(out.h, laid.content.h) }
+        doubt = or(doubt, laid.doubt)
+    } else {
+        for one in all {
+            if !s.is(one, VISIBLE) { continue }
+            let kid = s.size(mut f, one, Size { w: room.w, h: room.h }, scale, far)
+            let box = Rect { x: 0.0, y: 0.0, w: if is_first && wide { 0.0 } else { room.w }, h: if is_first && high { 0.0 } else { room.h } }
+            let at = s.stand(one, box, kid.size, scale)
+            out = Size { w: std.num.max(out.w, at.x + at.w), h: std.num.max(out.h, at.y + at.h) }
+            doubt = or(doubt, kid.doubt)
+        }
+    }
+    // On a side that grows only the offsets of the padding come to it.
+    let own = s.pads(i, Size { w: if wide { 0.0 } else { size.w }, h: if high { 0.0 } else { size.h } }, scale)
+    (Size { w: out.w + own.l + own.r, h: out.h + own.t + own.b }, doubt)
+}
+
+/// A text in its box, in pixels of the screen.
+pub fn Scene.laid(mut s: Scene, mut f: Fonts, i: u64, box: Size, scale: f64) -> (Laid, Doubt) {
+    let me = i.to_u32()
+    if s.is_loose { return (Laid { letters: [], lines: [], size: 0.0, bounds: Size {}, fits: true }, Doubt {}) }
+    let nothing = Laid { letters: [], lines: [], size: 0.0, bounds: Size {}, fits: true }
+    // Roblox's old Arial is Arimo, half as large again as its size says; and its Gotham is Montserrat.
+    let is_old = s.families[i] == "LegacyArial"
+    let more = scale * (if is_old { 1.5 } else { 1.0 })
+    let family = if is_old { "Arimo" } else if s.families[i] == "Montserrat" { "GothamSSm" } else { s.families[i].clone() }
+    let .Some(k) = f.find(family, s.at(i, FONT_WEIGHT), s.is(i, FONT_STYLE)) else { return (nothing, Doubt { why: NO_FONT, whose: me }) }
+    let words = s.words[i].clone()
+    let doubt = Doubt {}
+    if s.is(i, RICH_TEXT) && (words.contains("<") || words.contains("&")) { doubt = Doubt { why: RICH, whose: me } }
+    else if f.all[k].lacks(letters_of(words)) != 0 { doubt = Doubt { why: NO_LETTER, whose: me } }
+    let least: f64 = 1.0
+    let most: f64 = 100.0
+    if s.part(i, TEXT_LIMIT) is .Some(limit) {
+        least = std.num.max(1.0, s.at(limit, LEAST_TEXT))
+        most = std.num.max(least, std.num.min(100.0, s.at(limit, MOST_TEXT)))
+    }
+    let wraps = s.is(i, TEXT_WRAPPED) || s.is(i, TEXT_SCALED)
+    let height = s.at(i, LINE_HEIGHT)
+    let size = if s.is(i, TEXT_SCALED) {
+        f.all[k].scaled(words, box, height, std.num.max(1.0, (least * more).floor()), std.num.max(1.0, (most * more).floor()))
+    } else { std.num.max(1.0, (std.num.max(least, std.num.min(most, s.at(i, TEXT_SIZE))) * more).floor()) }
+    (f.all[k].lay(Wanted { words: move words, size, room: box, wraps, is_low: box.h < ENDLESS, truncate: s.at(i, TEXT_TRUNCATE), line_height: height }), doubt)
+}
+
+/// Puts an object where it is, and then all that is in it. `at` is as if nothing were turned. What a list or a grid places (`is_laid`) is not
+/// turned by itself.
+priv fn Scene.place(mut s: Scene, mut f: Fonts, i: u64, at: Rect, inner: Size, above: f64, turn: Turn, doubt: Doubt, most: Size, is_laid: bool) {
+    let scale = s.scale_of(i, above)
+    let x = at.x + at.w / 2.0
+    let y = at.y + at.h / 2.0
+    let now = Turn { angle: turn.angle + (if is_laid { 0.0 } else { s.at(i, ROTATION) }), x, y, to_x: x, to_y: y }
+    let shown = at
+    if turn.angle != 0.0 || turn.x != turn.to_x || turn.y != turn.to_y {
+        let by = turn.angle * 3.141592653589793 / 180.0
+        let dx = x - turn.x
+        let dy = y - turn.y
+        now.to_x = turn.to_x + dx * by.cos() - dy * by.sin()
+        now.to_y = turn.to_y + dx * by.sin() + dy * by.cos()
+        shown.x = now.to_x - at.w / 2.0
+        shown.y = now.to_y - at.h / 2.0
+    }
+    s.found[i] = Found { place: shown, rotation: now.angle, scale, doubt }
+    s.place_inside(mut f, i, at, inner, scale, now, doubt, most)
+}
+
+priv fn Scene.place_inside(mut s: Scene, mut f: Fonts, i: u64, at: Rect, inner: Size, scale: f64, turn: Turn, given: Doubt, most: Size) {
+    let doubt = given
+    let layout = s.layout_of(i)
+    // A list and a grid have the room of the object as it is, all else that of `inner`.
+    let of = if layout.is_some() { Size { w: at.w, h: at.h } } else { inner }
+    let p = s.pads(i, of, scale)
+    let room = room_in(p, of)
+    if s.kinds[i] == TEXT {
+        let (laid, d) = s.laid(mut f, i, s.text_room(i, Size { w: at.w, h: at.h }, scale, most), scale)
+        s.found[i].text = laid.bounds
+        s.found[i].fits = laid.fits
+        s.found[i].text_doubt = or(doubt, d)
+    }
+    let box = Rect { x: at.x + room.x, y: at.y + room.y, w: room.w, h: room.h }
+    if s.kinds[i] == SCROLL {
+        let (canvas, d) = s.canvas(mut f, i, at, scale)
+        doubt = or(doubt, d)
+        // The frame itself is as large as it is, whatever its canvas is.
+        s.found[i].text_doubt = doubt
+        let window = s.found[i].window
+        box.w = std.num.max(0.0, canvas.w - p.l - p.r)
+        box.h = std.num.max(0.0, canvas.h - p.t - p.b)
+        // Where the bar of the other side covers something, but this side has no bar, nothing scrolls.
+        let whole = s.found[i].canvas
+        if whole.w > at.w || window.h < at.h { box.x -= std.num.max(0.0, std.num.min(s.at(i, CANVAS_POSITION), whole.w - window.w)) }
+        if whole.h > at.h || window.w < at.w { box.y -= std.num.max(0.0, std.num.min(s.at(i, CANVAS_POSITION + 1), whole.h - window.h)) }
+    }
+    let far = s.most_in(i, p, box, most)
+    let all = s.inside(i)
+    if layout is .Some(k) {
+        let order = s.sorted(k, all)
+        let laid = s.arranged(mut f, k, order, box, Size { w: room_in(s.pads(i, inner, scale), inner).w, h: room_in(s.pads(i, inner, scale), inner).h }, scale, false, false, far)
+        doubt = or(doubt, laid.doubt)
+        s.found[k].content = laid.content
+        s.found[k].doubt = doubt
+        for a in 0..order.len() { s.place(mut f, order[a], laid.places[a], laid.inners[a], scale, turn, doubt, far, true) }
+    }
+    for one in all {
+        if layout.is_some() && s.is(one, VISIBLE) { continue }
+        let it = s.size(mut f, one, Size { w: box.w, h: box.h }, scale, far)
+        s.place(mut f, one, s.stand(one, box, it.size, scale), it.inner, scale, turn, or(doubt, it.doubt), far, false)
+    }
+}
+
+/// Works out the canvas and the window of a ScrollingFrame, and gives what a share of its children is a share of.
+priv fn Scene.canvas(mut s: Scene, mut f: Fonts, i: u64, at: Rect, scale: f64) -> (Size, Doubt) {
+    let doubt = Doubt {}
+    let auto = s.at(i, AUTOMATIC_CANVAS)
+    let wide = auto == 1.0 || auto == 3.0
+    let high = auto == 2.0 || auto == 3.0
+    let bar = if s.is(i, SCROLLING) { s.at(i, BAR) * scale } else { 0.0 }
+    if auto != 0.0 { doubt = s.canvas_doubt(i, wide, high) }
+    // A bar that takes room makes the other one needed sooner, so this is done twice.
+    let right = if s.at(i, VERTICAL_INSET) == 2.0 { bar } else { 0.0 }
+    let below = if s.at(i, HORIZONTAL_INSET) == 2.0 { bar } else { 0.0 }
+    let canvas = Size {}
+    let share = Size {}
+    for _ in 0..2 {
+        let base = Size { w: std.num.max(0.0, at.w - right), h: std.num.max(0.0, at.h - below) }
+        canvas = Size { w: std.num.max(base.w, s.udim(i, CANVAS_SIZE, at.w, scale)), h: std.num.max(base.h, s.udim(i, CANVAS_SIZE + 2, at.h, scale)) }
+        share = Size { w: if wide { base.w } else { canvas.w }, h: if high { base.h } else { canvas.h } }
+        if auto != 0.0 {
+            let (all, d) = s.content(mut f, i, share, scale, wide, high, base, false)
+            doubt = or(doubt, d)
+            if wide { canvas.w = std.num.max(canvas.w, all.w) }
+            if high { canvas.h = std.num.max(canvas.h, all.h) }
+        }
+        if s.at(i, VERTICAL_INSET) == 1.0 && canvas.h > base.h { right = bar }
+        if s.at(i, HORIZONTAL_INSET) == 1.0 && canvas.w > base.w { below = bar }
+    }
+    s.found[i].canvas = canvas
+    // The bar of one side covers something of the other, which then has to scroll too, but only where the canvas grows by itself.
+    let tall = canvas.h > at.h
+    let long = canvas.w > at.w || (wide && tall && canvas.w > at.w - bar)
+    if !tall && high && long && canvas.h > at.h - bar { tall = true }
+    s.found[i].window = Size { w: at.w - (if tall { bar } else { 0.0 }), h: at.h - (if long { bar } else { 0.0 }) }
+    (share, doubt)
+}
+
+/// A canvas that grows, with a padding on that side and children that take a share of it, or with a place that is a share: not measured, or odd.
+priv fn Scene.canvas_doubt(s: Scene, i: u64, wide: bool, high: bool) -> Doubt {
+    let has = s.part(i, PADDING).is_some()
+    for one in s.inside(i) {
+        if !s.is(one, VISIBLE) { continue }
+        if (wide && (s.at(one, POSITION) != 0.0 || (has && s.at(one, SIZE) != 0.0))) || (high && (s.at(one, POSITION + 2) != 0.0 || (has && s.at(one, SIZE + 2) != 0.0))) {
+            return Doubt { why: CIRCLE, whose: i.to_u32() }
+        }
+    }
+    Doubt {}
+}

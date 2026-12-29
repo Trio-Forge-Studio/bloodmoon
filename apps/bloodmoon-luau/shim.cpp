@@ -1,9 +1,10 @@
 // Luau behind functions that neither throw nor jump: Luau raises its errors as C++ exceptions, and each
-// starts and ends in this file. Blood calls these functions, and nothing here calls Blood.
+// starts and ends in this file. Blood calls these functions, and only `host.layout` and `host.solve` call Blood.
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,8 +13,22 @@
 #include <string>
 #include <vector>
 
+// The functions of `src/layout.blood`, which never throw and never call Luau. Blood's `[u8]` is a pointer and a size, and what
+// they answer is below 0 when they could not do it.
+struct Layout
+{
+    uint64_t state = 0;
+    int64_t (*make)(uint64_t) = nullptr;
+    int64_t (*drop)(uint64_t, uint64_t) = nullptr;
+    int64_t (*solve)(uint64_t, uint64_t, const uint8_t*, size_t) = nullptr;
+    int64_t (*answer)(uint64_t, uint64_t, uint8_t*, size_t) = nullptr;
+    int64_t (*missing)(uint64_t, uint8_t*, size_t) = nullptr;
+    int64_t (*font)(uint64_t, const uint8_t*, size_t) = nullptr;
+};
+
 struct Machine
 {
+    Layout layout;
     lua_State* L = nullptr;
     std::map<std::string, std::string> given; // what host.read finds before it looks on the disk
     std::string told;                         // what the program told
@@ -271,6 +286,72 @@ static int host_limit(lua_State* L)
     return late ? 2 : 1;
 }
 
+// In fonts.cpp, which `build.mjs` makes: a font by its name in `packages/layout/fonts/list.txt`, or null.
+const unsigned char* bm_font(const char* name, size_t name_size, size_t* size);
+
+struct Scene
+{
+    Machine* machine;
+    int64_t number;
+};
+
+// host.layout(): a scene, which goes when Luau lets go of it.
+static int host_layout(lua_State* L)
+{
+    Machine* m = machine(L);
+    Scene* scene = static_cast<Scene*>(lua_newuserdatadtor(L, sizeof(Scene), [](lua_State*, void* data) {
+        Scene* scene = static_cast<Scene*>(data);
+        if (scene->number >= 0)
+            scene->machine->layout.drop(scene->machine->layout.state, uint64_t(scene->number));
+    }));
+    *scene = {m, -1};
+    scene->number = m->layout.make(m->layout.state);
+    return 1;
+}
+
+// host.solve(scene, changes, size, answers?): the answers, in the buffer that was given or a larger one. The buffers do not
+// move while Blood has them, as nothing there runs Luau.
+static int host_solve(lua_State* L)
+{
+    const Layout& at = machine(L)->layout;
+    Scene* scene = static_cast<Scene*>(lua_touserdata(L, 1));
+    if (!scene)
+        luaL_typeerror(L, 1, "scene");
+    size_t size, room = 0;
+    const uint8_t* changes = static_cast<const uint8_t*>(luaL_checkbuffer(L, 2, &size));
+    size_t told = size_t(luaL_checkinteger(L, 3));
+    if (told > size)
+        luaL_argerror(L, 3, "more than the buffer has");
+    int64_t wanted = at.solve(at.state, uint64_t(scene->number), changes, told);
+    if (wanted < 0)
+        luaL_error(L, "the layout refused the changes"); // Blood has returned: no frame of it is left
+    // Fonts are only read when a text needs one.
+    uint8_t name[256];
+    bool is_more = false;
+    for (int64_t length; (length = at.missing(at.state, name, sizeof(name))) > 0;)
+    {
+        size_t bytes;
+        if (const unsigned char* font = bm_font(reinterpret_cast<const char*>(name), size_t(length), &bytes))
+            is_more = at.font(at.state, font, bytes) == 0 || is_more;
+    }
+    if (is_more)
+        at.solve(at.state, uint64_t(scene->number), changes, 0);
+    uint8_t* answers = lua_isbuffer(L, 4) ? static_cast<uint8_t*>(luaL_checkbuffer(L, 4, &room)) : nullptr;
+    if (answers && answers != changes && room >= size_t(wanted))
+        lua_pushvalue(L, 4);
+    else
+        answers = static_cast<uint8_t*>(lua_newbuffer(L, room = size_t(wanted) * 3 / 2));
+    at.answer(at.state, uint64_t(scene->number), answers, room);
+    return 1;
+}
+
+extern "C" void bm_luau_layout(Machine* m, uint64_t state, int64_t (*make)(uint64_t), int64_t (*drop)(uint64_t, uint64_t),
+    int64_t (*solve)(uint64_t, uint64_t, const uint8_t*, size_t), int64_t (*answer)(uint64_t, uint64_t, uint8_t*, size_t),
+    int64_t (*missing)(uint64_t, uint8_t*, size_t), int64_t (*font)(uint64_t, const uint8_t*, size_t))
+{
+    m->layout = {state, make, drop, solve, answer, missing, font};
+}
+
 // A new machine with Luau's libraries and `host`, or null. `most`: the bytes a program may use, or 0.
 extern "C" Machine* bm_luau_open(size_t most)
 {
@@ -285,7 +366,7 @@ extern "C" Machine* bm_luau_open(size_t most)
             luaL_openlibs(L);
             lua_newtable(L);
             const luaL_Reg host[] = {{"tell", host_tell}, {"read", host_read}, {"list", host_list}, {"compile", host_compile}, {"load", host_load},
-                {"vector", host_vector}, {"counts", host_counts}, {"limit", host_limit}, {nullptr, nullptr}};
+                {"vector", host_vector}, {"counts", host_counts}, {"limit", host_limit}, {"layout", host_layout}, {"solve", host_solve}, {nullptr, nullptr}};
             luaL_register(L, nullptr, host);
             lua_setglobal(L, "host");
             lua_callbacks(L)->interrupt = interrupt;

@@ -1,0 +1,78 @@
+namespace layout
+
+// What a scene is told, as bytes, one change after the other. Each begins with eight bytes: what it is, which kind, slot or text
+// it is about, how many numbers follow (two bytes), and the object. All little-endian.
+//
+//   1 add       a kind
+//   2 numbers   from which slot on; that many `f64`
+//   3 text      which text; its length in four bytes, and its bytes
+//   4 put       four bytes: the object above, or `NOBODY`
+//   5 remove    nothing more; its children stand alone afterwards
+
+/// What each object has in the answers: `ANSWER` numbers, `f64`, in the order of `answer_of`.
+pub const ANSWER: u64 = 18
+
+/// Takes the changes. False when they are not as they have to be; what came before the fault is done.
+pub fn Scene.take(mut s: Scene, changes: [u8]) -> bool {
+    let at: u64 = 0
+    let end = changes.len
+    while at < end {
+        if at + 8 > end { return false }
+        let what = changes[at]
+        let about = changes[at + 1]
+        let count = std.bytes.load_u16_le(changes, at + 2).to_u64()
+        let i = std.bytes.load_u32_le(changes, at + 4).to_u64()
+        at += 8
+        if what == 1 {
+            if !s.add(i, about) { return false }
+            continue
+        }
+        if i >= s.kinds.len() { return false }
+        if what == 2 {
+            if at + 8 * count > end { return false }
+            for n in 0..count {
+                let slot = about.to_u64() + n
+                if slot < ROW { s.numbers[i * ROW + slot] = finite(std.f64.from_bits(std.bytes.load_u64_le(changes, at + 8 * n))) }
+            }
+            at += 8 * count
+        } else if what == 3 {
+            if at + 4 > end { return false }
+            let size = std.bytes.load_u32_le(changes, at).to_u64()
+            at += 4
+            if at + size > end { return false }
+            let text = std.text.from_utf8_lossy(changes[at..at + size])
+            if about == NAME { s.names[i] = move text } else if about == WORDS { s.words[i] = move text } else if about == FAMILY { s.families[i] = move text }
+            at += size
+        } else if what == 4 {
+            if at + 4 > end { return false }
+            if !s.put(i, std.bytes.load_u32_le(changes, at)) { return false }
+            at += 4
+        } else if what == 5 {
+            if !s.add(i, OTHER) { return false }
+        } else { return false }
+    }
+    true
+}
+
+/// `math.huge` is a usual MaxSize, and times a UIScale of 0 it would be no number. Sizes go through it too, or those of boxes in boxes could
+/// multiply to infinity.
+fn finite(v: f64) -> f64 { if v != v { 0.0 } else { std.num.max(-1e12, std.num.min(v, 1e12)) } }
+
+/// How many bytes `answer` writes.
+pub fn Scene.answer_size(s: Scene) -> u64 { s.kinds.len() * ANSWER * 8 }
+
+/// Writes what is known of every object, by its number. `out` has to have room.
+pub fn Scene.answer(s: Scene, mut out: [u8]) {
+    let at: u64 = 0
+    for f in s.found {
+        let all: [f64; 18] = [
+            f.place.x, f.place.y, f.place.w, f.place.h, f.rotation, f.text.w, f.text.h, if f.fits { 1.0 } else { 0.0 }
+            f.canvas.w, f.canvas.h, f.window.w, f.window.h, f.content.w, f.content.h
+            f.doubt.why.to_f64(), f.doubt.whose.to_f64(), f.text_doubt.why.to_f64(), f.text_doubt.whose.to_f64()
+        ]
+        for v in all {
+            std.bytes.store_u64_le_slice(mut out, at, v.to_bits())
+            at += 8
+        }
+    }
+}
