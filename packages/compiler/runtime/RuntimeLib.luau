@@ -139,18 +139,150 @@ function TS.instanceof(obj, class)
 	return false
 end
 
+-- A text or a number that is thrown has no place in it, so that a `catch` gets what was thrown. And a value that is
+-- thrown on, behind a `finally` or an `await`, would be traced to where that was done. So the first place goes along:
+-- `TS.keep` takes the traceback, `TS.kept` hands it to the code that made the call, and `TS.rethrown` leaves it for
+-- whoever hears of the error next. A traceback is only given for the very error that it belongs to, or not at all.
+
+-- What `TS.keep` has, until `TS.kept` takes it, which is the next thing that runs: 1 is the value alone, 2 is both.
+local heldValue, heldTrace, held = nil, nil, 0
+
+-- By thread: what is thrown on next, the line that does it, and the traceback of where it was thrown first.
+local passing = setmetatable({}, { __mode = "k" })
+-- By that line and the text, for whoever hears of an error only later. `false` where two tracebacks would fit.
+local heard, count = {}, 0
+-- With more than so many in one moment, none is told: a loop that throws and catches holds no more than this.
+local MOST_HEARD = 100
+-- When the two were last asked to be emptied, and have not been yet.
+local sweeping = nil
+
+local function sweep()
+	table.clear(passing)
+	heard, count = {}, 0
+	sweeping = nil
+end
+
+-- The traceback that goes with `problem`, in a handler that has it now, when the line that threw it was one that
+-- threw it on. `thread` is where it was thrown, when that is not this one.
+local function passed(problem, thread)
+	local record = passing[thread or coroutine.running()]
+	if not record or not rawequal(record.problem, problem) then
+		return nil
+	end
+	for level = if thread then 0 else 2, 8 do
+		local called
+		if thread then
+			called = debug.info(thread, level, "f")
+		else
+			called = debug.info(level, "f")
+		end
+		if called == error then
+			local source, line
+			if thread then
+				source, line = debug.info(thread, level + 1, "sl")
+			else
+				source, line = debug.info(level + 1, "sl")
+			end
+			return if source == record.source and line == record.line then record.trace else nil
+		end
+	end
+	return nil
+end
+
+-- The handler of an `xpcall`: `success, problem = xpcall(f, TS.keep)`.
+function TS.keep(problem)
+	-- Nothing is called before the value is safe: a full stack has no room for it, and Luau would give another value.
+	heldValue, heldTrace, held = problem, nil, 1
+	heldTrace = passed(problem) or debug.traceback(nil, 2)
+	held = 2
+	return problem
+end
+
+-- Right after a call under `TS.keep` has failed: what to give `TS.rethrown` for that error.
+function TS.kept(problem)
+	local kept = if held == 2
+		then { trace = heldTrace }
+		elseif held == 1 then { isLost = true, value = heldValue }
+		else {}
+	heldValue, heldTrace, held = nil, nil, 0
+	return kept
+end
+
+-- `error(TS.rethrown(problem, kept), 0)`: gives what to throw on. It has to stand in the line that throws.
+function TS.rethrown(problem, kept)
+	if kept.isLost then
+		problem = kept.value
+	end
+	local trace = kept.trace
+	local source, line = debug.info(2, "sl")
+	passing[coroutine.running()] = if trace
+		then { problem = problem, trace = trace, source = source, line = line }
+		else nil
+	-- Without `task`, nothing would empty it.
+	if task and count <= MOST_HEARD and (type(problem) == "string" or type(problem) == "number") then
+		local key = `{source}:{line}\0{problem}`
+		local before = heard[key]
+		heard[key] = if trace and (before == nil or before == trace) then trace else false
+		if before == nil then
+			count += 1
+			if count > MOST_HEARD then
+				heard = {}
+			end
+		end
+	end
+	if task and (not sweeping or os.clock() - sweeping > 1) then
+		sweeping = os.clock()
+		-- Behind the errors that are on their way to their listeners.
+		task.defer(function()
+			task.defer(sweep)
+		end)
+	end
+	return problem
+end
+
+-- Where `problem` was thrown, as a traceback, if this library knows: for a handler that has it, or for what `promise`
+-- was rejected with.
+function TS.thrownAt(problem, promise)
+	if promise then
+		return promise._thrownAt
+	end
+	return passed(problem)
+end
+
+-- The same for whoever hears of an error later, as `ScriptContext.Error` does: `calls` is its traceback, whose first
+-- line says what threw it.
+function TS.thrownBefore(message, calls)
+	local source, line = string.match(calls, "^%s*([^\n]-):(%d+)")
+	if not source then
+		source, line = string.match(calls, "^%s*([^\n]-), [Ll]ine (%d+)")
+	end
+	return source and count <= MOST_HEARD and heard[`{source}:{line}\0{message}`] or nil
+end
+
 function TS.async(callback)
 	return function(...)
 		local n = select("#", ...)
 		local args = { ... }
-		return Promise.new(function(resolve, reject)
-			local ok, result = pcall(callback, unpack(args, 1, n))
+		local promise, trace
+		promise = Promise.new(function(resolve, reject)
+			local ok, result = xpcall(callback, TS.keep, unpack(args, 1, n))
 			if ok then
 				resolve(result)
 			else
+				local kept = TS.kept(result)
+				trace = kept.trace
+				if promise then
+					promise._thrownAt = trace
+				end
+				if kept.isLost then
+					result = kept.value
+				end
 				reject(result)
 			end
 		end)
+		-- It failed before there was a promise.
+		promise._thrownAt = promise._thrownAt or trace
+		return promise
 	end
 end
 
@@ -163,7 +295,7 @@ function TS.await(promise)
 	if status == Promise.Status.Resolved then
 		return value
 	elseif status == Promise.Status.Rejected then
-		error(value, 2)
+		error(TS.rethrown(value, { trace = promise._thrownAt }), 0)
 	else
 		error("The awaited Promise was cancelled", 2)
 	end
@@ -190,12 +322,20 @@ TS.TRY_CONTINUE = 3
 
 function TS.try(try, catch, finally)
 	-- execute try
-	local trySuccess, exitTypeOrTryError, returns = pcall(try)
-	local exitType, tryError
+	local trySuccess, exitTypeOrTryError, returns
+	if catch then
+		trySuccess, exitTypeOrTryError, returns = pcall(try)
+	else
+		trySuccess, exitTypeOrTryError, returns = xpcall(try, TS.keep)
+	end
+	local exitType, tryError, kept
 	if trySuccess then
 		exitType = exitTypeOrTryError
 	else
 		tryError = exitTypeOrTryError
+		if not catch then
+			kept = TS.kept(tryError)
+		end
 	end
 
 	local catchSuccess = true
@@ -204,12 +344,18 @@ function TS.try(try, catch, finally)
 	-- if try block failed, and catch block exists, execute catch
 	if not trySuccess and catch then
 		local newExitTypeOrCatchError, newReturns
-		catchSuccess, newExitTypeOrCatchError, newReturns = pcall(catch, tryError)
+		if finally then
+			catchSuccess, newExitTypeOrCatchError, newReturns = xpcall(catch, TS.keep, tryError)
+		else
+			-- What it throws goes on by itself.
+			newExitTypeOrCatchError, newReturns = catch(tryError)
+		end
 		local newExitType
 		if catchSuccess then
 			newExitType = newExitTypeOrCatchError
 		else
 			catchError = newExitTypeOrCatchError
+			kept = TS.kept(catchError)
 		end
 
 		if newExitType then
@@ -229,12 +375,12 @@ function TS.try(try, catch, finally)
 	if exitType ~= TS.TRY_RETURN and exitType ~= TS.TRY_BREAK and exitType ~= TS.TRY_CONTINUE then
 		-- if catch block threw an error, rethrow it
 		if not catchSuccess then
-			error(catchError, 2)
+			error(TS.rethrown(catchError, kept), 0)
 		end
 
 		-- if try block threw an error and there was no catch block, rethrow it
 		if not trySuccess and not catch then
-			error(tryError, 2)
+			error(TS.rethrown(tryError, kept), 0)
 		end
 	end
 
@@ -250,7 +396,7 @@ function TS.generator(callback)
 			else
 				local success, value = coroutine.resume(co, ...)
 				if success == false then
-					error(value, 2)
+					error(TS.rethrown(value, { trace = passed(value, co) or debug.traceback(co) }), 0)
 				end
 				return {
 					value = value,

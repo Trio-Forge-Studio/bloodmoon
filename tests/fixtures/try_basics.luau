@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Plain blocks
 local _success = pcall(function()
 	print("a")
@@ -9,24 +10,27 @@ end
 local _success_1, _error = pcall(function()
 	print("a")
 end)
+local _thrown
 if not _success_1 then
-	_success_1, _error = pcall(function(e)
+	_success_1, _error = xpcall(function(e)
 		print(e)
 		e = 1
 		print(e)
-	end, _error)
+	end, TS.keep, _error)
+	_thrown = not _success_1 and TS.kept(_error)
 end
 print("done")
 if not _success_1 then
-	error(_error, 0)
+	error(TS.rethrown(_error, _thrown), 0)
 end
 local function fails()
-	local _success_2, _error_1 = pcall(function()
+	local _success_2, _error_1 = xpcall(function()
 		error("x")
-	end)
+	end, TS.keep)
+	local _thrown_1 = not _success_2 and TS.kept(_error_1)
 	print("cleanup")
 	if not _success_2 then
-		error(_error_1, 0)
+		error(TS.rethrown(_error_1, _thrown_1), 0)
 	end
 end
 local _success_2 = pcall(function()
@@ -48,14 +52,14 @@ local _success_4, _error_1 = pcall(function()
 	count += 1
 	local inner = count + 1
 	print(inner)
-	error("oops")
+	error("oops", 0)
 end)
 if not _success_4 then
 	local e = _error_1
 	if type(e) == "string" then
 		print(#e, e)
 	else
-		error(e)
+		error(e, 0)
 	end
 end
 -- Return
@@ -63,7 +67,7 @@ local function parse(s)
 	local _success_5, _left, _value = pcall(function()
 		local n = tonumber(s)
 		if n == nil then
-			error("not a number")
+			error("not a number", 0)
 		end
 		return true, n
 	end)
@@ -94,14 +98,16 @@ local function last(b)
 		end
 		return true, "try"
 	end)
+	local _thrown_1
 	if not _success_5 then
-		_success_5, _left, _value = pcall(function()
+		_success_5, _left, _value = xpcall(function()
 			return true, "catch"
-		end)
+		end, TS.keep)
+		_thrown_1 = not _success_5 and TS.kept(_left)
 	end
 	print("finally")
 	if not _success_5 then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown_1), 0)
 	elseif _left then
 		return _value
 	end

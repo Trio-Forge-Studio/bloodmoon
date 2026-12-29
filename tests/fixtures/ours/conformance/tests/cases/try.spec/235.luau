@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
 		local array = {}
@@ -7,18 +8,20 @@ local function test()
 			local _success, _error = pcall(function()
 				table.insert(array, 1)
 				if condition then
-					error("error")
+					error("error", 0)
 				end
 				table.insert(array, 999)
 			end)
+			local _thrown
 			if not _success then
-				_success, _error = pcall(function()
+				_success, _error = xpcall(function()
 					table.insert(array, 2)
-				end)
+				end, TS.keep)
+				_thrown = not _success and TS.kept(_error)
 			end
 			table.insert(array, 3)
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
 		end)
 		expect(array[1]).to.equal(1)

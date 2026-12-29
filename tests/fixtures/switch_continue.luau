@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- A `continue` in a `switch` goes on with the loop around it, whatever comes after the `switch`.
 local FOUR = 4
 local Kind = {
@@ -77,7 +78,7 @@ for _, n in { 1, 2, 3 } do
 	if n == 1 then
 	elseif n == 2 then
 		throwing(function()
-			error("two")
+			error("two", 0)
 		end)
 	else
 		continue
@@ -327,15 +328,16 @@ local function tries(list)
 					break
 				end
 				if n == 1 then
-					local _success_1, _left_1 = pcall(function()
+					local _success_1, _left_1 = xpcall(function()
 						if one > 0 then
 							return true
 						end
 						fails()
-					end)
+					end, TS.keep)
+					local _thrown = not _success_1 and TS.kept(_left_1)
 					print("cleaned", n)
 					if not _success_1 then
-						error(_left_1, 0)
+						error(TS.rethrown(_left_1, _thrown), 0)
 					elseif _left_1 then
 						_continue = true
 						break
@@ -358,17 +360,19 @@ local function tries(list)
 			end
 			print("in try", n)
 		end)
+		local _thrown
 		if not _success then
-			_success, _left, _value = pcall(function()
+			_success, _left, _value = xpcall(function()
 				if n == 2 then
 					print("caught", n)
 					return "continue"
 				end
-			end)
+			end, TS.keep)
+			_thrown = not _success and TS.kept(_left)
 		end
 		print("finally", n)
 		if not _success then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown), 0)
 		elseif _left == "return" then
 			return _value
 		elseif _left then
@@ -409,15 +413,16 @@ for _, n in { 0, 1, 2, 3, 4 } do
 			_fallthrough = true
 		end
 		if _fallthrough or n == 4 then
-			local _success, _left = pcall(function()
+			local _success, _left = xpcall(function()
 				if n < 3 then
 					return "break"
 				end
 				return "continue"
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_left)
 			print("cleaned", n)
 			if not _success then
-				error(_left, 0)
+				error(TS.rethrown(_left, _thrown), 0)
 			elseif _left == "break" then
 				break
 			elseif _left then

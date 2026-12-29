@@ -23,7 +23,7 @@ local purchaseOffer = TS.async(function(offer)
 		}
 	end
 	pending[offer] = true
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		local result = TS.await(Functions.purchase:invoke(offer))
 		if result.ok then
 			local bought = getOffer(offer)
@@ -53,10 +53,11 @@ local purchaseOffer = TS.async(function(offer)
 			})
 		end
 		return true, result
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	pending[offer] = nil
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return _value
 	end

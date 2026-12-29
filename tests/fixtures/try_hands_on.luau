@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- What a function calls in a `try` may give several values where no type says so: all of them reach the caller.
 local function plain(f)
 	return f()
@@ -9,7 +10,7 @@ local function tried(f)
 	end)
 	if not _success then
 		local e = _left
-		error(e)
+		error(e, 0)
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
@@ -23,12 +24,13 @@ local function caught(f)
 	end
 end
 local function cleaned(f)
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		return true, table.pack(f())
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("cleaned")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
@@ -37,71 +39,78 @@ local function caughtAndCleaned(f)
 	local _success, _left, _value = pcall(function()
 		error({ "no" })
 	end)
+	local _thrown
 	if not _success then
-		_success, _left, _value = pcall(function()
+		_success, _left, _value = xpcall(function()
 			return true, table.pack(f())
-		end)
+		end, TS.keep)
+		_thrown = not _success and TS.kept(_left)
 	end
 	print("cleaned too")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
 end
 local function bound(f)
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		return true, table.pack(f())
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
 end
 local function maybe(f, skip)
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		if skip then
 			return true, table.pack(nil)
 		end
 		return true, table.pack(f())
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("maybe")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
 end
 local function result(f)
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		return true, table.pack(f(4))
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("result")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
 end
 local function branded(f)
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		return true, table.pack(f())
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("branded")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
 end
 local function unknown(f)
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		return true, table.pack(f())
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("unknown")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
@@ -112,7 +121,7 @@ local function any(f)
 	end)
 	if not _success then
 		local e = _left
-		error(e)
+		error(e, 0)
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
@@ -121,30 +130,32 @@ end
 local function nested(f, own)
 	for _, _ in { 1 } do
 		local _success, _left, _value = pcall(function()
-			local _success_1, _left_1, _value_1 = pcall(function()
+			local _success_1, _left_1, _value_1 = xpcall(function()
 				if own ~= nil then
 					return true, own
 				end
-			end)
+			end, TS.keep)
+			local _thrown = not _success_1 and TS.kept(_left_1)
 			print("inner")
 			if not _success_1 then
-				error(_left_1, 0)
+				error(TS.rethrown(_left_1, _thrown), 0)
 			elseif _left_1 then
 				return true, table.pack(_value_1)
 			end
-			local _success_2, _left_2, _value_2 = pcall(function()
+			local _success_2, _left_2, _value_2 = xpcall(function()
 				return true, table.pack(f())
-			end)
+			end, TS.keep)
+			local _thrown_1 = not _success_2 and TS.kept(_left_2)
 			print("second")
 			if not _success_2 then
-				error(_left_2, 0)
+				error(TS.rethrown(_left_2, _thrown_1), 0)
 			elseif _left_2 then
 				return true, _value_2
 			end
 		end)
 		if not _success then
 			local e = _left
-			error(e)
+			error(e, 0)
 		elseif _left then
 			return unpack(_value, 1, _value.n)
 		end

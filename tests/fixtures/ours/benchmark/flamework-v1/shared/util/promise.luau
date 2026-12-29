@@ -38,7 +38,7 @@ local retry = TS.async(function(attempt, times, backoff)
 			end
 		end
 	end
-	error(lastError)
+	error(lastError, 0)
 end)
 local function withTimeout(promise, seconds, reason)
 	if reason == nil then

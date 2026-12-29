@@ -3,18 +3,18 @@ local function test()
 	do
 		local function tryErrorReturn()
 			local _success, _error = pcall(function()
-				error("try error")
+				error("try error", 0)
 			end)
 			return true
 		end
 		expect(tryErrorReturn()).to.equal(true)
 		local function catchErrorReturn()
 			local _success, _error = pcall(function()
-				error("try error")
+				error("try error", 0)
 			end)
 			if not _success then
 				_success, _error = pcall(function()
-					error("catch error")
+					error("catch error", 0)
 				end)
 			end
 			return true
@@ -23,7 +23,7 @@ local function test()
 		local function tryErrorBreak()
 			for i = 0, 9 do
 				local _success, _error = pcall(function()
-					error("try error")
+					error("try error", 0)
 				end)
 				break
 			end
@@ -33,11 +33,11 @@ local function test()
 		local function catchErrorBreak()
 			for i = 0, 0 do
 				local _success, _error = pcall(function()
-					error("try error")
+					error("try error", 0)
 				end)
 				if not _success then
 					_success, _error = pcall(function()
-						error("catch error")
+						error("catch error", 0)
 					end)
 				end
 				break
@@ -48,7 +48,7 @@ local function test()
 		local function tryErrorContinue()
 			for i = 0, 0 do
 				local _success, _error = pcall(function()
-					error("try error")
+					error("try error", 0)
 				end)
 				continue
 			end
@@ -58,11 +58,11 @@ local function test()
 		local function catchErrorContinue()
 			for i = 0, 0 do
 				local _success, _error = pcall(function()
-					error("try error")
+					error("try error", 0)
 				end)
 				if not _success then
 					_success, _error = pcall(function()
-						error("catch error")
+						error("catch error", 0)
 					end)
 				end
 				continue

@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local function a(n)
 	n = 1
 	while num() > 2 do
@@ -130,15 +131,16 @@ local function j(s)
 				s = nil
 				continue
 			end
-			local _success, _left = pcall(function()
+			local _success, _left = xpcall(function()
 				s = 1
 				if num() > 3 then
 					return true
 				end
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_left)
 			print(s)
 			if not _success then
-				error(_left, 0)
+				error(TS.rethrown(_left, _thrown), 0)
 			elseif _left then
 				break
 			end
@@ -160,12 +162,13 @@ local function w1(s)
 			if not s then
 				print(1)
 			end
-			local _success, _error = pcall(function()
+			local _success, _error = xpcall(function()
 				num()
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_error)
 			num()
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
 		end
 	end
@@ -176,19 +179,21 @@ local function w2(s)
 			if not s then
 				print(1)
 			end
-			local _success, _error = pcall(function()
+			local _success, _error = xpcall(function()
 				num()
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_error)
 			num()
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
-			local _success_1, _error_1 = pcall(function()
+			local _success_1, _error_1 = xpcall(function()
 				num()
-			end)
+			end, TS.keep)
+			local _thrown_1 = not _success_1 and TS.kept(_error_1)
 			num()
 			if not _success_1 then
-				error(_error_1, 0)
+				error(TS.rethrown(_error_1, _thrown_1), 0)
 			end
 		end
 	end
@@ -202,10 +207,12 @@ local function w3(s)
 			local _success, _error = pcall(function()
 				num()
 			end)
+			local _thrown
 			if not _success then
-				_success, _error = pcall(function()
+				_success, _error = xpcall(function()
 					num()
-				end)
+				end, TS.keep)
+				_thrown = not _success and TS.kept(_error)
 			end
 			do
 				local c = function()
@@ -214,14 +221,15 @@ local function w3(s)
 				c()
 			end
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
-			local _success_1, _error_1 = pcall(function()
+			local _success_1, _error_1 = xpcall(function()
 				num()
-			end)
+			end, TS.keep)
+			local _thrown_1 = not _success_1 and TS.kept(_error_1)
 			num()
 			if not _success_1 then
-				error(_error_1, 0)
+				error(TS.rethrown(_error_1, _thrown_1), 0)
 			end
 		end
 	end

@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	local function pair()
 		return 7, 8
@@ -10,12 +11,13 @@ local function test()
 			return 7, (none())
 		end
 		local function relay()
-			local _success, _left, _value = pcall(function()
+			local _success, _left, _value = xpcall(function()
 				return true, table.pack(values())
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_left)
 			expect(true).to.equal(true)
 			if not _success then
-				error(_left, 0)
+				error(TS.rethrown(_left, _thrown), 0)
 			elseif _left then
 				return unpack(_value, 1, _value.n)
 			end
@@ -23,12 +25,13 @@ local function test()
 		expect(select("#", values())).to.equal(2)
 		expect(select("#", relay())).to.equal(2)
 		local function stop()
-			local _success, _left = pcall(function()
+			local _success, _left = xpcall(function()
 				return true
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_left)
 			expect(true).to.equal(true)
 			if not _success then
-				error(_left, 0)
+				error(TS.rethrown(_left, _thrown), 0)
 			elseif _left then
 				return nil
 			end

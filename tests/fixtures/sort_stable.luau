@@ -96,7 +96,7 @@ local kept = entries(5, 4, 3, 2, 1, 5, 4, 3, 2, 1, 0)
 local ok, why = pcall(function()
 	TS.sort(kept, function(a, b)
 		if a.hp == 0 or b.hp == 0 then
-			error("no zero")
+			error("no zero", 0)
 		end
 		return a.hp < b.hp
 	end)

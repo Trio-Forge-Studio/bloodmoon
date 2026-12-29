@@ -7,7 +7,7 @@ interface Gauge {
 type Pair = [left: number, right: string];
 
 function assertNumber(value: unknown): asserts value is number {
-	if (!typeIs(value, "number")) throw "not a number";
+	if (!typeIs(value, "number")) error("not a number");
 }
 
 function read(gauge: Gauge, list: readonly string[], value: unknown) {

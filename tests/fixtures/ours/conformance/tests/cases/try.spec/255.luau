@@ -1,19 +1,21 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
 		local array = {}
 		pcall(function()
 			local condition = true
-			local _success, _error = pcall(function()
+			local _success, _error = xpcall(function()
 				table.insert(array, 1)
 				if condition then
-					error("error")
+					error("error", 0)
 				end
 				table.insert(array, 999)
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_error)
 			table.insert(array, 2)
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
 		end)
 		expect(array[1]).to.equal(1)

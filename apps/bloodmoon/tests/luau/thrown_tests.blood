@@ -1,0 +1,55 @@
+namespace bloodmoon
+
+// The Luau that `tests/scripts/thrown.luau` runs on the runtime library, ours and that of roblox-ts.
+
+priv const THROWN: str = "declare const run: () => void;\ndeclare const clean: () => void;\ntry {\n\trun();\n} finally {\n\tclean();\n}\nexport {};\n"
+
+test "what a `finally` throws on is asked of the runtime library, and in a package only where it has it" {
+    provide { std.sys.Host } {
+        let a = syntax.parse_file(installed()?, "a.ts", THROWN)?
+        let at = a.files.len() - 1
+        let place = lower.Place.standard()
+        place.runtime = .Package
+        let l = lower.begin(check.check(a))
+        let done = l.file(a, at, move place)
+        assert done.code.contains("""
+local _success, _error = xpcall(function()
+	run()
+end, TS and TS.keep or function(_problem)
+	return _problem
+end)
+local _thrown = not _success and (TS and TS.kept and TS.kept(_error))
+clean()
+if not _success then
+	error(TS and TS.rethrown and TS.rethrown(_error, _thrown) or _error, 0)
+end
+""")
+    }
+}
+
+test "where the runtime library may not be yet, a `finally` does not ask for it" {
+    provide { std.sys.Host } {
+        let a = syntax.parse_file(installed()?, "a.ts", THROWN)?
+        let at = a.files.len() - 1
+        let place = lower.Place.standard()
+        place.is_first = true
+        let l = lower.begin(check.check(a))
+        let done = l.file(a, at, move place)
+        assert !done.code.contains("TS.")
+        assert done.code.contains("local _success, _error = pcall(function()")
+    }
+}
+
+test "`throw` of what can be a text or a number puts no place before it" {
+    provide { std.sys.Host } {
+        let text = "declare const some: unknown;\ndeclare const thing: { at: number };\ndeclare const n: number;\ndeclare const which: number;\nif (which === 1) throw \"no\";\nif (which === 2) throw n;\nif (which === 3) throw some;\nthrow thing;\nexport {};\n"
+        let a = syntax.parse_file(installed()?, "a.ts", text)?
+        let at = a.files.len() - 1
+        let l = lower.begin(check.check(a))
+        let done = l.file(a, at, lower.Place.standard())
+        assert done.code.contains("error(\"no\", 0)")
+        assert done.code.contains("error(n, 0)")
+        assert done.code.contains("error(some, 0)")
+        assert done.code.contains("error(thing)")
+    }
+}

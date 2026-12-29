@@ -1,15 +1,17 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 return function()
 	it("should preserve a bare return through finally", function()
 		local events = {}
 		local function run()
-			local _success, _left = pcall(function()
+			local _success, _left = xpcall(function()
 				table.insert(events, "try")
 				return true
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_left)
 			table.insert(events, "finally")
 			if not _success then
-				error(_left, 0)
+				error(TS.rethrown(_left, _thrown), 0)
 			elseif _left then
 				return nil
 			end
@@ -29,7 +31,7 @@ return function()
 		local function foo()
 			local exception
 			local _success, _error = pcall(function()
-				error("bar")
+				error("bar", 0)
 			end)
 			if not _success then
 				local e = _error
@@ -117,7 +119,7 @@ return function()
 		local function foo()
 			local exception
 			local _success = pcall(function()
-				error("bar")
+				error("bar", 0)
 			end)
 			if not _success then
 				exception = "abc"
@@ -130,16 +132,18 @@ return function()
 		local values = {}
 		local _success, _error = pcall(function()
 			table.insert(values, "A")
-			error("bar")
+			error("bar", 0)
 		end)
+		local _thrown
 		if not _success then
-			_success, _error = pcall(function()
+			_success, _error = xpcall(function()
 				table.insert(values, "B")
-			end)
+			end, TS.keep)
+			_thrown = not _success and TS.kept(_error)
 		end
 		table.insert(values, "C")
 		if not _success then
-			error(_error, 0)
+			error(TS.rethrown(_error, _thrown), 0)
 		end
 		expect(values[1]).to.equal("A")
 		expect(values[2]).to.equal("B")
@@ -147,12 +151,13 @@ return function()
 	end)
 	it("should support try with finally", function()
 		local values = {}
-		local _success, _error = pcall(function()
+		local _success, _error = xpcall(function()
 			table.insert(values, "A")
-		end)
+		end, TS.keep)
+		local _thrown = not _success and TS.kept(_error)
 		table.insert(values, "C")
 		if not _success then
-			error(_error, 0)
+			error(TS.rethrown(_error, _thrown), 0)
 		end
 		expect(values[1]).to.equal("A")
 		expect(values[2]).to.equal("C")
@@ -264,11 +269,12 @@ return function()
 	end)
 	it("should rethrow the error if there's no catch block", function()
 		local function foo()
-			local _success, _error = pcall(function()
-				error("bar")
-			end)
+			local _success, _error = xpcall(function()
+				error("bar", 0)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_error)
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
 		end
 		expect(function()
@@ -282,18 +288,20 @@ return function()
 			local _success, _error = pcall(function()
 				table.insert(array, 1)
 				if condition then
-					error("error")
+					error("error", 0)
 				end
 				table.insert(array, 999)
 			end)
+			local _thrown
 			if not _success then
-				_success, _error = pcall(function()
+				_success, _error = xpcall(function()
 					table.insert(array, 2)
-				end)
+				end, TS.keep)
+				_thrown = not _success and TS.kept(_error)
 			end
 			table.insert(array, 3)
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
 		end)
 		expect(array[1]).to.equal(1)
@@ -304,16 +312,17 @@ return function()
 		local array = {}
 		pcall(function()
 			local condition = true
-			local _success, _error = pcall(function()
+			local _success, _error = xpcall(function()
 				table.insert(array, 1)
 				if condition then
-					error("error")
+					error("error", 0)
 				end
 				table.insert(array, 999)
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_error)
 			table.insert(array, 2)
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
 		end)
 		expect(array[1]).to.equal(1)
@@ -323,26 +332,29 @@ return function()
 		local ranFinally = false
 		pcall(function()
 			local _success, _error = pcall(function()
-				error("try error")
+				error("try error", 0)
 			end)
+			local _thrown
 			if not _success then
-				_success, _error = pcall(function()
-					error("catch error")
-				end)
+				_success, _error = xpcall(function()
+					error("catch error", 0)
+				end, TS.keep)
+				_thrown = not _success and TS.kept(_error)
 			end
 			ranFinally = true
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
 		end)
 		expect(ranFinally).to.equal(true)
 	end)
 	it("should throw if finally throws", function()
 		local function foo()
-			local _success, _error = pcall(function() end)
-			error("bar")
+			local _success, _error = xpcall(function() end, TS.keep)
+			local _thrown = not _success and TS.kept(_error)
+			error("bar", 0)
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
 		end
 		expect(function()
@@ -352,18 +364,18 @@ return function()
 	it("should discard errors if finally has a control flow statement", function()
 		local function tryErrorReturn()
 			local _success, _error = pcall(function()
-				error("try error")
+				error("try error", 0)
 			end)
 			return true
 		end
 		expect(tryErrorReturn()).to.equal(true)
 		local function catchErrorReturn()
 			local _success, _error = pcall(function()
-				error("try error")
+				error("try error", 0)
 			end)
 			if not _success then
 				_success, _error = pcall(function()
-					error("catch error")
+					error("catch error", 0)
 				end)
 			end
 			return true
@@ -372,7 +384,7 @@ return function()
 		local function tryErrorBreak()
 			for i = 0, 9 do
 				local _success, _error = pcall(function()
-					error("try error")
+					error("try error", 0)
 				end)
 				break
 			end
@@ -382,11 +394,11 @@ return function()
 		local function catchErrorBreak()
 			for i = 0, 0 do
 				local _success, _error = pcall(function()
-					error("try error")
+					error("try error", 0)
 				end)
 				if not _success then
 					_success, _error = pcall(function()
-						error("catch error")
+						error("catch error", 0)
 					end)
 				end
 				break
@@ -397,7 +409,7 @@ return function()
 		local function tryErrorContinue()
 			for i = 0, 0 do
 				local _success, _error = pcall(function()
-					error("try error")
+					error("try error", 0)
 				end)
 				continue
 			end
@@ -407,11 +419,11 @@ return function()
 		local function catchErrorContinue()
 			for i = 0, 0 do
 				local _success, _error = pcall(function()
-					error("try error")
+					error("try error", 0)
 				end)
 				if not _success then
 					_success, _error = pcall(function()
-						error("catch error")
+						error("catch error", 0)
 					end)
 				end
 				continue

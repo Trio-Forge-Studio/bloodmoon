@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local seen = {}
 for _, x in { 1, 2, 3, 4, 5 } do
 	local _success, _left = pcall(function()
@@ -10,14 +11,16 @@ for _, x in { 1, 2, 3, 4, 5 } do
 		end
 		table.insert(seen, x)
 	end)
+	local _thrown
 	if not _success then
-		_success, _left = pcall(function()
+		_success, _left = xpcall(function()
 			return "break"
-		end)
+		end, TS.keep)
+		_thrown = not _success and TS.kept(_left)
 	end
 	table.insert(seen, -x)
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left == "break" then
 		break
 	elseif _left then
@@ -73,27 +76,29 @@ end
 local n = 0
 while n < 4 do
 	n += 1
-	local _success, _left = pcall(function()
-		local _success_1, _left_1 = pcall(function()
+	local _success, _left = xpcall(function()
+		local _success_1, _left_1 = xpcall(function()
 			if n == 1 then
 				return "continue"
 			end
 			if n == 3 then
 				return "break"
 			end
-		end)
+		end, TS.keep)
+		local _thrown = not _success_1 and TS.kept(_left_1)
 		print("inner", n)
 		if not _success_1 then
-			error(_left_1, 0)
+			error(TS.rethrown(_left_1, _thrown), 0)
 		elseif _left_1 == "break" then
 			return "break"
 		elseif _left_1 then
 			return "continue"
 		end
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("outer", n)
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left == "break" then
 		break
 	elseif _left then
@@ -149,7 +154,7 @@ local function find(rows, wanted)
 	return rows[1]
 end
 local function nested(xs)
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		for _, x in xs do
 			local _success_1, _left_1, _value_1 = pcall(function()
 				if x == 1 then
@@ -184,10 +189,11 @@ local function nested(xs)
 		if _success_1 and _left_1 then
 			return true, _value_1
 		end
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("left")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return _value
 	end

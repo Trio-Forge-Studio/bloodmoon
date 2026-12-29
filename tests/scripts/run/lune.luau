@@ -269,7 +269,17 @@ local function run(job: any): { string }
 			end,
 		})
 	end
+	-- Lune puts its own words around a text that a coroutine failed with. Roblox gives the text.
+	local coroutines = table.clone(coroutine) :: any
+	function coroutines.resume(co, ...)
+		local answer = table.pack(coroutine.resume(co, ...))
+		if not answer[1] and type(answer[2]) == "string" then
+			answer[2] = string.match(answer[2], "^runtime error: (.*)\nstack traceback:\n") or answer[2]
+		end
+		return table.unpack(answer, 1, answer.n)
+	end
 	local env = setmetatable({
+		coroutine = coroutines,
 		print = print,
 		warn = warn,
 		game = instance("game"),

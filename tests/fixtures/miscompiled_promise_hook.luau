@@ -11,7 +11,7 @@ local slow = function()
 		local _result = onCancel
 		if _result ~= nil then
 			_result(function()
-				error("hook")
+				error("hook", 0)
 			end)
 		end
 	end)

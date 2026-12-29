@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local TOP = 10
 local STEP = 2
 local HALF = TOP / STEP
@@ -440,7 +441,7 @@ do
 			break
 		end
 		i += 1
-		local _success, _left = pcall(function()
+		local _success, _left = xpcall(function()
 			do
 				local _j = 0
 				local _shouldIncrement_1 = false
@@ -455,14 +456,15 @@ do
 						break
 					end
 					j += 1
-					local _success_1, _left_1 = pcall(function()
+					local _success_1, _left_1 = xpcall(function()
 						if j > i then
 							return true
 						end
-					end)
+					end, TS.keep)
+					local _thrown = not _success_1 and TS.kept(_left_1)
 					print(j)
 					if not _success_1 then
-						error(_left_1, 0)
+						error(TS.rethrown(_left_1, _thrown), 0)
 					elseif _left_1 then
 						_j = j
 						continue
@@ -471,10 +473,11 @@ do
 				end
 			end
 			return true
-		end)
+		end, TS.keep)
+		local _thrown = not _success and TS.kept(_left)
 		print(i)
 		if not _success then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown), 0)
 		elseif _left then
 			_i = i
 			continue

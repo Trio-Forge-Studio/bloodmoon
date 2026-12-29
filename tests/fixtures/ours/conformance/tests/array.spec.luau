@@ -519,7 +519,7 @@ return function()
 		end).to:throw()
 		local _exp = {}
 		local _arg0 = function(previous, current, index, arr)
-			error("This should never run! [1]")
+			error("This should never run! [1]", 0)
 		end
 		-- ▼ ReadonlyArray.reduce ▼
 		local _result = "a"
@@ -552,7 +552,7 @@ return function()
 		expect(_result).to.equal(16)
 		local _exp = {}
 		local _arg0_1 = function()
-			error("Should not call the reducer function on an empty array! [1]")
+			error("Should not call the reducer function on an empty array! [1]", 0)
 		end
 		-- ▼ ReadonlyArray.reduce ▼
 		local _result_1 = nil
@@ -565,7 +565,7 @@ return function()
 	it("should support reducing single-element arrays without calling a reducer when no initialValue is passed in", function()
 		local _exp = { 4 }
 		local _arg0 = function()
-			error("Should not call the reducer function on a single-element array with no initialValue! [1]")
+			error("Should not call the reducer function on a single-element array with no initialValue! [1]", 0)
 		end
 		-- ▼ ReadonlyArray.reduce ▼
 		if #_exp == 0 then

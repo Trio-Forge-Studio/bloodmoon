@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Given in both blocks
 local function both()
 	local x
@@ -24,12 +25,13 @@ end
 -- Given in `finally`
 local function always()
 	local x
-	local _success, _error = pcall(function()
+	local _success, _error = xpcall(function()
 		num()
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_error)
 	x = 1
 	if not _success then
-		error(_error, 0)
+		error(TS.rethrown(_error, _thrown), 0)
 	end
 	return x
 end
@@ -59,29 +61,31 @@ end
 -- `finally` runs with everything, then flow goes on with what ended well
 local function through()
 	local v = load()
-	local _success, _error = pcall(function()
+	local _success, _error = xpcall(function()
 		if v == nil then
-			error("none")
+			error("none", 0)
 		end
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_error)
 	do
 		local either = v
 		print(either)
 	end
 	if not _success then
-		error(_error, 0)
+		error(TS.rethrown(_error, _thrown), 0)
 	end
 	return #v
 end
 local function relayed()
 	local v
 	local _success, _left, _value = pcall(function()
-		local _success_1, _left_1, _value_1 = pcall(function()
+		local _success_1, _left_1, _value_1 = xpcall(function()
 			v = load()
 			if v == nil then
 				return true, "none"
 			end
-		end)
+		end, TS.keep)
+		local _thrown = not _success_1 and TS.kept(_left_1)
 		do
 			local _condition = v
 			if _condition == nil then
@@ -90,7 +94,7 @@ local function relayed()
 			print(_condition)
 		end
 		if not _success_1 then
-			error(_left_1, 0)
+			error(TS.rethrown(_left_1, _thrown), 0)
 		elseif _left_1 then
 			return true, _value_1
 		end
@@ -121,7 +125,7 @@ local function ends(b)
 	end)
 	if not _success then
 		local e = _left
-		error(e)
+		error(e, 0)
 	elseif _left then
 		return _value
 	end

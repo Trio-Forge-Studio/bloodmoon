@@ -325,7 +325,7 @@ local function escaped()
 			print(i_7)
 			local _success = pcall(function()
 				if i_7 == 1 then
-					error("text")
+					error("text", 0)
 				end
 			end)
 			if not _success then
