@@ -1,0 +1,66 @@
+namespace bloodmoon
+
+/// The files right in the folder `dir`, by name.
+priv fn texts_in(dir: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<(str, str)> = []
+    for e in std.sys.Fs.list(dir)? { out.push((e.name.clone(), std.sys.Fs.read_text("$dir/${e.name}")?)) }
+    out.sort_by { x, y => if x.0 < y.0 { .Less } else { .Greater } }
+    out
+}
+
+/// The files of a game around `sources`, in the folder `dir`.
+priv fn lay_modules(dir: str, sources: Vec<(str, str)>, more: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<(str, str)> = [
+        ("package.json", "{ \"name\": \"game\" }"),
+        ("tsconfig.json", "{ \"compilerOptions\": { $OPTIONS$more } }"),
+        ("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }"),
+        ("node_modules/@rbxts/types/index.d.ts", ""),
+        ("node_modules/@rbxts/compiler-types/index.d.ts", "")
+    ]
+    for s in sources { files.push(("src/${s.0}", s.1.clone())) }
+    for f in files {
+        std.sys.Fs.make_dir_all(rojo.parent("$dir/${f.0}"))?
+        std.sys.write_text("$dir/${f.0}", f.1)?
+    }
+}
+
+/// `tests/scripts/modules.mjs` writes that Luau and runs it.
+test "programs of several files give the Luau that runs as JavaScript does" {
+    let from = "tests/fixtures/modules"
+    let programs: Vec<(str, Vec<(str, str)>, Vec<(str, str)>)> = []
+    let shared = provide { std.sys.Host } {
+        for e in std.sys.Fs.list(from)? { programs.push((e.name.clone(), texts_in("$from/${e.name}/src")?, texts_in("$from/${e.name}/made") ?? [])) }
+        installed()?
+    }
+    assert programs.len() > 0
+    let wrong: u64 = 0
+    for p in programs {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            lay_modules("/work/game", p.1, "")?
+            let said = project.build_again(["-p", "/work/game"], "/work", .Plain, .Some("me"), .Some(shared.clone()))
+            if !said.is_ok { dbg("${p.0} is refused") }
+            assert said.is_ok
+            assert p.2.len() == p.1.len()
+            for f in p.2 {
+                let made = std.sys.Fs.read_text("/work/game/out/${f.0}")?
+                if made == f.1 { continue }
+                dbg("${p.0}/${f.0} is otherwise:\n$made")
+                wrong += 1
+            }
+        }
+    }
+    assert wrong == 0
+}
+
+test "an import is written anew when what it names becomes a let" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let user = "import { count } from \"./a\";\nprint(count);\n"
+        lay_modules("/work/turn", [("a.ts", "export const count: number = 1;\n"), ("b.ts", user)], ", \"incremental\": true")?
+        let first = project.build_again(["-p", "/work/turn"], "/work", .Plain, .Some("me"), .Some(shared.clone()))
+        assert first.is_ok && std.sys.Fs.read_text("/work/turn/out/b.luau")?.contains("\nprint(count)\n")
+        std.sys.write_text("/work/turn/src/a.ts", "export let count: number = 1;\n")?
+        let second = project.build_again(["-p", "/work/turn"], "/work", .Plain, .Some("me"), .Some(shared.clone()))
+        assert second.is_ok && std.sys.Fs.read_text("/work/turn/out/b.luau")?.contains("\nprint(_a.count)\n")
+    }
+}
