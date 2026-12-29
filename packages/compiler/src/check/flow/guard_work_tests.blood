@@ -35,3 +35,26 @@ test "a class that is not among them has all compared" {
     let more = "interface Other extends Base { other: 1 }\ndeclare function is(x: unknown): x is Classes[keyof Classes];\nexport function f(x: Classes[keyof Classes] | Other) { if (is(x)) { return 1; } return x.other; }\n"
     assert grows(more)?
 }
+
+/// How many pairs are remembered after `text`, with `count` namespaces in `Kinds` that share nothing but two functions, as the
+/// enums of Roblox do.
+fn compared_kinds(count: u64, text: str) -> u64 fails { syntax.Syntax } {
+    let all = "interface Item { is<T extends keyof typeof Kinds>(name: T): this is (typeof Kinds)[T][keyof (typeof Kinds)[T]] }\ndeclare namespace Kinds {\n"
+    for i in 0..count { all.push("namespace K$i { const own$i: 1; function from(name: string): \"k$i\" | undefined; function at(at: number): \"k$i\" | undefined; }\n") }
+    all.push("}\ntype Shared = (typeof Kinds)[keyof typeof Kinds][keyof (typeof Kinds)[keyof typeof Kinds]];\ntype With<T> = T extends object ? { t: 1 } & T : never;\ndeclare function is(x: unknown): x is Shared;\n$text")
+    pairs_in(check(syntax.parse_file(syntax.Ast.new(), "t.ts", all)?))
+}
+
+/// Whether four times the namespaces take much more than four times the pairs.
+fn kinds_grow(text: str) -> bool fails { syntax.Syntax } { compared_kinds(80, text)? > 6 * compared_kinds(20, text)? + 200 }
+
+test "what is left of intersections with what a guard is for takes no pair of them all" {
+    // Shown in an error, or asked for by what takes a guard, the function is looked into for one.
+    assert !kinds_grow("function f(x: Item) { return x.is(\"Nope\"); }\nexport const one: 0 = f;\n")?
+    assert !kinds_grow("interface List { keep<S extends Item>(by: (item: Item) => item is S): S; keep(by: (item: Item) => boolean): Item }\ndeclare const list: List;\nexport const left = list.keep((x) => x.is(\"Nope\"));\n")?
+    assert !kinds_grow("export function f(x: With<Shared>) { if (is(x)) { return 1; } return x; }\n")?
+}
+
+test "one function that the guard is not for has all compared" {
+    assert kinds_grow("export function f(x: With<Shared | (() => 1)>) { if (is(x)) { return 1; } return x; }\n")?
+}

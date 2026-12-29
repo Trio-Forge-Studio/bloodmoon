@@ -344,6 +344,9 @@ A TEXT argument shows the first difference of those whose path has it.
 their exact commits into `tests/reference/roblox-ts/.public/`, about 1.2 GB, and runs both compilers on each. `tests/fixtures/public.txt`
 says which come out the same, and what stops the others, by how many projects. `node tests/scripts/public.mjs NAME`
 shows everything that differs in one.
+`tests/fixtures/ours/public.txt` lists the files whose Luau is our own on purpose, each with the fixture of `tests/fixtures/ours.txt` that shows the
+reason and a hash of the Luau, since none of their code is in this repository. They count as "changed on purpose". Add a line without
+a hash, and `node tests/scripts/public.mjs --keep NAME` writes it. Any other difference fails, and so does a line that is not needed any more.
 
 `node tests/scripts/typescript.mjs` does it for TypeScript's own tests, those of one file: it fetches them into
 `tests/reference/roblox-ts/typescript/`, asks the judge once what it makes of each, and counts what differs in
