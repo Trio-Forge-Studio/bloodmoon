@@ -39,6 +39,8 @@
   With `const ids = [1, 2]` and `class Pair { a = ids.pop(); constructor(readonly b = ids.pop()) {} }`, `new Pair()` now has `a` 2 and `b` 1.
   It was the other way round, and roblox-ts has it so. You only see it where a default and a field both do something, such as
   taking from one list or counting up. Fields whose values use `this` still find what `constructor(private speed: number)` sets.
+- **A function in the default of a parameter finds the parameters after it, also those of a pattern or a `...rest`**, as in
+  `function hit(read = () => damage, { damage } = { damage: 7 })`. There `read()` gave `undefined`, without an error and as with roblox-ts.
 - **A function that gives several values could lose all but the first**, when its type is an interface of a package that extends `LuaTuple`, such as
   `interface Row extends LuaTuple<[number, string]> {}`. `const row = read()` kept the first value in place of a table of both, without an error.
   The same could happen with such an interface in another file of your game, when the build used several cores.
