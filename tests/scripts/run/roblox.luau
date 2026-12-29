@@ -1,7 +1,7 @@
 -- The Roblox of `bloodmoon test` for a fixture that runs as Luau. On JavaScript's side stands `roblox.js`.
 local lune_task = require("@lune/task")
 
-local make_world = require("../../testing/luau/roblox")
+local make_world = require("../../../packages/testing/luau/roblox")
 
 local FIELDS = {
 	Vector2 = { "X", "Y" },

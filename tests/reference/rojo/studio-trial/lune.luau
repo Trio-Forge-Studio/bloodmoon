@@ -8,8 +8,8 @@ local serde = require("@lune/serde")
 local task = require("@lune/task")
 local DateTime = require("@lune/datetime")
 
-local link = require("../../place/studio/luau/link")
-local make_studio = require("../../place/studio/tests/stand_in").make
+local link = require("../../../../packages/rojo/studio/luau/link")
+local make_studio = require("../../../../packages/rojo/studio/tests/stand_in").make
 local witness: any = require("./witness")
 
 local place, port, token, version = table.unpack(process.args)
