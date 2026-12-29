@@ -24,6 +24,8 @@ pub fn Bound.no_name(mut b: Bound, a: syntax.Ast, id: u32, name: str, what: Mean
     if what == Meaning.Space && name is "any" | "string" | "number" | "boolean" | "never" | "unknown" { return b.report(id, 2693, "'$name' only refers to a type, but is being used as a value here.") }
     if what == Meaning.Space { return b.report(id, 2503, "Cannot find namespace '$name'.") }
     let said = not_found(a, id, name)
+    // What a game writes instead helps only where a value is used.
+    if what == Meaning.Value && said.0 is 2304 | 2584 && rbxts.not_in_roblox(name) is .Some(better) { said.1 = better }
     b.diags.push(Diag { node: id, code: said.0, text: said.1.clone(), span: bare_name(a, id, name) })
 }
 
@@ -58,7 +60,7 @@ pub fn Bound.no_factory(mut b: Bound, a: syntax.Ast, id: u32, place: (u32, u32),
 priv fn not_found(a: syntax.Ast, id: u32, name: str) -> (u32, str) {
     let lost = "Cannot find name '$name'."
     match name {
-        "document" | "console" => (2584, "$lost Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'.")
+        "document" | "console" => (2584, rbxts.no_dom(name))
         "$" => (2581, "$lost Do you need to install type definitions for jQuery? Try `npm i --save-dev @types/jquery`.")
         "describe" | "suite" | "it" | "test" => (2582, "$lost Do you need to install type definitions for a test runner? Try `npm i --save-dev @types/jest` or `npm i --save-dev @types/mocha`.")
         "process" | "require" | "Buffer" | "module" => (2580, "$lost Do you need to install type definitions for node? Try `npm i --save-dev @types/node`.")
@@ -205,4 +207,15 @@ pub fn Bound.no_export(mut b: Bound, a: syntax.Ast, id: u32, left: u32, owner: u
     } else {
         b.diags.push(Diag { node: id, code: 2694, text: "Namespace '$space' has no exported member '$name'.", span })
     }
+}
+
+test "a missing value of the browser says what to write, but not where a type is meant" {
+    let ast = syntax.parse_file(syntax.Ast.new(), "t", "console.log(1); let a: console; Math.max(1); Buffer;")?
+    let b = bind(ast)
+    let said = [d.text.clone() for d in b.diags]
+    assert said.len() == 4
+    assert b.diags[0].code == 2584 && said[0].contains("Use `print(…)`")
+    assert b.diags[1].code == 2584 && said[1] == rbxts.no_dom("console")
+    assert b.diags[2].code == 2304 && said[2].contains("Use `math`")
+    assert b.diags[3].code == 2580
 }
