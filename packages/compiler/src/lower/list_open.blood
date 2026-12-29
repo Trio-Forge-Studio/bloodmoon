@@ -1,0 +1,132 @@
+namespace lower
+
+// `concat`, `flat` and `flatMap` of our lists: an entry that is a list is replaced by its entries. An empty list and an empty
+// object are the same table, so the types have to say which it is.
+
+/// What an entry of some type is to them.
+pub enum Opened {
+    /// A list, whose entries take its place.
+    List
+    /// No list: it is added as it is.
+    Value
+    /// Either, and what is no list is never a table: `type` tells at runtime.
+    Asked
+    /// The types don't say.
+    Unclear
+}
+
+const UNCLEAR: str = "Bloodmoon can't tell whether this is a list or an object: at runtime an empty list and an empty object are the same. Give it a type that says which, such as `Pet[]` or `Pet`"
+
+/// What a value of one of the types `types` is.
+pub fn Lower.opened(mut l: Lower, a: syntax.Ast, types: Vec<u32>) -> Opened {
+    let lists = false
+    let others = false
+    let tables = false
+    for ty in types {
+        for part in l.bounded_parts(ty) {
+            if check.is_undefined(part) || part == check.NEVER { continue }
+            if l.part_is(part, .Array) {
+                lists = true
+                continue
+            }
+            // A type parameter without a bound, `unknown`, `{}` and the like: a list can be one.
+            if l.c.t.is_any(part) || l.c.t.kinds[part] is .Param { .. } || l.may_be_list(a, part) { return .Unclear }
+            others = true
+            if !l.is_never_table(a, part) { tables = true }
+        }
+    }
+    if !lists { return .Value }
+    if !others { return .List }
+    if tables { .Unclear } else { .Asked }
+}
+
+/// Whether `type` of a value of the type `part` is never "table": a primitive, a function, or one of Roblox's own values.
+priv fn Lower.is_never_table(mut l: Lower, a: syntax.Ast, part: u32) -> bool {
+    if l.is_primitive_type(part) { return true }
+    if l.c.calls_of(a, part).len() > 0 { return true }
+    let .Ref { name, .. } = l.c.t.kinds[part] else { return false }
+    l.c.prop(a, part, "_nominal_${name}") is .Some(_)
+}
+
+/// Adds `value` to the end of `result`, or its entries when it is a list.
+priv fn add_opened(mut out: Vec<luau.Stmt>, how: Opened, result: luau.Expr, value: luau.Expr) {
+    let one: luau.Stmt = .Call(luau.lib_call("table", "insert", [result.clone(), value.clone()]))
+    let end = luau.offset(luau.unary("#", result.clone()), 1)
+    let all: luau.Stmt = .Call(luau.lib_call("table", "move", [value.clone(), luau.number(1), luau.unary("#", value.clone()), move end, result.clone()]))
+    match how {
+        .List => out.push(move all)
+        .Asked => {
+            let is_table = luau.binary(luau.call(luau.name("type"), [value.clone()]), "==", luau.string("table"))
+            out.push(.If { cond: move is_table, yes: [move all], no: [move one], chained: false })
+        }
+        _ => out.push(move one)
+    }
+}
+
+/// `list.concat(a, b)`.
+pub fn Lower.concat(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move list: luau.Expr, args: Vec<luau.Expr>) -> luau.Expr {
+    let .Call { args: given, .. } = a.nodes[id].data else { return .None }
+    let result = l.keep(mut out, luau.lib_call("table", "clone", [move list]), "result")
+    if given.any({ n => a.nodes[n].data is .Spread(_) }) || given.len() != args.len() {
+        l.report(id, "Bloodmoon does not support `...` in the arguments of `concat` yet")
+        return result
+    }
+    for i in 0..args.len() {
+        let ty = l.type_of(a, given[i])
+        let how = l.opened(a, [ty])
+        if how is .Unclear { l.report(given[i], UNCLEAR.clone()) }
+        add_opened(mut out, how, result, args[i])
+    }
+    result
+}
+
+/// `list.flat()`.
+pub fn Lower.flat(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move list: luau.Expr) -> luau.Expr {
+    let .Call { callee, .. } = a.nodes[id].data else { return .None }
+    let object = a.children(a.skip_down(callee))[0]
+    let whole = l.c.non_null(l.type_of(a, object))
+    let element = l.c.element_type(a, whole)
+    let how = if element is .Some(of) { l.opened(a, [of]) } else { .Unclear }
+    if how is .Unclear { l.report(id, UNCLEAR.clone()) }
+    if how is .Value { return luau.lib_call("table", "clone", [move list]) }
+    let result = l.keep(mut out, .Array([]), "result")
+    let k = l.temp("_")
+    let v = l.temp("v")
+    let body: Vec<luau.Stmt> = []
+    add_opened(mut body, how, result, v)
+    out.push(.For { names: [move k, move v], expr: move list, body: move body })
+    result
+}
+
+/// `list.flatMap(run)`. How many entries are visited is fixed at the start.
+pub fn Lower.flat_map(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move list: luau.Expr, mut args: Vec<luau.Expr>) -> luau.Expr {
+    let .Call { args: given, .. } = a.nodes[id].data else { return .None }
+    let returned: Vec<u32> = []
+    if given.len() > 0 {
+        let function = l.c.non_null(l.type_of(a, given[0]))
+        for part in l.bounded_parts(function) {
+            for sig in l.c.calls_of(a, part) { returned.push(l.c.ret_of(a, sig)) }
+        }
+    }
+    let how = if returned.len() > 0 { l.opened(a, move returned) } else { .Unclear }
+    if how is .Unclear { l.report(id, UNCLEAR.clone()) }
+    let result = l.keep(mut out, .Array([]), "result")
+    let callback = luau.indexable(luau.take(mut args[0]))
+    let i = l.temp("i")
+    let v = l.temp("v")
+    let visit = luau.call(move callback, [v.clone(), luau.offset(i, -1), list.clone()])
+    let inside: Vec<luau.Stmt> = []
+    if how is .Value {
+        add_opened(mut inside, how, result, visit)
+    } else {
+        let given_back = l.keep(mut inside, move visit, "result")
+        add_opened(mut inside, how, result, given_back)
+    }
+    let body: Vec<luau.Stmt> = [
+        .Local { names: [v.clone()], values: [luau.index(list.clone(), i.clone())] },
+        when(luau.binary(v.clone(), "~=", .Nil), move inside)
+    ]
+    let range = luau.Range { name: move i, from: luau.number(1), to: luau.unary("#", move list), step: .None }
+    out.push(.NumFor { range: Box.new(move range), body: move body })
+    result
+}

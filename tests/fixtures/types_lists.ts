@@ -16,6 +16,9 @@ declare global {
 		toSpliced(this: ReadonlyArray<defined>, start: number): Array<T>;
 		toSpliced(this: ReadonlyArray<defined>, start: number, count: number, ...items: ReadonlyArray<T>): Array<T>;
 		with(this: ReadonlyArray<defined>, index: number, value: T): Array<T>;
+		concat<U extends ReadonlyArray<defined>>(this: ReadonlyArray<defined>, ...items: U): Array<T | Spread<U[number]>>;
+		flat(this: ReadonlyArray<defined>): Array<Spread<T>>;
+		flatMap<U extends defined>(this: ReadonlyArray<defined>, run: (value: T, index: number, list: ReadonlyArray<T>) => U): Array<Spread<U>>;
 	}
 	interface Array<T> {
 		sort(this: Array<defined>, compare?: (a: T, b: T) => number): Array<T>;
@@ -24,6 +27,7 @@ declare global {
 		reverse(this: Array<defined>): Array<T>;
 		fill(this: Array<defined>, value: T, start?: number, end?: number): Array<T>;
 	}
+	type Spread<T> = T extends ReadonlyArray<infer U> ? U : T;
 }
 
 let reads = 0;
@@ -166,4 +170,43 @@ export function ordered(values: number[]) {
 	print(values.toSorted(by).join(","));
 	print(values.sort(by).join(","), values.join(","));
 	print(values.toSorted((a, b) => a > b).join(","));
+}
+
+interface Pet {
+	name: string;
+}
+
+function names(pets: ReadonlyArray<Pet>): string {
+	return pets.map(pet => pet.name).join(",");
+}
+
+function count(of: number): number | number[] {
+	if (of === 0) return [];
+	if (of === 1) return 1;
+	return [of, of];
+}
+
+export function joined(values: number[], mixed: Array<number | number[]>) {
+	print(values.concat([3, 4], 5, [], [6]).join(","), values.concat().join(","), values.concat(values).join(","), values.join(","));
+	print([0].concat(count(0), count(1), count(2)).join(","));
+	const pet: Pet = { name: "Rex" };
+	const pets: Pet[] = [{ name: "Tom" }];
+	print(names(pets.concat(pet)), names(pets.concat([pet, pet], [])), names(pets));
+	print(mixed.flat().join(","), mixed.size());
+	print([[1, 2], [3], []].flat().join(","), [1, 2].flat().join(","), [[[1], [2]], [[3]]].flat().size());
+	const frozen: ReadonlyArray<number> = table.freeze([1, 2]);
+	const flat = frozen.flat();
+	flat.push(3);
+	print(flat.join(","), frozen.concat(3).join(","), frozen.join(","));
+}
+
+export function opened(values: number[]) {
+	print(values.flatMap(value => count(value)).join(","));
+	print(values.flatMap(value => [value, value + 1]).join(","), values.flatMap((value, at) => value * 10 + at).join(","));
+	print(values.flatMap((value, at, all) => (at === 0 ? all.toReversed() : [])).join(","));
+	const grows = [1, 2, 3];
+	print(grows.flatMap(value => {
+		grows.push(value);
+		return [value];
+	}).join(","), grows.join(","));
 }
