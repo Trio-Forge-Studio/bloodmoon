@@ -17,7 +17,8 @@ If the budget is used up and nothing is clear, take the way that is easier to un
 
 **These are not yours to decide.** Ask, with your advice and the evidence, and go on with other work meanwhile:
 
-- a name, a text or a look that people will see
+- a name or a look that people will see, and a text on the site or in the news of a version. An error message, a help line or a page of the
+  documentation is yours
 - money, accounts and keys
 - anything on what players have saved that can't be undone
 - two principles against each other where their order does not settle it
