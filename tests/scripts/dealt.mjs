@@ -8,8 +8,8 @@
 //   `conformance.mjs` cuts out of them if it has run here;
 // - what does not compile of both, and the cases of `tests/fixtures/refused`: those TypeScript refuses, and
 //   those roblox-ts does, apart and 20 to a project, as it says these only of a program without type
-//   errors, and only of the first file that has some. It is every tenth of each, or all with `--whole`,
-//   and always all of `mixed_*`, which are about this;
+//   errors, and only of the first file that has some. It is about a tenth of each, or all with `--whole`,
+//   and always all of `mixed_*`, which are about this. What a case says chooses it, so a new one leaves the others in or out;
 // - each folder of `dealt/`: a few files each, one of which can change what another becomes. When one has a line `// known: why`,
 //   that is not repaired yet, and it fails once it is: then the line goes. With a `prints.txt`, `main.ts` is run in Lune as well,
 //   and has to print that: what TypeScript says that the program prints;
@@ -86,11 +86,32 @@ function apart(one, other) {
 	return `line ${at + 1}\n    one core: ${(a[at] ?? "(the end)").slice(0, 300)}\n    dealt:    ${(b[at] ?? "(the end)").slice(0, 300)}`;
 }
 
-/** What two builds do not share, or "". */
+/** The files that two builds do not share. */
+const changed = (one, it) => [...new Set([...one.made.keys(), ...it.made.keys()])].filter(f => one.made.get(f) !== it.made.get(f));
+/** The first thing two builds do not share, or "". */
 function unlike(one, it) {
 	if (it.said !== one.said) return `what is said, ${apart(one.said, it.said)}`;
-	const names = [...new Set([...one.made.keys(), ...it.made.keys()])].filter(f => one.made.get(f) !== it.made.get(f));
+	const names = changed(one, it);
 	return names.length === 0 ? "" : `${names.length} files, ${names.slice(0, 5).join(", ")}: ${apart(one.made.get(names[0]) ?? "", it.made.get(names[0]) ?? "")}`;
+}
+
+/** All that two builds do not share, by where it is: a line that only one core says after "-", one that is only said when dealt after "+", a file after "~". */
+function all_unlike(one, it) {
+	const lacks = (lines, others) => {
+		const left = new Map();
+		for (const l of others) left.set(l, (left.get(l) ?? 0) + 1);
+		return lines.filter(l => {
+			const n = left.get(l) ?? 0;
+			if (n > 0) left.set(l, n - 1);
+			return n === 0;
+		});
+	};
+	const [a, b] = [one.said.split("\n"), it.said.split("\n")];
+	const lines = [...lacks(a, b).map(l => `- ${l}`), ...lacks(b, a).map(l => `+ ${l}`)];
+	// Both of a pair begin with the same place.
+	const place = l => l.slice(2).split(": ")[0];
+	lines.sort((x, y) => (place(x) < place(y) ? -1 : place(x) > place(y) ? 1 : 0));
+	return [...lines, ...changed(one, it).map(f => `~ ${f}`)];
 }
 
 /** An empty project with `words` for the command line. Its files go under `src`. */
@@ -177,22 +198,26 @@ const makers = {
 		return [p];
 	}])),
 	"the refused cases": async () => {
-		const [typed, lowered] = [[], []];
+		const typed = [];
+		// About 20 cases to each. One keeps its part whatever comes in beside it.
+		const parts = Array.from({ length: 60 }, () => []);
 		for (const { file, line, text, isLowered } of refusedCases()) {
-			(isLowered ? lowered : typed).push([`${path.parse(file).name}_${line}${path.extname(file)}`, text]);
+			const at = crypto.createHash("sha256").update(`${file}\n${text}`).digest().readUInt32BE(0) % parts.length;
+			const is_in = whole || at % 10 === 0;
+			const made = [`${path.parse(file).name}_${line}${path.extname(file)}`, text];
+			if (isLowered) {
+				if (is_in) parts[at].push(made);
+			} else if (is_in || file.startsWith("mixed_")) typed.push(made);
 		}
-		const some = list => list.filter((_, i) => whole || i % 10 === 0);
 		const of_these = (name, files) => {
 			const p = project(name, [], like_oracle);
 			for (const [f, text] of files) fs.writeFileSync(path.join(p.dir, "src", f), text);
 			return p;
 		};
-		const parts = [];
-		for (let i = 0; i < lowered.length; i += 20) parts.push(lowered.slice(i, i + 20));
-		const out = some(parts).map((files, i) => of_these(`the refused cases, of roblox-ts, ${i + 1}`, files));
+		const out = parts.filter(files => files.length > 0).map((files, i) => of_these(`the refused cases, of roblox-ts, ${i + 1}`, files));
 		// What one file declares for all makes a type error of another here and there.
 		for (const p of out) await sift(p, " TS\\d");
-		return [of_these("the refused cases, of TypeScript", typed.filter(([f], i) => whole || i % 10 === 0 || f.startsWith("mixed_"))), ...out];
+		return [of_these("the refused cases, of TypeScript", typed), ...out];
 	},
 	...Object.fromEntries(projects.map(from => [from, () => {
 		const p = project(path.basename(path.resolve(from)), [], () => {});
@@ -317,12 +342,20 @@ async function hold(p) {
 		return;
 	}
 	let bad = 0;
+	const shown = new Set();
 	for (let n = seed; n < seed + rounds; n++) {
 		const cores = 2 + (n % 3);
-		const why = unlike(one, await build(p.dir, [...p.words, "--cores", `${cores}`, "--deal", `${n % 2 === 0 ? "turned:" : ""}${n}`]));
+		const it = await build(p.dir, [...p.words, "--cores", `${cores}`, "--deal", `${n % 2 === 0 ? "turned:" : ""}${n}`]);
+		const why = unlike(one, it);
 		if (why === "") continue;
 		bad++;
 		console.log(`${p.name}: other on ${cores} cores with --seed ${n} --rounds 1: ${why}`);
+		// The first can hide another cause behind it. What a round before showed is not said again.
+		const more = all_unlike(one, it).filter(l => !shown.has(l));
+		for (const l of more) shown.add(l);
+		if (more.length > 0) console.log(`  all that is other there${bad > 1 ? " and was not before" : ""}, ${more.length} lines and files:`);
+		for (const l of more.slice(0, 200)) console.log(`    ${l.slice(0, 300)}`);
+		if (more.length > 200) console.log(`    and ${more.length - 200} more`);
 	}
 	different += bad;
 	console.log(`${p.name}: ${walk(path.join(p.dir, "src")).length} files, ${is_right ? `${one.made.size} written` : `${problems} problems`}; ${bad} of ${rounds} rounds differ, after ${seconds()} s`);
