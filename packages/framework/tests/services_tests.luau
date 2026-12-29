@@ -401,6 +401,29 @@ tests["a thread that waited for a service that failed is not woken again when it
 	log(game, "-Shop, closed")
 end
 
+tests["who waits for a service that the close ends while it starts hears that it has ended"] = function()
+	local game = help.new()
+	local map = service(game, "Map", nil, function()
+		game.task.wait(1000)
+		return {}
+	end)
+	-- Begins before the map, so ends after it: its handler is still there to hear it.
+	local shop = service(game, "Shop", nil, function()
+		game.it.every(1, function()
+			local _, why = pcall(game.it.need, map)
+			game.note((string.gsub(tostring(why), "^.-:%d+: ", "")))
+			return nil
+		end, true)
+		return {}
+	end)
+	game.it.start({ shop, map })
+	game.pass(2)
+	log(game, "+Shop, +Map")
+	game.close()
+	game.pass(10)
+	log(game, "Map has ended, -Map, -Shop, closed")
+end
+
 tests["a test starts one service and what it needs, and ends all of it"] = function()
 	local game = help.new()
 	local saves = service(game, "Saves", nil, function()

@@ -510,12 +510,14 @@ local function endMore(session: any)
 			local entry = session.begun[i]
 			if entry.state ~= "ended" and canEnd(entry) then
 				-- Those who waited for one that failed were woken when it did.
-				if entry.state ~= "failed" then
+				local hasFailed = entry.state == "failed"
+				-- Before they are woken, else they would wait again.
+				entry.state = "ended"
+				if not hasFailed then
 					for _, thread in entry.waiters do
 						effect.wake(thread)
 					end
 				end
-				entry.state = "ended"
 				local ending = core.endNode(entry.scope)
 				if core.done(ending) then
 					entry.isThrough = true
