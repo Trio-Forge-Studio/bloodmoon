@@ -15,7 +15,7 @@ local function make(host: any)
 	local function check(name: string)
 		if not visits then
 			error(
-				`{name} does not work in Roblox Studio, where a script cannot make a player. Take \`// @test-environment\` out of the file, or run it without \`--roblox\``,
+				`{name} does not work in Roblox Studio, where a script cannot make a player. To run this file without Studio, take \`// @test-environment\` out of it`,
 				0
 			)
 		end
@@ -43,7 +43,7 @@ local function make(host: any)
 	function testing.removePlayer(player: any)
 		check_player(player, "removePlayer")
 		if player == host.env.game:GetService("Players").LocalPlayer then
-			error(`removePlayer: this runs as {player.Name}. Call it outside \`asPlayer\``, 0)
+			error(`removePlayer: {player.Name} cannot leave while the test runs as them`, 0)
 		end
 		visits.remove(player)
 	end

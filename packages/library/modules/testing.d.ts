@@ -1,5 +1,3 @@
-
-// held: the names of these three may still change with the framework
 /**
  * Lets a player join, and gives them back. `PlayerAdded` fires, and the player gets a character unless `CharacterAutoLoads` is
  * off. The same name always gets the same `UserId`, so a player who comes back finds what was saved.
@@ -18,4 +16,3 @@ export declare function removePlayer(player: Player): void;
  * server receives comes from them. What `run` starts or connects stays with this player afterwards.
  */
 export declare function asPlayer<T>(player: Player, run: () => T): T;
-// end held

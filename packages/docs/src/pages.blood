@@ -6951,7 +6951,7 @@ The build gives no error. The game stops at that place.
 | A template string with a value that starts with a brace, such as `` `${new Set() !== undefined}` `` | The file does not load | Put the value into a `const` first |
 | `import Id = Types.Id`, where `Types` contains only types | The file does not load | Write `type Id = Types.Id` |
 "# },
-    // apps/site/src/content/docs/docs/library/index.mdx c4bc7e752d6f635a
+    // apps/site/src/content/docs/docs/library/index.mdx 21338e537948cb9d
     Page { group: "Library", name: "library", label: "Overview", title: "The library", about: "Random numbers with a seed, curves, type checks and a choice by cases for Roblox games in TypeScript, from the package bloodmoon.", brief: "What is in it, and what to import", text: r#"Bloodmoon has a library for games. It is in the package `bloodmoon` that you installed for the compiler, so there is nothing to add:
 
 ```ts title="src/server/chest.server.ts"
@@ -6970,6 +6970,7 @@ A build copies only the functions that your game uses, into `include/bloodmoon`.
 | [Curves](https://bloodmoon-rbx.dev/docs/library/curves.md) for tracks, roads and cameras | `bloodmoon/maths/spline/…` |
 | [One value for each case](https://bloodmoon-rbx.dev/docs/library/match.md) | `bloodmoon` |
 | [To know whether a value fits a type](https://bloodmoon-rbx.dev/docs/library/check.md) | `bloodmoon` |
+| [Players in a test](https://bloodmoon-rbx.dev/docs/integrations/tests.md#add-players) | `bloodmoon/testing` |
 
 Note
 
@@ -7720,7 +7721,7 @@ createRoot(playerGui).render(<App />);
 | `Infinite yield possible on …` in Studio, with `@rbxts-js` | Add `@rbxts-js` to `default.project.json`. The build warns about this, except in a project built as a package or when pnpm does not hoist |
 | `'React' refers to a UMD global, but the current file is a module.` | Add `import React from "@rbxts/react"` |
 "# },
-    // apps/site/src/content/docs/docs/integrations/tests.mdx 46643b95083052ee
+    // apps/site/src/content/docs/docs/integrations/tests.mdx 55bb304ca9124729
     Page { group: "Integrations", name: "integrations/tests", label: "Jest and TestEZ", title: "Jest and TestEZ", about: "Write tests for a Roblox game in TypeScript with Jest, TestEZ or lunit, see which Roblox APIs work without Studio, and run the rest in Studio.", brief: "Write tests, and which Roblox APIs work", text: r#"[`bloodmoon test`](https://bloodmoon-rbx.dev/docs/commands/test.md) runs tests written with `@rbxts/jest-globals`, `@rbxts/testez` or `@rbxts/lunit`.
 
 ## Jest
@@ -7821,7 +7822,7 @@ Your tests run in Roblox’s own Luau. The Roblox API is imitated:
 | Instances | Properties with their default values, children, attributes, tags and their events |
 | Data types | `Vector3`, `CFrame`, `Color3`, `UDim2`, `TweenInfo`, `Enum` and others |
 | `task` and clocks | Work. Time passes at once: `task.wait(3)` takes no real time |
-| Players | [As a player](#server-or-player), a test is `Player1`. Otherwise `Players` is empty until something calls `FireServer` or `InvokeServer`: then `Player1` joins. A test cannot add a player yet. Pass a small table to a function that takes a player, or [use Studio](#run-a-test-in-roblox-studio) |
+| Players | [`addPlayer`](#add-players) lets one join. [As a player](#server-or-player), a test is `Player1`. Otherwise `Players` is empty until something calls `FireServer` or `InvokeServer`: then `Player1` joins |
 | Remotes | Work in both directions, so one test can send and receive. Calls to the server come from `Player1`. A remote in `ServerStorage` or `ServerScriptService` does not reach the client |
 | `TweenService` | Works, with the same clock |
 | `HttpService` | JSON and GUIDs work. Requests do not |
@@ -7868,6 +7869,70 @@ If the place is not what you want, say so in the first line of the file:
 ```
 
 The three words are `client`, `server` and `both`. In Studio, every test runs on the server.
+
+## Add players
+
+`addPlayer` lets a player join your test, and `removePlayer` lets them leave. Your game’s `PlayerAdded` and `PlayerRemoving` code then runs. In this test, `./coins` is a module of the game. It loads a player’s coins when they join and saves them when they leave:
+
+```ts title="src/server/coins.spec.ts"
+import { expect, it } from "@rbxts/jest-globals";
+import { addPlayer, removePlayer } from "bloodmoon/testing";
+import { coinsOf, giveCoins } from "./coins";
+
+it("gives the coins back to a player who returns", () => {
+  const anna = addPlayer("Anna");
+  task.wait(1); // the game loads the coins
+  giveCoins(anna, 50);
+
+  removePlayer(anna);
+  task.wait(1); // the game saves them
+
+  const again = addPlayer("Anna");
+  task.wait(1);
+  expect(coinsOf(again)).toBe(50);
+});
+```
+
+- **Import the module that listens for players.** Scripts such as `coins.server.ts` do not start by themselves in a test. Put that code in a module and import it in your test. If the test calls nothing from the module, write `import "./coins";`.
+- **The same name always gets the same `UserId`.** So when Anna comes back, your game finds what it saved for her. To choose the number, write `addPlayer("Anna", 42)`.
+- **A name can be in the game only once.** A second `addPlayer("Anna")` fails with `Anna is already in the game`.
+- **A player gets a character**, and a copy of `StarterGui` and `StarterPack`. All three are there at once. In Roblox they take a moment, so code that does not wait for them can pass here and fail in the game.
+- **With `Players.CharacterAutoLoads` off**, a player gets none of the three until your code calls `LoadCharacter`.
+- **Players leave by themselves after each test.** A player added in `beforeAll` stays for the whole file.
+
+### Run code as a player
+
+`asPlayer` runs a function as one player, as if on their computer. Inside it, `Players.LocalPlayer` is this player, and what the function sends to the server comes from them. In this test, `startHud` puts a player’s coins on their screen, and `buy` is the `RemoteEvent` for a purchase:
+
+```ts title="src/shared/shop.spec.ts"
+import { expect, it } from "@rbxts/jest-globals";
+import { addPlayer, asPlayer } from "bloodmoon/testing";
+import { startHud } from "./hud";
+import { buy, coinsShown, giveCoins } from "./shop";
+
+it("shows the price only to the player who pays", () => {
+  const anna = addPlayer("Anna");
+  const bob = addPlayer("Bob");
+  asPlayer(anna, () => startHud());
+  asPlayer(bob, () => startHud());
+  giveCoins(anna, 100);
+  giveCoins(bob, 100);
+
+  asPlayer(anna, () => buy.FireServer("sword"));
+
+  expect(coinsShown(anna)).toBe("50");
+  expect(coinsShown(bob)).toBe("100");
+});
+```
+
+- **What the function starts stays with the player**: the events it connects, such as `OnClientEvent`, and its `task.spawn`. When the player leaves, all of it stops.
+- **`FireClient(anna)` reaches only Anna, and `FireAllClients` reaches everybody.** So a test notices a message that goes to everybody by mistake.
+- **`asPlayer` returns what the function returns**, for example the answer of `InvokeServer`.
+- **Inside `asPlayer`, your code is a client.** Data stores and `FireClient` fail there, as in Roblox. Call functions of your server, such as `giveCoins`, outside `asPlayer`.
+- **Read `LocalPlayer` inside a function**, as `startHud` does. A file is loaded only once for all players, and an import at the top of your test loads it before your players join. `LocalPlayer` in the first lines of that file is then not your player. Often it is `undefined`, and you get an error such as `attempt to index nil with 'WaitForChild'`.
+- **There is only one game.** What the server creates is there for each player at once. A player cannot see `ServerStorage` in Roblox, but code inside `asPlayer` can, so a test does not catch that.
+
+In a test that [runs in Roblox Studio](#run-a-test-in-roblox-studio), these three functions fail and say why: a script cannot make a player there. If such a test needs a player, start it with `// @test-environment roblox-player`. Studio then gives you one real player.
 
 ## Test code that saves
 
