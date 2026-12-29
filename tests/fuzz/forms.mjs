@@ -21,7 +21,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { random } from "./gen.mjs";
 import { reasons } from "../scripts/ours.mjs";
-import { writesHidden } from "./forms_hidden.mjs";
+import { stepsHidden, writesHidden } from "./forms_hidden.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	only: { type: "string" },
@@ -125,6 +125,7 @@ const OWN = [
 	["a name in brackets is no place of a list", "listed_keys.ts", c => /\["\w+" \+ 1\]/.test(c.theirs)],
 	["the names that the compiler makes are apart from the program's", "temporary_names.ts", (c, x, y) => /\[with \w+ as _\w*\]$/.test(c.name) && x.code !== y.code && unnumbered(x.code) === unnumbered(y.code)],
 	["the clauses of a `switch` see what the others declare", "switch_scope.ts", c => /^(functions|classes): statement, in a case and used in another\b/.test(c.name)],
+	["`++` and `--` work out a target in parentheses once", "miscompiled_target_twice.ts", c => stepsHidden(c.text) && /^\s*(?!\s|\w+(\.\w+|\[(\w+|"[^"]*")\])? [-+]= 1$).+ [-+]= 1$/m.test(c.theirs)],
 ];
 /** Without the numbers that keep names of the compiler apart: `_exp_1` is `_exp`, and `_2` is `_`. */
 const unnumbered = luau => luau?.replace(/\b(_[a-zA-Z]\w*?)_\d+\b/g, "$1").replace(/\b_\d+\b/g, "_");

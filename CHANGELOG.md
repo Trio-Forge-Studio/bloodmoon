@@ -58,6 +58,8 @@
   The same could happen with such an interface in another file of your game, when the build used several cores.
 - `super.method()` in a static field or a `static` block, as in `class B extends A { static start = super.read(); }`, gives the method the class as its
   `this`. It got nothing, and stopped with `attempt to index nil` where it uses `this`, as with roblox-ts.
+- `(f().n)++` calls `f` once. With the target in parentheses, behind a `!` or a cast, and the value used, `f` was called twice, as with
+  roblox-ts, for `++` and for `--`.
 
 #### `try`, promises and generators
 
