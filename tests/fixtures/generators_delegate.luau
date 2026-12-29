@@ -151,7 +151,7 @@ local function chosen(first)
 end
 local function tried()
 	return TS.generator(function()
-		TS.try(function()
+		local _success, _error = pcall(function()
 			coroutine.yield(1)
 			local _next = inner().next
 			local _currentInput
@@ -162,11 +162,16 @@ local function tried()
 				end
 				_currentInput = coroutine.yield(_result.value)
 			end
-		end, function(e)
-			coroutine.yield(2)
-		end, function()
-			coroutine.yield(3)
 		end)
+		if not _success then
+			_success, _error = pcall(function()
+				coroutine.yield(2)
+			end)
+		end
+		coroutine.yield(3)
+		if not _success then
+			error(_error, 0)
+		end
 		return 4
 	end)
 end
