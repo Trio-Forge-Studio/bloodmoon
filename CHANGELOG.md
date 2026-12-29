@@ -90,6 +90,8 @@
 - **Five rules of `roblox-ts/` no longer take something of your own for Roblox's**, only because it has the same name: `prefer-task-library` a
   function `wait`, `delay` or `spawn`, `no-array-pairs` a `pairs`, `prefer-get-players` an object `Players`, `no-object-math` a type
   `Vector3`, and `no-user-defined-lua-tuple` a `$tuple` or a `LuaTuple`. eslint-plugin-roblox-ts reports them.
+- `roblox-ts/no-user-defined-lua-tuple` no longer reports `$tuple` where Roblox asks for one, as in
+  `store.UpdateAsync(key, (old) => $tuple(next))`: there is nothing else to write.
 
 ### Faster
 

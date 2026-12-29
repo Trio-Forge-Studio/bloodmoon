@@ -296,6 +296,10 @@ Other differences:
     function or method for a type, as in `function UDim() {}` and then `UDim + 1`.
   - `no-user-defined-lua-tuple`: a `LuaTuple` or a `$tuple` of your own, and where you declare them. One that is Roblox's under your name is
     still reported, such as `type LuaTuple<T extends Array<any>> = globalThis.LuaTuple<T>`: the compiler goes by the type.
+- `no-user-defined-lua-tuple` says nothing where the place asks for a `LuaTuple`, since there is nothing else to write: of
+  `store.UpdateAsync(key, (old) => $tuple(next))`, also with `LuaTuple<[Save]>` as the return type of that function, and of a `$tuple` that is given
+  to a parameter of that type. The place is a call, a property or a variable whose type wants one back. `function pair() { return $tuple(1, 2); }` is
+  reported, and so is a function that is given to `run<T>(get: () => T)`, which takes whatever it returns.
 
 ## Rules of Bloodmoon
 
