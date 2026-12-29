@@ -39,6 +39,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `numbers-as-text` | Some numbers in a text: `1 / 0`, `0 / 0`, `-0`, `1e-7` | `Infinity`, `NaN`, `0`, `1e-7` | `inf`, `nan`, `-0`, `1e-07` | It is Luau's own `tostring` | `differs_numbers_as_text` |
 | `error-as-text` | What a `catch` gets when the language itself stops, as for a field of `undefined` | A `TypeError`, an object | A text | Luau gives a text | `differs_error_as_text` |
 | `shared-functions` | A function that uses nothing from around it, made twice: `make() === make()`, two of them in a `Set` or as keys | Are two | Are one | Luau makes it once and gives it again, and to stop that costs memory and time | `differs_shared_functions` |
+| `tagged-escapes` | An escape that means nothing in a tagged template, `` tag`\8` `` | Makes the whole text `undefined`, and the tag reads it from `raw` | Is in the text as it is written | There is no `raw`, so the text would be lost, and the list would have a hole | `templates_tagged_escapes` |
 | `sort-by-value` | `sort()` without a function | By the text of each value: `[10, 9, 1]` gives `1, 10, 9` | By `<`: `1, 9, 10` | The types say so, and nobody wants numbers in the order of their text | `differs_sort_by_value` |
 | `sort-asks` | How often `sort` calls its function, and with which two | As the engine likes | As the sort of the runtime library likes | Nobody promises it, in JavaScript neither. The order that comes out is the same | `differs_sort_asks` |
 | `changed-while-visited` | What the function of a `forEach` over a `Set` or a `Map` takes out and puts in again | Is visited once more, since it stands at the end then | Need not be visited again | They are plain Luau tables, which have no order and so no end | `differs_changed_while_visited` |
@@ -61,8 +62,8 @@ Without an error in the game:
 | Name | What | Test |
 |---|---|---|
 | `lost-this` | A function that is put into a field gets no `this`: inside a class it reads the `this` of that class, elsewhere it stops with an error | `miscompiled_this`, `functions_this` |
-| `imported-let` | An imported `let` keeps the value that it had when the file loaded. After `import { count } from "./state"`, a `count++` in that file does not show, and `while (count < 10) add()` never ends. `state.count` of `import * as state` is right | |
 | `lost-exports` | An export is missing or keeps an old value, such as an exported `let` under two names | `miscompiled_exports`, `exports_let`, `tuples_order`, `namespaces_exports_lost`, `import_alias_rivals`, `upstream_exports`, `namespaces_exports` |
+| `let-passed-on` | An exported `let` keeps an old value where another file hands it on: with `export { count } from "./state"`, `export * from "./state"`, or `export { count }` after it was imported, those who import it from there see the value that it had when that file loaded. Import it from the file that declares it, or export a function, `export const getCount = () => count` | |
 | `place-in-thrown-text` | A text or a number that is thrown gets its place in front, `"Script:12: no"`: in a `catch`, `e === "no"` is false | `try_odd`, `try_basics`, `try_flow`, `effects_other` |
 | `component-as-text` | `<_Host />` and `<é />` are taken for elements of Roblox | `jsx_elements`, `jsx_letters` |
 | `generator-not-closed` | A generator that is not gone through to its end stays where it was: what its `finally` holds never runs. So it is after a `break`, a `return` or an error in a loop, and after an array pattern | `generator_not_closed` |
@@ -97,5 +98,3 @@ With an error in the game:
 | `nan-key` | `NaN` as a key: `map.set(0 / 0, 7)`, `set.add` | `miscompiled_nan_key` |
 | `made-list-size` | `size()` of an interface that is made from a list's type and declares it anew, `interface List extends Omit<number[], "push"> { size(): number }` | `miscompiled_size_of_made_list` |
 | `list-as-smaller-type` | A method of a list, a text, a map or a set, called behind a type that asks for only that method: `<T extends { size(): number }>(value: T) => value.size()`, or `const p: { push(value: number): number } = list`. Luau's tables have no such methods, and nothing there says that it is a list. Until it is repaired, ask for the list itself, `readonly number[]` | `miscompiled_list_as_smaller_type` |
-
-Rare, and later: `tagged-escapes`, `\65` and `\8` in a tagged template (`templates_tagged_escapes`).

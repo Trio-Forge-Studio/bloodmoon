@@ -32,6 +32,12 @@ pub struct Lower {
     pub uses_runtime: bool
     /// Exported variables that change, by the name importers read them from.
     pub slots: Map<u32, luau.Expr> = Map.new()
+    /// By imported name that is a `let` in its module: where each use reads it. See `imported_lets.blood`.
+    pub imported_lets: Map<u32, luau.Expr> = Map.new()
+    /// By `import` with such a name: the variable of its module.
+    pub let_modules: Map<u32, luau.Expr> = Map.new()
+    /// Those of them that come before the code above them.
+    pub pulled_up: Set<u32> = Set.new()
     /// Something is written to `exports` before the file ends.
     pub exports_early: bool = false
     /// `export =` says what the file gives.
@@ -129,6 +135,9 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.place = move place
     l.uses_runtime = false
     l.slots = Map.new()
+    l.imported_lets = Map.new()
+    l.let_modules = Map.new()
+    l.pulled_up = Set.new()
     l.exports_early = false
     l.exports_whole = false
     l.tries = Map.new()
@@ -158,16 +167,21 @@ pub fn Lower.file(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Do
 }
 
 pub fn Lower.tree(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Tree {
-    let used = usage(l.c.b, a, at)
+    let used = usage(l.c.b, a, at, place.has_own_elements(a, at))
     l.turn_to(move place, move used)
     let root = a.files[at].root
     l.c.count_from_here()
+    l.c.site = root
+    let known = l.c.r.gave_up.len()
     l.find_slots(a, at)
     l.find_kit_names(a, at)
-    let body = l.statements(a, root, a.children(root))
+    let all = l.find_imported_lets(a, at)
+    let body = l.statements(a, root, all)
     l.exports(a, at, mut body)
     l.check_given(a, at)
     if l.c.endless_since(root) is .Some(d) { l.diags.push(d) }
+    // A comparison that was given up says that the types do not fit, which may be wrong, and so may the Luau.
+    for d in l.c.r.gave_up[known..] { l.diags.push(d.clone()) }
     if l.uses_runtime && l.place.no_runtime != "" { l.refuse(root, l.place.no_runtime.clone()) }
     // Directives such as `--!strict` only count at the very top.
     let out: Vec<luau.Stmt> = []
@@ -200,6 +214,11 @@ pub fn Lower.refuse(mut l: Lower, node: u32, text: str) { l.note(node, syntax.RB
 /// Warns of something as roblox-ts does, by its text in `rbxts`.
 pub fn Lower.warn(mut l: Lower, node: u32, text: str) {
     l.warnings.push(check.Diag { node, code: syntax.WARNING, text: text.clone() })
+}
+
+/// Warns of something that roblox-ts says nothing of.
+pub fn Lower.warn_too(mut l: Lower, node: u32, text: str) {
+    l.warnings.push(check.Diag { node, code: syntax.OWN_WARNING, text: text.clone() })
 }
 
 priv fn Lower.note(mut l: Lower, node: u32, code: u32, text: str) {
@@ -376,8 +395,8 @@ pub fn Lower.is_mutable(l: Lower, sym: u32) -> bool { l.c.b.syms[sym].kind is .L
 pub fn Lower.is_const_name(l: Lower, a: syntax.Ast, id: u32) -> bool {
     if !(a.nodes[id].data is .Ident(_)) { return false }
     let sym = l.c.b.of[id]
-    // What is imported is never seen to change, even an exported `let`.
-    l.c.b.uses.contains(id) || (sym != check.NO_SYM && !l.may_change(a, sym))
+    if l.c.b.uses.lookup(id) is .Some(from) { return !l.imported_lets.contains(from) }
+    sym != check.NO_SYM && !l.may_change(a, sym)
 }
 
 /// Whether roblox-ts takes `sym` for a variable that can change: a parameter, or whatever stands
@@ -614,6 +633,7 @@ pub fn Lower.symbol_name(l: Lower, sym: u32, name: str) -> luau.Expr {
 pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     let .Ident(name) = a.nodes[id].data else { return .None }
     if l.c.b.uses.lookup(id) is .Some(from) {
+        if l.imported_lets.lookup(from) is .Some(place) { return place }
         if l.kit_value(a, id, from) is .Some(value) { return value }
         l.hoist_use(a, id, from)
         return l.declared(a, id)
@@ -685,7 +705,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     }
     if a.nodes[block].data is .Case { cond: .Some(test_node), .. } && test_node == at { return }
     // What a file as a whole declares comes after its statements.
-    if statement != block && l.stands_after(a, at, statement) { return }
+    if statement != block && (l.stands_after(a, at, statement) || l.pulled_up.contains(statement)) { return }
     if at == statement {
         if a.nodes[statement].data is .Func { mods, .. } && !mods.is_async { return }
         if a.nodes[statement].data is .Class { .. } { return }
@@ -704,6 +724,8 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
 // ---- Expressions ----
 
 pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
+    // Only while an attribute of `bloodmoon/ui` is lowered.
+    if l.elements.strings.len() > 0 && l.elements.strings.remove(id) is .Some(short) { return l.element_string(a, mut out, id, short) }
     l.check_value(a, id)
     let value = l.expr_of(a, mut out, id)
     if l.is_primitive_type(l.type_of(a, id)) { value.with(luau.PRIMITIVE) } else { value }
@@ -1034,12 +1056,9 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
 pub fn Lower.default(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: luau.Expr, init: u32) {
     let body: Vec<luau.Stmt> = []
     let value = l.expr(a, mut body, init)
-    if a.nodes[init].data is .Ident(text) && a.nodes[a.parent(init)].data is .ShortInit { name, .. } {
-        // roblox-ts looks up the `b` of `{ a = b }` as if it were the `a`, which leaves it as it is
-        // written, unless `a` is exported.
-        let place = l.expr(a, mut body, name)
-        if !place.is_id() { value = move place } else if !value.is_id() { value = luau.name(text) }
-    }
+    // roblox-ts takes the `b` of `({ a = b } = …)` for the `a`, and loses it when one of the two is exported and changes. Its
+    // `undefined` is a global that is not there, which is as good as `nil`.
+    if value is .Nil && a.nodes[init].data is .Ident(text) && a.nodes[a.parent(init)].data is .ShortInit { .. } { value = luau.name(text) }
     body.push(.Assign { target: id.clone(), op: "=", value: move value })
     out.push(.If { cond: luau.binary(id.clone(), "==", .Nil), yes: move body, no: [], chained: false })
 }

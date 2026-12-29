@@ -1,0 +1,73 @@
+namespace lower
+
+// `import { count } from "./state"`, where `count` is a `let` there. It can have another value each time it is read, so each use reads
+// `_state.count`, and no variable holds it. What is imported besides keeps its variable. It goes by the `let` alone, and not by whether
+// something changes it: then what a function of the other file does changes nothing here.
+
+/// Whether `e` exports what the file imports. No line of this file sets that again, so it goes out when the file ends, also a
+/// `let`: with the value of that moment for `export { count }`, as with `export { count } from`, and for `export default count`
+/// with the value of its own line.
+pub fn Lower.is_handed_on(l: Lower, e: check.Export) -> bool { e.value != check.NO_SYM && l.c.b.syms[e.value].kind is .Import }
+
+/// Finds the imported names of the file number `at` that are read from their module at each use, and answers the statements of the
+/// file. An import that stands below other code comes before it, as in JavaScript, when it has such a name.
+pub fn Lower.find_imported_lets(mut l: Lower, a: syntax.Ast, at: u64) -> Vec<u32> {
+    let all = a.children(a.files[at].root)
+    let started = false
+    for s in all {
+        let .Import { spec, name, items, type_only: false, bare: false, .. } = a.nodes[s].data else {
+            started = started || !leads_to_module(a, s)
+            continue
+        }
+        let found: Vec<(u32, u32)> = []
+        if name is .Some(n) && l.is_imported_let(a, n) && l.is_listed_default(a, check.linked(a, spec)) { found.push((n, check.NO_SYM)) }
+        for i in items {
+            let .Specifier { name: n, from, .. } = a.nodes[i].data else { continue }
+            if l.is_imported_let(a, n) { found.push((n, from ?? n)) }
+        }
+        if found.len() == 0 { continue }
+        let module = l.temp(module_temp(a.spec_text(spec)))
+        for f in found {
+            let place = if f.1 == check.NO_SYM { luau.prop(module.clone(), "default") } else { outer_prop(a, module.clone(), f.1) }
+            l.imported_lets.insert(l.c.b.of[f.0], move place)
+        }
+        l.let_modules.insert(s, move module)
+        if started { let _ = l.pulled_up.insert(s) }
+    }
+    if l.pulled_up.len() == 0 { return all }
+    let out: Vec<u32> = []
+    started = false
+    for s in all {
+        if !started && !leads_to_module(a, s) {
+            started = true
+            for other in all {
+                if l.pulled_up.contains(other) { out.push(other) }
+            }
+        }
+        if !l.pulled_up.contains(s) { out.push(s) }
+    }
+    out
+}
+
+/// Whether the name `id` that an import declares stands for a `let`, and is used.
+priv fn Lower.is_imported_let(l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let t = l.c.b.targets.lookup(l.c.b.of[id]) ?? check.Meant {}
+    t.value != check.NO_SYM && l.c.b.syms[t.value].kind is .Let && l.keeps_import(a, id)
+}
+
+/// Whether the module `file` exports a variable as `default`, `export { count as default }`. `export default count` only has the value
+/// of that moment.
+priv fn Lower.is_listed_default(l: Lower, a: syntax.Ast, file: u32) -> bool {
+    if file == check.NO_SYM { return false }
+    let .Some(i) = l.c.b.exports[file].at("default") else { return false }
+    a.nodes[l.c.b.exports[file].list[i].node].data is .Specifier { .. }
+}
+
+/// Whether the statement `s` runs another module and does nothing of its own.
+priv fn leads_to_module(a: syntax.Ast, s: u32) -> bool {
+    match a.nodes[s].data {
+        .Import { .. } | .ImportRequire { .. } | .ExportAll { .. } => true
+        .ExportList { spec, .. } => spec.is_some()
+        _ => false
+    }
+}

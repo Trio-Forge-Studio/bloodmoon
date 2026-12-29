@@ -1,0 +1,356 @@
+namespace lower
+
+// The strings that stand for a value of Roblox in an element: `Size="100% 40"` is `UDim2.new(1, 0, 0, 40)`, `AutomaticSize="Y"` is
+// `Enum.AutomaticSize.Y`. The compiler reads them, so no game does while it runs. What a string gets from an expression is a
+// number: `${n}% 8`. The strings are noted before the attribute is lowered, and [[Lower.expr]] asks here for each it comes to.
+
+/// What a string stands for.
+pub enum Short {
+    /// `100% 40`
+    Size
+    /// `8`
+    Length
+    /// `0.5 1`
+    Point
+    /// `#f2a900`
+    Color
+    /// An item's name.
+    Item { kind: str }
+}
+
+/// A piece of a string: a byte that is written, or the place of an expression.
+priv enum Piece {
+    Byte { c: u8 }
+    Hole { at: u64 }
+}
+
+const EMPTY_HELP: str = "This may be an empty string, which stands for nothing here. Write `a ? b : c` instead"
+
+const LENGTH_HELP: str = "A length is in pixels, `40`, a share, `50%`, or both, `100%-20`"
+
+/// What a string in place of a value of type `ty` stands for, if anything.
+pub fn Lower.short_for(mut l: Lower, a: syntax.Ast, ty: u32) -> Option<Short> {
+    for part in l.c.t.parts(l.c.non_null(ty)) {
+        if l.item_of(a, part) is .Some(item) { return .Some(.Item { kind: item.0.clone() }) }
+        let .Ref { sym, .. } = l.c.t.kinds[part] else { continue }
+        if !l.c.b.syms[sym].lib { continue }
+        match l.c.b.syms[sym].name {
+            "UDim2" => { return .Some(.Size) }
+            "UDim" => { return .Some(.Length) }
+            "Vector2" => { return .Some(.Point) }
+            "Color3" => { return .Some(.Color) }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// Notes the strings that the expression `id` may give, each to become what `short` says.
+pub fn Lower.note_strings(mut l: Lower, a: syntax.Ast, id: u32, short: Short) {
+    let at = a.skip_down(id)
+    match a.nodes[at].data {
+        .JsxExpr { expr: .Some(e), .. } => { return l.note_strings(a, e, short) }
+        .Cond { yes, no, .. } => {
+            l.note_strings(a, yes, short)
+            return l.note_strings(a, no, short)
+        }
+        .Binary { op: .Nullish, left, right } => {
+            l.note_strings(a, left, short)
+            return l.note_strings(a, right, short)
+        }
+        // A string that is not empty is never false, whatever it becomes.
+        .Binary { op: .Or, left, right } => {
+            if l.maybe(l.type_of(a, left), .EmptyStr) { return l.report(left, EMPTY_HELP) }
+            l.note_strings(a, left, short)
+            return l.note_strings(a, right, short)
+        }
+        // The left side is only given on when it is `undefined`. A string there could be empty.
+        .Binary { op: .And, left, right } => {
+            if l.maybe(l.type_of(a, left), .EmptyStr) { return l.report(left, EMPTY_HELP) }
+            return l.note_strings(a, right, short)
+        }
+        _ => {}
+    }
+    let parts = l.bounded_parts(l.type_of(a, at))
+    if !parts.any({ p => l.c.t.is_stringy(p) }) { return }
+    let is_written = a.nodes[at].data is .Str(_) | .TplText(_) | .Tpl { .. } || l.named_string(a, at) is .Some(_)
+    // Roblox reads the name of an item and a color by itself.
+    let is_read = short is .Item { .. } | .Color
+    if !is_written && !is_read {
+        l.report(at, "The compiler reads this string, so it has to be written here or in a `const` whose type is that string. Give the value of Roblox instead, such as ${example_of(short)}")
+        return
+    }
+    l.elements.strings.insert(at, short.clone())
+}
+
+priv fn example_of(short: Short) -> str {
+    match short {
+        .Size => "a `UDim2`"
+        .Length => "a `UDim`"
+        .Point => "a `Vector2`"
+        .Color => "a `Color3`"
+        .Item { kind } => "one of `Enum.$kind`"
+    }
+}
+
+/// The string that `id` always stands for: a `const`, or a field of one whose type is one string.
+priv fn Lower.named_string(mut l: Lower, a: syntax.Ast, id: u32) -> Option<str> {
+    let .Some(ty) = l.lasting_type(a, id) else { return .None }
+    if l.c.t.kinds[ty] is .StrLit { value, .. } { return .Some(value.clone()) }
+    // `const WIDE: Length = "8"`. Only in this file: nothing tells that another has changed when its types have not.
+    if !(a.nodes[id].data is .Ident(_)) { return .None }
+    let sym = l.c.b.of[id]
+    if sym == check.NO_SYM || l.c.b.syms[sym].decls.len() != 1 { return .None }
+    let decl = l.c.b.syms[sym].decls[0]
+    let .Decl { name, init: .Some(init), .. } = a.nodes[decl].data else { return .None }
+    if a.file_of(decl) != a.file_of(id) || !(a.nodes[name].data is .Ident(_)) { return .None }
+    l.string_of(a, a.skip_down(init))
+}
+
+/// The type of what `id` stands for whenever it is read, or nothing when it can change or has to be worked out. What TypeScript knows of a
+/// `let` at this place is no such type.
+priv fn Lower.lasting_type(mut l: Lower, a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .Ident(_) => if l.is_const_name(a, id) { .Some(l.c.node_ty[id]) } else { .None }
+        .Member { object, name, opt: false } => {
+            let .Some(of) = l.lasting_type(a, a.skip_down(object)) else { return .None }
+            let .Some(p) = l.c.prop(a, of, name) else { return .None }
+            .Some(l.c.read_type(p))
+        }
+        _ => .None
+    }
+}
+
+/// The string that is written at `id`.
+priv fn Lower.string_of(l: Lower, a: syntax.Ast, id: u32) -> Option<str> {
+    let .Str(raw) | .TplText(raw) = a.nodes[id].data else { return .None }
+    // An attribute without braces has no escapes.
+    .Some(if a.nodes[a.parent(id)].data is .JsxAttr { .. } { raw.clone() } else { syntax.cooked(raw) })
+}
+
+/// The value that the noted string `id` stands for.
+pub fn Lower.element_string(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, short: Short) -> luau.Expr {
+    // The game puts the name of an item and a color together by itself.
+    let is_joined = a.nodes[id].data is .Tpl { .. } && short is .Item { .. } | .Color
+    let written = if is_joined { Option<(Vec<Piece>, Vec<luau.Expr>)>.None } else { l.pieces_of(a, mut out, id) }
+    let .Some(found) = written else {
+        let ty = l.type_of(a, id)
+        let value = l.expr(a, mut out, id)
+        let may_miss = l.maybe(ty, .Undefined)
+        // It can be the value of Roblox already.
+        let is_mixed = l.bounded_parts(ty).any({ p => !l.c.t.is_stringy(p) && !l.c.is_nullish(p) })
+        if may_miss || is_mixed { value = l.keep_if_complex(mut out, move value, "string") }
+        let made = if short is .Item { kind } { luau.index(item_table(kind), value.clone()) } else { luau.lib_call("Color3", "fromHex", [value.clone()]) }
+        if is_mixed {
+            let is_string = luau.binary(luau.call(luau.name("type"), [value.clone()]), "==", luau.string("string"))
+            return .If { cond: Box.new(is_string), yes: Box.new(move made), no: Box.new(move value) }
+        }
+        // No string is false in Luau, so this is nothing only when there is none.
+        return if may_miss { luau.binary(move value, "and", move made) } else { made }
+    }
+    let (pieces, holes) = move found
+    let made: Result<luau.Expr, str> = match short {
+        .Size => {
+            let lengths = lengths_of(pieces, holes)
+            if lengths is .Some(all) && all.len() == 2 { .Ok(size_of(all[0], all[1])) } else { .Err("Two lengths are needed here, with a space between, as in `100% 40`. $LENGTH_HELP") }
+        }
+        .Length => {
+            let lengths = lengths_of(pieces, holes)
+            if lengths is .Some(all) && all.len() == 1 { .Ok(udim_of(all[0])) } else { .Err("One length is needed here, as in `8`. $LENGTH_HELP") }
+        }
+        .Point => {
+            let lengths = lengths_of(pieces, holes)
+            let is_right = lengths is .Some(all) && all.len() == 2 && !(all.any { x => x.share is .Some(_) })
+            if is_right && lengths is .Some(all) { .Ok(luau.lib_call("Vector2", "new", [pixels_of(all[0]), pixels_of(all[1])])) } else { .Err("Two numbers are needed here, with a space between, as in `0.5 0.5`") }
+        }
+        .Color => {
+            let text = written_in(pieces)
+            let color = if text is .Some(t) { color_of(t) } else { Option<luau.Expr>.None }
+            if color is .Some(c) { .Ok(c.clone()) } else { .Err("A color is written as `#f2a900` or `#fa0`") }
+        }
+        .Item { kind } => {
+            let text = written_in(pieces)
+            if text is .Some(t) { .Ok(if luau.is_name(t) { luau.prop(item_table(kind), t) } else { luau.index(item_table(kind), luau.string(t)) }) } else { .Err("The name of an item of `Enum.$kind` is needed here") }
+        }
+    }
+    match made {
+        .Ok(value) => value.clone()
+        .Err(why) => {
+            l.report(id, why)
+            .None
+        }
+    }
+}
+
+priv fn item_table(kind: str) -> luau.Expr { luau.prop(luau.name("Enum"), kind) }
+
+/// What the string `id` is written as, with the values it gets, when it is written there or in a `const`.
+priv fn Lower.pieces_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Option<(Vec<Piece>, Vec<luau.Expr>)> {
+    let pieces: Vec<Piece> = []
+    let values: Vec<luau.Expr> = []
+    match a.nodes[id].data {
+        .Str(_) | .TplText(_) => add_bytes(mut pieces, l.string_of(a, id) ?? "")
+        .Tpl { texts, exprs } => {
+            for e in exprs {
+                if !l.always(l.type_of(a, e), .Num, .None) { l.report(e, "Only a number can stand here: the compiler reads the string around it") }
+            }
+            for i in 0..texts.len() {
+                add_bytes(mut pieces, syntax.cooked(texts[i]))
+                if i < exprs.len() { pieces.push(.Hole { at: i }) }
+            }
+            values = l.in_order(a, mut out, exprs)
+        }
+        _ => {
+            let .Some(text) = l.named_string(a, id) else { return .None }
+            add_bytes(mut pieces, text)
+        }
+    }
+    .Some((move pieces, move values))
+}
+
+priv fn add_bytes(mut out: Vec<Piece>, text: str) {
+    for i in 0..text.len() { out.push(.Byte { c: text.byte(i) }) }
+}
+
+/// The string, when nothing in it is worked out.
+priv fn written_in(pieces: Vec<Piece>) -> Option<str> {
+    let out: Vec<u8> = []
+    for p in pieces {
+        let .Byte { c } = p else { return .None }
+        out.push(c)
+    }
+    .Some(std.text.from_utf8(out) ?? "")
+}
+
+/// A length: how much of the parent, and how many pixels.
+pub struct Length {
+    share: Option<luau.Expr> = .None
+    pixels: Option<luau.Expr> = .None
+}
+
+/// The lengths in a string, with spaces between, or nothing when it is written otherwise.
+priv fn lengths_of(pieces: Vec<Piece>, holes: Vec<luau.Expr>) -> Option<Vec<Length>> {
+    let out: Vec<Length> = []
+    let at: u64 = 0
+    loop {
+        while at < pieces.len() && is_byte(pieces, at, ' ') { at += 1 }
+        if at == pieces.len() { return .Some(move out) }
+        let length = Length {}
+        let is_first = true
+        while at < pieces.len() && !is_byte(pieces, at, ' ') {
+            let is_minus = is_byte(pieces, at, '-')
+            if is_minus || is_byte(pieces, at, '+') { at += 1 } else if !is_first { return .None }
+            let .Some(number) = number_at(pieces, mut at) else { return .None }
+            let is_share = is_byte(pieces, at, '%')
+            if is_share { at += 1 }
+            // The share comes first, and each only once.
+            if length.pixels is .Some(_) || is_share && length.share is .Some(_) { return .None }
+            let value: luau.Expr = match number {
+                .Written { text } => .Num(if is_share { hundredth(text) } else { text.clone() })
+                .Given { hole } => if is_share { luau.binary(holes[hole].clone(), "/", luau.number(100)) } else { holes[hole].clone() }
+            }
+            if is_minus { value = luau.unary("-", move value) }
+            if is_share { length.share = .Some(move value) } else { length.pixels = .Some(move value) }
+            is_first = false
+        }
+        out.push(move length)
+    }
+}
+
+priv enum Number {
+    Written { text: str }
+    Given { hole: u64 }
+}
+
+priv fn is_byte(pieces: Vec<Piece>, at: u64, c: u8) -> bool { at < pieces.len() && pieces[at] is .Byte { c: own } && own == c }
+
+/// The number that begins at `at`, which goes behind it.
+priv fn number_at(pieces: Vec<Piece>, mut at: u64) -> Option<Number> {
+    if at < pieces.len() && pieces[at] is .Hole { at: hole } {
+        at += 1
+        return .Some(.Given { hole })
+    }
+    let text: Vec<u8> = []
+    let dots: u64 = 0
+    while at < pieces.len() && pieces[at] is .Byte { c } && (syntax.is_digit(c) || c == '.') {
+        if c == '.' { dots += 1 }
+        text.push(c)
+        at += 1
+    }
+    if text.len() == 0 || dots > 1 || !syntax.is_digit(text[text.len() - 1]) { return .None }
+    // `5${n}` is no number.
+    if at < pieces.len() && pieces[at] is .Hole { .. } { return .None }
+    let number = std.text.from_utf8(text) ?? "0"
+    .Some(.Written { text: if number.starts_with(".") { "0$number" } else { number } })
+}
+
+/// A hundredth of the number that `text` is. It moves the point, so that `33.3` is `0.333` and nothing is rounded.
+priv fn hundredth(text: str) -> str {
+    let point = text.find(".") ?? text.len()
+    let whole = text[0..point].clone()
+    let rest = if point < text.len() { text[point + 1..].clone() } else { "" }
+    while whole.len() < 3 { whole = "0$whole" }
+    let cut = whole.len() - 2
+    rest = "${whole[cut..]}$rest"
+    whole = whole[0..cut].clone()
+    while rest.ends_with("0") { rest = rest[0..rest.len() - 1].clone() }
+    while whole.len() > 1 && whole.starts_with("0") { whole = whole[1..].clone() }
+    if rest == "" { whole } else { "$whole.$rest" }
+}
+
+test "a hundredth of a number is written without rounding" {
+    assert hundredth("100") == "1" && hundredth("50") == "0.5" && hundredth("33.3") == "0.333" && hundredth("0") == "0"
+    assert hundredth("5") == "0.05" && hundredth("0.5") == "0.005" && hundredth("250") == "2.5" && hundredth("1200") == "12"
+}
+
+priv fn share_of(length: Length) -> luau.Expr { if length.share is .Some(value) { value.clone() } else { luau.number(0) } }
+
+priv fn pixels_of(length: Length) -> luau.Expr { if length.pixels is .Some(value) { value.clone() } else { luau.number(0) } }
+
+priv fn udim_of(x: Length) -> luau.Expr { luau.lib_call("UDim", "new", [share_of(x), pixels_of(x)]) }
+
+priv fn size_of(x: Length, y: Length) -> luau.Expr {
+    if x.share is .None && y.share is .None { return luau.lib_call("UDim2", "fromOffset", [pixels_of(x), pixels_of(y)]) }
+    if x.pixels is .None && y.pixels is .None { return luau.lib_call("UDim2", "fromScale", [share_of(x), share_of(y)]) }
+    luau.lib_call("UDim2", "new", [share_of(x), pixels_of(x), share_of(y), pixels_of(y)])
+}
+
+/// `Color3.fromRGB(242, 169, 0)` for `#f2a900`.
+priv fn color_of(text: str) -> Option<luau.Expr> {
+    let is_short = text.len() == 4
+    if !text.starts_with("#") || !(is_short || text.len() == 7) { return .None }
+    let parts: Vec<luau.Expr> = []
+    for i in 0..3u64 {
+        let first = if is_short { 1 + i } else { 1 + 2 * i }
+        let high = hex_digit(text.byte(first)) ?? 16
+        let low = hex_digit(text.byte(if is_short { first } else { first + 1 })) ?? 16
+        if high > 15 || low > 15 { return .None }
+        parts.push(luau.number(high * 16 + low))
+    }
+    .Some(luau.lib_call("Color3", "fromRGB", move parts))
+}
+
+priv fn hex_digit(c: u8) -> Option<i64> {
+    if syntax.is_digit(c) { return .Some((c - '0').to_i64()) }
+    if c >= 'a' && c <= 'f' { return .Some((c - 'a').to_i64() + 10) }
+    if c >= 'A' && c <= 'F' { return .Some((c - 'A').to_i64() + 10) }
+    .None
+}
+
+/// The lengths that the string `id` has, for a word that takes several. It has to be written in the attribute.
+pub fn Lower.element_lengths(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Option<Vec<Length>> {
+    let at = a.skip_down(given_in(a, id))
+    let .Some(found) = l.pieces_of(a, mut out, at) else { return .None }
+    lengths_of(found.0, found.1)
+}
+
+pub fn Length.udim(x: Length) -> luau.Expr { udim_of(x) }
+
+/// Works out what is not known yet, so that it can be written twice.
+pub fn Lower.keep_length(mut l: Lower, mut out: Vec<luau.Stmt>, move x: Length, name: str) -> Length {
+    if x.share is .Some(share) { x.share = .Some(l.keep_if_complex(mut out, share.clone(), name)) }
+    if x.pixels is .Some(pixels) { x.pixels = .Some(l.keep_if_complex(mut out, pixels.clone(), name)) }
+    move x
+}
+
+pub fn Length.udim2(x: Length, y: Length) -> luau.Expr { size_of(x, y) }

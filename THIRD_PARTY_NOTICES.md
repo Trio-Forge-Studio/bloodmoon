@@ -45,7 +45,7 @@ project's license and copyright notice follows in full.
 | [Żmij](https://github.com/vitaut/zmij) | as in Blood | MIT | How Blood's standard library writes numbers |
 | [Dragonbox](https://github.com/jk-jeon/dragonbox) | as in Blood | Apache 2.0 with LLVM Exceptions | Parts of the same |
 | [Luau](https://github.com/luau-lang/luau) | 0.751 | MIT, twice | `apps/bloodmoon-luau/luau`, unchanged: the program that runs the specs of `bloodmoon test`. Its table of characters that look alike comes from Unicode, under the Unicode License below |
-| [Unicode Character Database](https://www.unicode.org/ucd/) | 15.1.0 | Unicode License V3 | Which characters can stand in a name: `packages/syntax/src/unicode.blood`, made from `DerivedCoreProperties.txt`, and which take how many columns: `packages/format/src/characters.blood`, made by way of the packages `emoji-regex`, `get-east-asian-width`, `narrow-emojis` and `is-es5-identifier-name` |
+| [Unicode Character Database](https://www.unicode.org/ucd/) | 15.1.0 | Unicode License V3 | Which characters can stand in a name: `packages/syntax/src/unicode.blood`, made from `DerivedCoreProperties.txt`; where a string is cut into grapheme clusters in `bloodmoon test`: `packages/testing/luau/graphemes_table.luau`, made from `GraphemeBreakProperty.txt`, `emoji-data.txt` and `DerivedCoreProperties.txt`; and which take how many columns: `packages/format/src/characters.blood`, made by way of the packages `emoji-regex`, `get-east-asian-width`, `narrow-emojis` and `is-es5-identifier-name` |
 
 The website in `apps/site/` has notices of its own, for its theme and its fonts: [`apps/site/THIRD_PARTY_NOTICES.md`](apps/site/THIRD_PARTY_NOTICES.md).
 
