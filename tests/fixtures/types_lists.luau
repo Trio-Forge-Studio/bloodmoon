@@ -693,12 +693,11 @@ local function made(values)
 	local copy = table.clone(values)
 	table.insert(copy, 1)
 	print(table.concat(copy, ","), table.concat(values, ","), copy == values)
-	local _exp = values
 	local _arg = function(value, at)
 		return value * 10 + at
 	end
-	local _result = table.create(#_exp)
-	for _k, _v in _exp do
+	local _result = table.create(#values)
+	for _k, _v in values do
 		_result[_k] = _arg(_v, _k - 1)
 	end
 	print(table.concat(_result, ","), table.concat(values, ","))
@@ -708,14 +707,14 @@ local function made(values)
 		_length += 1
 		_result_1[_length] = _char
 	end
-	local _exp_1 = table.concat(_result_1, "|")
+	local _exp = table.concat(_result_1, "|")
 	local _result_2 = {}
 	local _length_1 = 0
 	for _char in string.gmatch("", utf8.charpattern) do
 		_length_1 += 1
 		_result_2[_length_1] = _char
 	end
-	print(_exp_1, #_result_2)
+	print(_exp, #_result_2)
 	local _set = {}
 	for _, _v in values do
 		_set[_v] = true
@@ -730,20 +729,19 @@ local function made(values)
 	local _result_4 = table.clone(_result_3)
 	table.sort(_result_4)
 	-- ▲ ReadonlyArray.toSorted ▲
-	local _exp_2 = table.concat(_result_4, ",")
-	local _exp_3 = {
-		[3] = true,
-	}
+	local _exp_1 = table.concat(_result_4, ",")
 	local _arg_1 = function(value, at)
 		return value + at
 	end
 	local _result_5 = {}
 	local _length_3 = 0
-	for _v in _exp_3 do
+	for _v in {
+		[3] = true,
+	} do
 		_length_3 += 1
 		_result_5[_length_3] = _arg_1(_v, _length_3 - 1)
 	end
-	print(_exp_2, table.concat(_result_5, ","))
+	print(_exp_1, table.concat(_result_5, ","))
 	local _result_6 = {}
 	local _length_4 = 0
 	for _result_7 in counting(3).next do
@@ -754,14 +752,13 @@ local function made(values)
 		_result_6[_length_4] = _result_7.value
 	end
 	print(table.concat(_result_6, ","))
-	local _exp_4 = counting(3)
 	local _arg_2 = function(value, at)
 		print("take", value, at)
 		return value * 2
 	end
 	local _result_7 = {}
 	local _length_5 = 0
-	for _result_8 in _exp_4.next do
+	for _result_8 in counting(3).next do
 		if _result_8.done then
 			break
 		end

@@ -253,13 +253,12 @@ local function listed()
 		_result[_length_6] = _k
 	end
 	local _exp_3 = sorted(_result)
-	local _exp_4 = map
 	local _arg = function(value)
 		return value * 2
 	end
 	local _result_1 = {}
 	local _length_7 = 0
-	for _, _v in _exp_4 do
+	for _, _v in map do
 		_length_7 += 1
 		_result_1[_length_7] = _arg(_v, _length_7 - 1)
 	end
@@ -271,25 +270,23 @@ local function listed()
 		_length_8 += 1
 		_result_2[_length_8] = _v
 	end
-	local _exp_5 = ordered(_result_2)
-	local _exp_6 = set
+	local _exp_4 = ordered(_result_2)
 	local _arg_1 = function(value, at)
 		return value * 10 + at - at
 	end
 	local _result_3 = {}
 	local _length_9 = 0
-	for _k in _exp_6 do
+	for _k in set do
 		_length_9 += 1
 		_result_3[_length_9] = _arg_1(_k, _length_9 - 1)
 	end
-	print(_exp_5, ordered(_result_3))
-	local _exp_7 = map
+	print(_exp_4, ordered(_result_3))
 	local _arg_2 = function(_, at)
 		return at
 	end
 	local _result_4 = {}
 	local _length_10 = 0
-	for _k in _exp_7 do
+	for _k in map do
 		_length_10 += 1
 		_result_4[_length_10] = _arg_2(_k, _length_10 - 1)
 	end
@@ -300,27 +297,27 @@ local function listed()
 		_length_11 += 1
 		_result_5[_length_11] = { _k, _v }
 	end
-	local _exp_8 = #_result_5
+	local _exp_5 = #_result_5
 	local _array_6 = {}
 	local _length_12 = #_array_6
 	for _v in set do
 		_length_12 += 1
 		_array_6[_length_12] = { _v, _v }
 	end
-	local _exp_9 = #_array_6
+	local _exp_6 = #_array_6
 	local _array_7 = {}
 	local _length_13 = #_array_7
 	for _k, _v in map do
 		_length_13 += 1
 		_array_7[_length_13] = { _k, _v }
 	end
-	print(_exp_8, _exp_9, #_array_7)
+	print(_exp_5, _exp_6, #_array_7)
 	-- The function is worked out once, after the source.
-	local _exp_10 = map
+	local _exp_7 = map
 	local _arg_3 = doubling()
 	local _result_6 = {}
 	local _length_14 = 0
-	for _, _v in _exp_10 do
+	for _, _v in _exp_7 do
 		_length_14 += 1
 		_result_6[_length_14] = _arg_3(_v, _length_14 - 1)
 	end
