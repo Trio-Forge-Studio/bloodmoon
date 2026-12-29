@@ -743,6 +743,66 @@ show("an `Iterable`", function()
 	end
 	return all(each(Pair.new())) .. ", " .. all(each(made()))
 end)
+show("a type with nothing but an iterator", function()
+	local Two
+	do
+		Two = setmetatable({}, {
+			__tostring = function()
+				return "Two"
+			end,
+		})
+		Two.__index = Two
+		function Two.new(...)
+			local self = setmetatable({}, Two)
+			return self:constructor(...) or self
+		end
+		function Two:constructor(name)
+			self.name = name
+			self.at = 0
+		end
+		function Two:next()
+			self.at += 1
+			return if self.at > 2 then {
+				done = true,
+				value = self.at,
+			} else {
+				done = false,
+				value = self.name .. tostring(self.at),
+			}
+		end
+		Two[Symbol.iterator] = function(self)
+			return self
+		end
+	end
+	local function made()
+		return TS.generator(function()
+			coroutine.yield("m")
+			return 7
+		end)
+	end
+	local ends = {}
+	local function each(from)
+		return TS.generator(function()
+			local _next = from.next
+			local _currentInput
+			local _returnValue
+			while true do
+				local _result = _next(_currentInput)
+				if _result.done then
+					_returnValue = _result.value
+					break
+				end
+				_currentInput = coroutine.yield(_result.value)
+			end
+			table.insert(ends, _returnValue)
+		end)
+	end
+	return table.concat({ all(each(Two.new("t"))), all(each(made())), all(each({
+		[Symbol.iterator] = function(self)
+			return Two.new("o")
+		end,
+	})), table.concat(ends, " ") }, ", ")
+end)
 show("one of two", function()
 	local Left
 	do

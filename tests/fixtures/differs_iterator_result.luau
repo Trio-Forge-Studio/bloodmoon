@@ -20,45 +20,47 @@ local bag = {
 }
 local function first()
 	local _exitType, _returns = TS.try(function()
-		local _own = bag["@@iterator"]
-		local _iterator = bag
-		if _own then
-			_iterator = _own(bag)
-		end
-		local _next = _iterator.next
-		local _isMethod = rawget(_iterator, "next") == nil or next(_iterator, next(_iterator)) ~= nil
-		local _inside = false
-		local _loop = function()
-			while true do
-				_inside = false
-				local _result = if _isMethod then _next(_iterator) else _next()
-				if _result.done then
-					return nil
+		do
+			local _own = bag["@@iterator"]
+			local _iterator = bag
+			if _own then
+				_iterator = _own(bag)
+			end
+			local _next = _iterator.next
+			local _isMethod = rawget(_iterator, "next") == nil or next(_iterator, next(_iterator)) ~= nil
+			local _inside = false
+			local _loop = function()
+				while true do
+					_inside = false
+					local _result = if _isMethod then _next(_iterator) else _next()
+					if _result.done then
+						return nil
+					end
+					_inside = true
+					local n = _result.value
+					return TS.TRY_RETURN, table.pack(n)
 				end
-				_inside = true
-				local n = _result.value
-				return TS.TRY_RETURN, table.pack(n)
 			end
-		end
-		local _success, _exit, _returns_1
-		if _iterator["return"] == nil then
-			_success = true
-			_exit, _returns_1 = _loop()
-		else
-			_success, _exit, _returns_1 = pcall(_loop)
-		end
-		if not _success then
-			if _inside then
-				pcall(_iterator["return"], _iterator)
+			local _success, _exit, _returns_1
+			if _iterator["return"] == nil then
+				_success = true
+				_exit, _returns_1 = _loop()
+			else
+				_success, _exit, _returns_1 = pcall(_loop)
 			end
-			error(_exit, 0)
-		end
-		if _exit then
-			local _close = _iterator["return"]
-			if _close ~= nil then
-				_close(_iterator)
+			if not _success then
+				if _inside then
+					pcall(_iterator["return"], _iterator)
+				end
+				error(_exit, 0)
 			end
-			return _exit, _returns_1
+			if _exit then
+				local _close = _iterator["return"]
+				if _close ~= nil then
+					_close(_iterator)
+				end
+				return _exit, _returns_1
+			end
 		end
 	end, function()
 		return TS.TRY_RETURN, table.pack("error")

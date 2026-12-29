@@ -39,7 +39,7 @@ pub enum Asks {
 }
 
 /// What is to know of `ty`, when each of its members is a generator or has an iterator of its own. Reports at `node` one that a
-/// list can be too.
+/// list can be too, but for `yield*`: that asks when it runs, and stops at a list.
 pub fn Lower.own_iterators(mut l: Lower, a: syntax.Ast, node: u32, ty: u32) -> Asks {
     if l.c.t.is_any(ty) || ty == check.NEVER { return .No }
     let of = Own { makes_generators: true, closes: .Never, node }
@@ -85,7 +85,7 @@ pub fn Lower.own_iterators(mut l: Lower, a: syntax.Ast, node: u32, ty: u32) -> A
         }
     }
     if all_generators { return .No }
-    if listed {
+    if listed && !(a.nodes[a.parent(a.skip_up(node))].data is .Yield { .. }) {
         l.refuse(node, LISTED_TOO)
         return .Refused
     }
@@ -224,19 +224,35 @@ priv fn Lower.may_be_listed(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
 /// A loop over `from`, of the type of `expr`, which has an iterator of its own. When the iterator has a `return`, leaving the loop
 /// before its end calls it, and so the loop is a function: `pcall` then says how it was left.
 pub fn Lower.own_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, own: Own, init: u32, expr: u32, body: u32, move from: luau.Expr) {
-    let loop_ = a.parent(expr)
-    let steps = l.steps_of(a, mut out, expr, l.bound(l.type_of(a, expr)), move from, own.closes != Closes.Never)
-    let turn: Vec<luau.Stmt> = []
-    l.push_hoists(mut turn, init)
     if own.closes == Closes.Never {
-        let result = l.keep(mut turn, steps.take([]), "result")
-        turn.push(when(luau.prop(result.clone(), "done"), [.Break]))
-        let value = l.step_value(a, mut turn, init, move result)
-        l.loop_value(a, mut turn, init, move value)
-        turn.append_move(l.nested(a, body))
-        out.push(.While { cond: .True, body: move turn })
+        l.plain_loop(a, mut out, init, expr, body, move from)
         return
     }
+    // In a block of its own: Luau lets a function have 200 locals at once, and these are seven.
+    let block: Vec<luau.Stmt> = []
+    l.closing_loop(a, mut block, own, init, expr, body, move from)
+    out.push(.Do { body: move block })
+}
+
+/// The loop over an iterator that has no `return`.
+priv fn Lower.plain_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, expr: u32, body: u32, move from: luau.Expr) {
+    let steps = l.steps_of(a, mut out, expr, l.bound(l.type_of(a, expr)), move from, false)
+    let turn: Vec<luau.Stmt> = []
+    l.push_hoists(mut turn, init)
+    let result = l.keep(mut turn, steps.take([]), "result")
+    turn.push(when(luau.prop(result.clone(), "done"), [.Break]))
+    let value = l.step_value(a, mut turn, init, move result)
+    l.loop_value(a, mut turn, init, move value)
+    turn.append_move(l.nested(a, body))
+    out.push(.While { cond: .True, body: move turn })
+}
+
+/// The loop over an iterator that has or may have a `return`.
+priv fn Lower.closing_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, own: Own, init: u32, expr: u32, body: u32, move from: luau.Expr) {
+    let loop_ = a.parent(expr)
+    let steps = l.steps_of(a, mut out, expr, l.bound(l.type_of(a, expr)), move from, true)
+    let turn: Vec<luau.Stmt> = []
+    l.push_hoists(mut turn, init)
     let object = steps.iterator()
     let sure = own.closes == Closes.Always
     // Asked for when it is called: `next` may have changed it.

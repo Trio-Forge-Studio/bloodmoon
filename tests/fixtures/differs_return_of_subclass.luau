@@ -72,32 +72,34 @@ local hidden = Closes.new()
 print(first(hidden))
 print(hidden.closed)
 local seen = Closes.new()
-local _iterator = seen["@@iterator"](seen)
-local _next = _iterator.next
-local _inside = false
-local _success, _exit = pcall(function()
-	while true do
-		_inside = false
-		local _result = _next(_iterator)
-		if _result.done then
-			return nil
+do
+	local _iterator = seen["@@iterator"](seen)
+	local _next = _iterator.next
+	local _inside = false
+	local _success, _exit = pcall(function()
+		while true do
+			_inside = false
+			local _result = _next(_iterator)
+			if _result.done then
+				return nil
+			end
+			_inside = true
+			local n = _result.value
+			if n == 2 then
+				break
+			end
 		end
-		_inside = true
-		local n = _result.value
-		if n == 2 then
-			break
+		return true
+	end)
+	if not _success then
+		if _inside then
+			pcall(_iterator["return"], _iterator)
 		end
+		error(_exit, 0)
 	end
-	return true
-end)
-if not _success then
-	if _inside then
-		pcall(_iterator["return"], _iterator)
+	if _exit then
+		_iterator["return"](_iterator)
 	end
-	error(_exit, 0)
-end
-if _exit then
-	_iterator["return"](_iterator)
 end
 print(seen.closed)
 return nil

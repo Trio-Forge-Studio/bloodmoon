@@ -129,6 +129,19 @@ show("an `Iterable`", () => {
 	function* made() { yield "m"; }
 	return all(each(new Pair())) + ", " + all(each(made()));
 });
+show("a type with nothing but an iterator", () => {
+	interface Effect { [Symbol.iterator](): { next(...args: [] | [undefined]): IteratorResult<string, number> }; }
+	class Two {
+		constructor(readonly name: string) {}
+		private at = 0;
+		next() { this.at += 1; return this.at > 2 ? { done: true as const, value: this.at } : { done: false as const, value: this.name + this.at }; }
+		[Symbol.iterator]() { return this; }
+	}
+	function* made() { yield "m"; return 7; }
+	const ends: number[] = [];
+	function* each(from: Effect) { ends.push(yield* from); }
+	return [all(each(new Two("t"))), all(each(made())), all(each({ [Symbol.iterator]() { return new Two("o"); } })), ends.join(" ")].join(", ");
+});
 show("one of two", () => {
 	class Left { left = 1; *[Symbol.iterator]() { yield "left"; } }
 	class Right { right = 1; *[Symbol.iterator]() { yield "right"; } }
