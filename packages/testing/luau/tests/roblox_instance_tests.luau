@@ -165,8 +165,8 @@ tests["moving one tells the old and the new parents"] = function()
 	list(
 		heard,
 		"from.DescendantRemoving(model) from.DescendantRemoving(part) from.ChildRemoved(model) to.ChildAdded(model)"
-			.. " to.DescendantAdded(model) to.DescendantAdded(part) part.AncestryChanged(model) signal 0"
-			.. " model.Changed(Parent)"
+			.. " to.DescendantAdded(model) to.DescendantAdded(part) part.AncestryChanged(model) model.Changed(Parent)"
+			.. " signal 0"
 	)
 	model.Name = "model"
 	same(#heard, 9)

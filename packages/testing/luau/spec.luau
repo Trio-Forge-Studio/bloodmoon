@@ -6,6 +6,7 @@ local make_expect = require("./expect").make
 local make_chain = require("./chain").make
 local make_coroutine = require("./coroutines")
 local make_mock = require("./mock").make
+local make_players = require("./players").make
 local make_modules = require("./modules").make
 local make_show = require("./show").make
 local lunit = require("./lunit")
@@ -26,6 +27,8 @@ export type Place = {
 	task: { spawn: (any, ...any) -> any },
 	now: () -> number,
 	wait_for: (done: () -> boolean, seconds: number) -> "done" | "late" | "stuck",
+	-- What a test does with players. Not there in Roblox itself.
+	visits: any?,
 	-- What the program's threads wait for.
 	waiting: () -> { string },
 	say: (event: any) -> (),
@@ -63,6 +66,11 @@ local function is_part_of_jest(file: string): boolean
 	return string.find(file, "/@rbxts/jest[^/]*/") ~= nil or string.find(file, "/@rbxts%-js/jest[^/]*/") ~= nil
 end
 
+-- The module of our own library that a test takes players from. What a game gets of it only says that it is for tests.
+local function is_testing(file: string): boolean
+	return string.find(file, "/include/bloodmoon/testing%.luau$") ~= nil
+end
+
 -- `jest.useFakeTimers().mock(...)`: those of `jest` that give `jest` itself.
 local RETURNS_ITSELF: { [string]: boolean } = {}
 for _, name in { "mock", "doMock", "setMock", "unmock", "dontMock", "resetModules", "isolateModules", "useFakeTimers", "useRealTimers" } do
@@ -96,6 +104,7 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 		seconds = job.seconds,
 		env = env,
 		owner = place.owner,
+		visits = place.visits,
 	}
 	local timers = make_timers(host)
 	host.waiting = function(): { string }
@@ -138,6 +147,7 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 	env.expect = chain.expect
 
 	local uses_jest = false
+	local players: any = nil
 	host.is_module = function(value: any): boolean
 		return place.typeof(value) == "Instance" and value:IsA("ModuleScript")
 	end
@@ -146,6 +156,9 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 		if file and is_jest(file) then
 			uses_jest = true
 			return for_jest
+		elseif file and is_testing(file) then
+			host.leave = players.leave
+			return players.testing
 		end
 		return nil
 	end
@@ -161,6 +174,7 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 		return place.load(module, name)
 	end
 	host.failure_of = core.failure_of
+	players = make_players(host)
 	local modules = make_modules(host)
 	env.require = modules.require
 	for _, family in { timers.jest, modules.jest } do

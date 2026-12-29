@@ -5,7 +5,7 @@
 // first: nearly all programs are right. In every fifth, a first member asks for a last one, which has no answer.
 // What else a checker can remember of one file and use for the next has its own makers: generic types that lead to each
 // other with another argument, tuples of Luau that an interface extends, bounds that leave nothing, unions with a class
-// of the library. Each program has some of the makers only, so that those meet.
+// of the library, lists written in more than one place. Each program has some of the makers only, so that those meet.
 // The Luau of the lines at the end of each file hangs on the types: `+`, `for`, an index, a test, which overload it is.
 import { random } from "../scripts/random.mjs";
 
@@ -116,6 +116,7 @@ export function ring(number, given) {
 	];
 	// Few in each program, so that questions about the same types come up in several files.
 	const some_arguments = [1, 2, 3].map(() => pick(["number", "string", "string", "\"ok\"", "string[]", "string[]", "string[][]", "string | string[]"]));
+	const some_lists = ["number[]", "string[]", "boolean[]", "[number]", "[string]", "[boolean]", "readonly number[]", "[number, string]"];
 	/** A generic type with an argument, or undefined when there is none yet. */
 	const applied = home => {
 		const all = boxes.filter(b => b.kind === "generic type" && (b.file !== home.file || b.at < home.at));
@@ -251,8 +252,23 @@ export function ring(number, given) {
 			const [x, t] = written(box);
 			add(box, `export function ${box.name}<A extends @>(x: A) { if (x) print(1); return x; }`, x, { value: `${box.name}(${value_of(x.length < 40 ? x : "never", t)})`, type: `ReturnType<typeof ${box.name}>`, t: x.length < 40 ? t : X });
 		},
+		() => {
+			// Which of two comes last in a union goes by where they are written. One that is written inside a type of its own elsewhere has nothing to do with it.
+			const [one, other] = [pick(some_lists), pick(some_lists)];
+			const near = add_box("question", "q");
+			const last = `Last<${one} | ${other}>`;
+			const got = `ReturnType<UnionToIntersection<Held<${one}>["m"] | Held<${other}>["m"]>>`;
+			near.lines.push(...[`type Last<T> = UnionToIntersection<T extends unknown ? () => T : never> extends () => infer R ? R : never;`, `declare class Held<T> { m(v: T): T; }`].map(text => ({ text: text.replace(/Last<T>|Held<T>/, t => `${near.name}${t}`), value: "" })));
+			near.lines.push({ text: `declare const n${near.name}: ${chance(50) ? `${near.name}${last}` : got.replaceAll("Held<", `${near.name}Held<`)};`, value: "" });
+			near.lines.push({ text: `if (n${near.name}[0]) print(1);`, value: "" });
+			for (let n = 1 + below(2); n > 0; n--) {
+				const far = add_box("question", "q");
+				const list = pick([one, other, pick(some_lists)]);
+				far.lines.push({ text: chance(60) ? `export function ${far.name}() { type X = ${list}; }` : `export type ${far.name} = ${list};`, value: "" });
+			}
+		},
 	];
-	const kinds = given?.slice() ?? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => [below(1000), n]).sort((a, b) => a[0] - b[0]).slice(0, 3 + below(3)).map(([, n]) => n);
+	const kinds = given?.slice() ?? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => [below(1000), n]).sort((a, b) => a[0] - b[0]).slice(0, 3 + below(3)).map(([, n]) => n);
 	// Questions are about generic types, which come first.
 	if (kinds.includes(7) && !kinds.includes(6)) kinds.push(6);
 	if (kinds.includes(6)) kinds.push(7, 7, 7), makers[6]();
