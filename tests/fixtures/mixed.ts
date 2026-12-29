@@ -38,7 +38,7 @@ world[1].parent = world[0];
 world[0].scale(2);
 world.forEach(e => e.scale(nextId++));
 const tagged = where(world, e => e.tags.size() > 0);
-print(tagged[0].tags.join(), tagged[0].parent?.pos.x);
+print(tagged[0].tags.join(", "), tagged[0].parent?.pos.x);
 world[nextId > 100 ? 1 : 0].pos.x += nextId++;
 world[0].pos[nextId % 2 === 0 ? "x" : "y"] = 5;
 const total = world.map(e => e.pos.x).reduce((a, b) => a + b, nextId++) + nextId;

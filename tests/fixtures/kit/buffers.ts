@@ -11,7 +11,7 @@ const save: Save = { coins: 500, level: 3, items: ["sword", "bow"] };
 const packed = toBuffer<Save>(save);
 assert(buffer.len(packed) === 7 + 3 + 1 + 6 + 4);
 const again = fromBuffer<Save>(packed);
-assert(again.coins === 500 && again.level === 3 && again.items.join() === "sword, bow");
+assert(again.coins === 500 && again.level === 3 && again.items.join(", ") === "sword, bow");
 
 // The same type packed twice.
 assert(buffer.tostring(toBuffer<typeof save>(save)) === buffer.tostring(packed));

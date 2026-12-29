@@ -10,7 +10,7 @@ function step() { return 4; }
 step.order = 7;
 step.label = (n: number): string | undefined => `step ${n}`;
 
-const arrow = () => [other].map(o => o.word + o(1)).join();
+const arrow = () => [other].map(o => o.word + o(1)).join(", ");
 const other = (n: number) => n + 1;
 other.word = "other";
 
@@ -20,6 +20,6 @@ function inner() { return 1; }
 inner.held = 2;
 
 const runner = new Runner();
-print(runner.total(), runner.orders().join(), runner.late().join(), runner.first());
-print(arrow(), nested()[0][0].join());
+print(runner.total(), runner.orders().join(", "), runner.late().join(", "), runner.first());
+print(arrow(), nested()[0][0].join(", "));
 export {};

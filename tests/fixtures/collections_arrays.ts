@@ -8,7 +8,7 @@ declare const tagged: Tagged;
 declare const named: Named<string>;
 declare const like: ArrayLike<number>;
 let i = 0;
-print(tagged[0], named[0], tagged[i], named[i], tagged.size(), named.join());
+print(tagged[0], named[0], tagged[i], named[i], tagged.size(), named.join(", "));
 print(like[0], like[i], like.size());
 for (const x of tagged) print(x);
 for (const x of named) print(x);

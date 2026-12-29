@@ -11,6 +11,6 @@ function around<T extends defined>(x: T, y: T, skips = false) {
 // `keep` is there from the start. That it has properties is what Luau cannot do.
 const [ok] = pcall(() => around(1, 2, true));
 print(ok);
-for (const v of around("a", "b")[0][0]) print(v.join());
+for (const v of around("a", "b")[0][0]) print(v.join(", "));
 for (const v of around(1, 2)[0][0]) print(v[0] + v[1] + v[2]);
 export {};

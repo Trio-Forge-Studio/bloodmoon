@@ -91,7 +91,7 @@ export function macros(numbers: number[], i: number) {
 	use(numbers.includes(i, i++));
 	use(list().map(n => n + i++));
 	use(numbers.map(double));
-	use(list().join());
+	use(list().join(", "));
 	use("abc".sub(i, i++));
 	use(typeIs(numbers[i++], "string"), typeIs(maybe(), "number"));
 	use(typeOf(maybe()));

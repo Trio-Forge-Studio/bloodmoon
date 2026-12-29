@@ -18,4 +18,4 @@ const chain = (parts: TemplateStringsArray) => (more: TemplateStringsArray) => `
 print(chain`one``two`);
 const maybe = undefined as ((parts: TemplateStringsArray) => string) | undefined;
 print(maybe !== undefined ? maybe`three` : "none");
-print([texts.first`x`, `y`].join());
+print([texts.first`x`, `y`].join(", "));
