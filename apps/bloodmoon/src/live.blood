@@ -48,6 +48,7 @@ priv fn build_and_serve(args: Vec<str>, style: report.Style) -> u8 needs { std.s
     let why = try {
         if !project.is_watch(words) { fail place.Wrong { text: "--serve goes with -w. To serve what is built already: bloodmoon serve" } }
         let path = project_to_serve(words)?
+        let config = project.find_config(project.command(words, ".")?)?
         let all: Vec<str> = ["serve", path.clone()]
         all.append_move(for_server)
         let asked = match place.read_words(all) {
@@ -73,10 +74,15 @@ priv fn build_and_serve(args: Vec<str>, style: report.Style) -> u8 needs { std.s
             let server = fork {
                 if slot.with({ mut s => s.take() }) is .Some(own) { place.serve.stand_by(path, version, move own, bell, at, hosts, handed) }
             }
+            // The types of the map, when the project has them.
+            let polls = r.polls
+            let routes: Option<str> = .Some(path.clone())
+            let keeper = fork { instances.keep(config, routes, true, polls) }
             project.in_rounds(r.home.clone(), r.polls, { => next_handed(mut r, handed, bell) })
             // Only the system knows how to stop a server that waits.
             std.os.exit(1)
             std.tasks.Task.join_ok(move server)
+            std.tasks.Task.join_ok(move keeper)
         }
         ""
     } catch {
@@ -89,6 +95,24 @@ priv fn build_and_serve(args: Vec<str>, style: report.Style) -> u8 needs { std.s
         std.sys.IoError { kind, path } => "$path: ${kind.message()}"
     }
     std.sys.Stdio.eprintln("error bloodmoon: $why")
+    1
+}
+
+/// `bloodmoon serve`, which also keeps the types of the map as they are, in a project that has them.
+priv fn serve_alone(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
+    let version = own_version()
+    let .Ok(asked) = place.read_words(args) else { return place.run(args, version) }
+    let given = rojo.join(project.real_path("."), asked.project)
+    let is_file = rojo.is_file(given)
+    let config = rojo.join(if is_file { rojo.parent(given) } else { given.clone() }, "tsconfig.json")
+    if !rojo.is_file(config) { return place.run(args, version) }
+    let routes: Option<str> = if is_file { .Some(given) } else { .None }
+    scope {
+        let keeper = fork { instances.keep(config, routes, false, false) }
+        // A server only ends when something is wrong, and nothing else ends the keeper.
+        std.os.exit(place.run(args, version))
+        std.tasks.Task.join_ok(move keeper)
+    }
     1
 }
 

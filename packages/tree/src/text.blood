@@ -11,10 +11,61 @@ const HEAD: str = ": the types of what is in the game when it starts. Do not edi
 /// places the last one is asked first.
 const CALLS: str = "/** The children that `WaitForChild` and `FindFirstChild` know by name. It is not there when the game runs. */\ndeclare const CHILDREN: unique symbol;\ninterface Instance {\n\tWaitForChild<C extends object, N extends keyof C & string>(this: { readonly [CHILDREN]: C }, childName: N): C[N];\n\tWaitForChild<C extends object, N extends keyof C & string>(this: { readonly [CHILDREN]: C }, childName: N, timeOut: number): C[N] | undefined;\n\tFindFirstChild<C extends object, N extends keyof C & string>(this: { readonly [CHILDREN]: C }, childName: N): C[N] | undefined;\n}\n"
 
-/// The file with these shapes. `only` is the way to the part that it has, or nothing.
-pub fn text_of(shapes: Vec<Shape>, only: [str]) -> str {
+/// How the lines begin that say from what the file was written. Their paths begin at the folder of the file, so that it is the same for
+/// everybody.
+const OF: str = "// Rojo project: "
+const WITH: str = "// With what is in "
+const ONLY: str = "// Only "
+const WITH_END: str = ", a place that the project is synced into."
+const ONLY_END: str = " is here. For everything else WaitForChild and FindFirstChild give an Instance."
+
+/// The line for the Rojo project.
+priv fn of_project(path: str) -> str { "$OF${in_comment(path)}" }
+
+/// The path in that line, or "" when it is not there.
+priv fn project_in(lines: Vec<str>) -> str {
+    for line in lines {
+        if line.starts_with(OF) { return line[OF.len()..].clone() }
+    }
+    ""
+}
+
+/// The line for `--place`.
+priv fn with_place(path: str) -> str { "$WITH${in_comment(path)}$WITH_END" }
+
+/// The line for `--under`.
+priv fn only_under(way: Vec<str>) -> str { "$ONLY${in_comment(std.text.join(way, "."))}$ONLY_END" }
+
+/// Those lines, of a file that is there already.
+pub fn choices_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if line.starts_with("///") { break }
+        if line.starts_with(OF) || line.starts_with(WITH) || line.starts_with(ONLY) { out.push(line.trim_end().clone()) }
+    }
+    out
+}
+
+/// The settings to write for those options of the lines `old` that the lines `now` have no word of, or "". The file is in the folder `beside`,
+/// and the settings in `home`.
+pub fn lost_settings(old: Vec<str>, now: Vec<str>, beside: str, home: str) -> str {
+    let out: Vec<str> = []
+    for line in old {
+        if line.starts_with(OF) { continue }
+        let start = if line.starts_with(WITH) { WITH } else { ONLY }
+        if now.any({ l => l.starts_with(start) }) { continue }
+        let end = line.find(if start == WITH { WITH_END } else { ONLY_END }) ?? line.len()
+        let said = line[start.len()..end].clone()
+        let value = if start == WITH { rojo.relative(home, rojo.join(beside, said)) } else { said.clone() }
+        out.push("\"${if start == WITH { "place" } else { "under" }}\": ${std.json.Value.Str(value).encode()}")
+    }
+    if out.is_empty() { "" } else { "\"tree\": { ${std.text.join(out, ", ")} }" }
+}
+
+/// The file with these shapes, and `choices`, the lines that say from what it was written.
+pub fn text_of(shapes: Vec<Shape>, choices: Vec<str>) -> str {
     let out = "$SIGN$HEAD"
-    if only.len > 0 { out.push("// Only ${in_comment(std.text.join(only.to_vec(), "."))} is here. For everything else WaitForChild and FindFirstChild give an Instance.\n") }
+    for line in choices { out.push("$line\n") }
     out.push("/// <reference types=\"@rbxts/types\" />\n\n")
     for s in shapes {
         out.push("interface ${s.name}${if s.base == "" { "" } else { " extends ${s.base}" }} {\n")
