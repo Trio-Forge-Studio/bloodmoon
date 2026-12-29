@@ -1,0 +1,49 @@
+namespace check
+
+priv const MAID_HELD: str = r#"
+class Maid { tasks = 0; Destroy() { this.tasks = 0; } }
+interface Cleaner { Destroy: () => void }
+declare const maid: Maid;
+declare const cleaner: Cleaner;
+maid;
+cleaner;
+"#
+
+/// `MAID_HELD`, checked, with what `maid` and `cleaner` are.
+priv fn maid_held() -> (syntax.Ast, Checker, u32, u32) fails { syntax.Syntax } {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", MAID_HELD)?
+    let c = start(a)
+    c.check_file(a, 0)
+    c.complete(a, [0])
+    let maid: u32 = 0
+    let cleaner: u32 = 0
+    for i in 0..a.nodes.len() {
+        if a.nodes[i].data is .Ident(name) {
+            if name == "maid" { maid = c.node_ty[i] }
+            if name == "cleaner" { cleaner = c.node_ty[i] }
+        }
+    }
+    (move a, move c, maid, cleaner)
+}
+
+test "a comparison that begins inside the strict one is an ordinary one" {
+    let (a, c, maid, cleaner) = maid_held()?
+    c.unlike.is_strict = true
+    assert c.assignable(a, maid, cleaner)
+    assert c.unlike.is_strict
+}
+
+test "the strict comparison leaves the count of remembered pairs as it was" {
+    let (a, c, maid, cleaner) = maid_held()?
+    let before = c.r.sizes.clone()
+    assert !c.fits_strictly(a, maid, cleaner)
+    for i in 0..before.len() { assert c.r.sizes[i] == before[i] }
+}
+
+test "what an earlier try noted of a value does not stay when the value is right as it is" {
+    let (a, c, maid, cleaner) = maid_held()?
+    c.given.are_asked = true
+    c.note_placed(7, maid, cleaner)
+    c.note_placed(7, cleaner, cleaner)
+    assert c.given.placed.lookup(7) is .None
+}
