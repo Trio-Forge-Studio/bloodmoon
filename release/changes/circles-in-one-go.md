@@ -12,3 +12,6 @@
   Luau. The types of such a circle are now measured together, from the first one on by the path of its file and the place in it. Here a
   `Group<number>` is a `Group<string>`, as `Node` comes first. TypeScript and roblox-ts refuse that where `Group` is the first of the two they
   come to. A circle that goes only through a type nobody wrote, such as the return type of a method that has none, is measured as before.
+  Not this: where a generic type holds itself with a larger argument, as in `interface Row<T> { value: T; children: Row<T[]> }`, whether it
+  fits another type can still hang on the order of the files or the number of cores, and so can the Luau. TypeScript 7.1 refuses more of these
+  than Bloodmoon does.

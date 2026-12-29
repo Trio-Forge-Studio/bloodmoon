@@ -272,17 +272,12 @@ roblox-ts writes on TypeScript 6.0.3, the last one it can run on. These are the 
   have no `self` in Luau and still be called with `:`. `tests/fixtures/receivers_wanted.ts` holds it, and its namesake among the declarations.
 - **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
 - **Generic types that lead back to each other**: with `interface Node<T> { value: T; group: Group<T> }` and `interface Group<T> { parent: Node<T[]> }`,
-  a `Group<number>` is no `Group<string>`. 7.1.2 says so too, but takes it when something asked for `Node` before, so there it hangs on
-  the order of the files and on `--checkers`. Here each type has the answer that it has when it is asked first.
-  `tests/fixtures/refused/generic_circles.ts` holds it. Where the types of such a circle name each other more than 200 times, that would take too long:
-  then all are measured in one go, always from the first by name on. So a `Group<number>` can be taken for a `Group<string>` there, as in 7.1.2, but
-  never because of the order of the files. `tests/fixtures/dealt/generic_circle_big_first` and `generic_circle_big_last` hold that.
-- **Generic types that lead back to each other**: with `interface Node<T> { value: T; group: Group<T> }` and `interface Group<T> { parent: Node<T[]> }`,
   whether a `Group<number>` is a `Group<string>` hangs, in 5.9.3 as in 7.1.2, on what was compared before, and so on the order of the files. Here the
   types of such a circle are measured together, from the first one on by the path of its file and the place in it, so each has one answer in every
   order and on every number of cores. It is the one 7.1.2 has when that first type is asked first. So a `Group<number>` is a `Group<string>`, where
   roblox-ts refuses it if it comes to `Group` first. A circle that goes only through a type nobody wrote, such as the return type of a method that
-  has none, is measured as it is asked. `tests/fixtures/refused/generic_circles.ts` holds it.
+  has none, is measured as it is asked. A file outside the project's folder is ordered by its whole path, so there a new name for a folder can
+  change which type is first. `tests/fixtures/refused/generic_circles.ts` holds it.
 - **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
 
 TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon does as it does, with its errors. What to write instead:

@@ -77,3 +77,54 @@ test "an alias that meets itself with a test type is compared by what it stands 
     ])
     assert said.contains("f2.ts:3:14: error TS2322") && said.contains("f3.ts:3:14: error TS2322") && !said.contains("but\n")
 }
+
+/// What is wrong when `Anchor` and `Group` are each asked whether a `number` passes for a `string`, `Anchor` declared in `f0`.
+fn asked_of_both(anchor: str, group: str) -> str {
+    in_every_order([anchor.clone(), group.clone(), ASK_ANCHOR, ASK_GROUP])
+}
+
+/// Only `Anchor` refuses: the circle was found, and counts as from `Anchor` on.
+fn only_anchor(said: str) -> bool { said.starts_with(ONLY_ANCHOR) && !said.contains("f3.ts") && !said.contains("but\n") }
+
+test "a circle goes on through a base class that a namespace of an import holds" {
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }\nexport class Base<T> { parent!: Anchor<T[]> }",
+        "import * as space from \"./f0\";\nexport class Group<T> extends space.Base<T> {}",
+    ))
+}
+
+test "a circle goes on through a base that is named inside a namespace" {
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }",
+        "import type { Anchor } from \"./f0\";\nnamespace inside { export class Base<T> { parent!: Anchor<T[]> } }\nexport class Group<T> extends inside.Base<T> {}",
+    ))
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }",
+        "import type { Anchor } from \"./f0\";\nnamespace inside { export interface Base<T> { parent: Anchor<T[]> } }\nexport interface Group<T> extends inside.Base<T> {}",
+    ))
+}
+
+test "a circle goes on through a name with its module before it" {
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }",
+        "import type * as space from \"./f0\";\nexport interface Group<T> { parent: space.Anchor<T[]> }",
+    ))
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }",
+        "export interface Group<T> { parent: import(\"./f0\").Anchor<T[]> }",
+    ))
+}
+
+test "classes that hold each other are a circle" {
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport class Anchor<T> { value!: T; group!: Group<T>; take(other: Group<T>): void {} }",
+        "import type { Anchor } from \"./f0\";\nexport class Group<T> { parent!: Anchor<T[]> }",
+    ))
+}
+
+test "an interface that two files declare is in its circle with the members of both" {
+    assert only_anchor(asked_of_both(
+        "export interface Anchor<T> { value: T }",
+        "import type { Anchor } from \"./f0\";\ndeclare module \"./f0\" { interface Anchor<T> { group: Group<T> } }\nexport interface Group<T> { parent: Anchor<T[]> }",
+    ))
+}
