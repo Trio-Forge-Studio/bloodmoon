@@ -90,6 +90,23 @@ said goes to the folder. So `--traces` changes no other file of the output.
 
 A build without `--traces` takes the folder away again. Otherwise the lines in it would belong to older Luau, and be wrong.
 
+## What you throw
+
+A text or a number that you throw has no place in front of it: `catch` gets what was thrown. Its line is in the trace.
+
+| Thrown | Studio's output, without `--traces` | With `--traces`, and in `bloodmoon test` |
+|---|---|---|
+| Nothing catches it | The line of the `throw` | The same, in TypeScript |
+| On through a `finally` | **The line of the `try`** | The line of the `throw` |
+| Thrown again in a `catch` | The line of that `throw`; behind a `finally`, the `try` | The line of the second `throw` |
+| In an `async` function, also through `await` | The line of the `throw`, in the warning | The same, in TypeScript |
+
+So when the output names a `try` with a `finally`, run the game with `--traces`.
+
+The runtime library keeps the traceback of the first throw until the end of the moment. It is given only for that very error. Where two
+tracebacks would fit, such as the same text thrown on twice by one line, and when more than a hundred texts are thrown on in one moment,
+you get the line of the `try` instead. In a package that runs on the runtime library of roblox-ts, nothing is kept.
+
 ## Why not
 
 - **A plugin for Studio.** It would have to be installed, sees only Studio, and gets the same text as a script in the game.
