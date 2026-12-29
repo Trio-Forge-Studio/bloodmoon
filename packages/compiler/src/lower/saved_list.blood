@@ -198,11 +198,16 @@ priv fn Lower.taken(mut l: Lower, a: syntax.Ast, id: u32) -> ListUse {
             if !(op == syntax.Op.Set || op == syntax.Op.And || op == syntax.Op.Or || op == syntax.Op.Nullish) { return .Nothing }
             // What the assignment gives is the value too.
             if l.taken(a, up) is .List { return .List }
-            let wanted: Option<u32> = if a.nodes[target].data is .Ident(_) { l.c.sym_ty.lookup(l.c.b.of[target]) } else { .Some(l.c.node_ty[left]) }
+            if !(a.nodes[target].data is .Ident(_)) { return l.taken_by_place(a, id, .Some(l.c.node_ty[left])) }
+            // A variable that nobody gave a type takes what it is given, and may be read as that.
+            let sym = l.c.b.of[target]
+            if sym == check.NO_SYM || value_node(l.c.b, sym) is .Some(decl) && a.nodes[decl].data is .Decl { ty: .None, .. } { return .List }
+            let wanted = l.c.sym_ty.lookup(sym)
             l.taken_by_place(a, id, wanted)
         }
         .Decl { name, .. } => {
-            if !(a.nodes[name].data is .Ident(_)) { return .List }
+            // Another variable may read it as a list, whatever type is written there: `const raw: any = saved`.
+            if !(a.nodes[name].data is .Ident(_)) || l.is_read_later(a, name) { return .List }
             let wanted = l.c.sym_ty.lookup(l.c.b.of[name])
             l.taken_by_place(a, id, wanted)
         }
@@ -241,10 +246,14 @@ priv fn Lower.is_read_as_list(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
         top = a.parent(top)
     }
     let .Decl { name, ty: .None, .. } = a.nodes[a.parent(top)].data else { return l.taken(a, id) is .List }
-    if !(a.nodes[name].data is .Ident(_)) { return true }
+    !(a.nodes[name].data is .Ident(_)) || l.is_read_later(a, name)
+}
+
+/// Whether the variable that `name` declares is read as a list, or is read by other files.
+priv fn Lower.is_read_later(mut l: Lower, a: syntax.Ast, name: u32) -> bool {
     let sym = l.c.b.of[name]
     if sym == check.NO_SYM || l.c.b.syms[sym].exported { return true }
-    for u in l.uses(a, sym, a.files[a.file_of(id)].root) {
+    for u in l.uses(a, sym, a.files[a.file_of(name)].root) {
         if !is_target(a, u) && !l.is_ruled_out(u) && l.taken(a, u) is .List { return true }
     }
     false
