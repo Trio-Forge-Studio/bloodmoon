@@ -13,8 +13,8 @@
 # keep it in GitHub's cache (.github/actions/blood), and until then every Windows job downloads it.
 #
 # The programs they build are artifacts of the run for a day: `gh run download RUN -n
-# bloodmoon-linux`, `-n bloodmoon-windows`, or `-n bloodmoon-vscode` for the extension. Never run that of a
-# stranger's pull request.
+# bloodmoon-linux`, and of a run by hand also `-n bloodmoon-windows`, or `-n bloodmoon-vscode` for the extension.
+# Never run that of a stranger's pull request.
 name: Checks
 
 on:
@@ -191,11 +191,14 @@ jobs:
           # pull request, so that a red one is its own doing. `--seed new` tries others, before a release.
           node tests/scripts/dealt.mjs ./bloodmoon ~/.cache/bloodmoon-benchmark/work/bloodmoon-1-* || red=1
           exit $red
-      - name: Studio and library
+      - name: Studio, library and programs at random
         id: studio
         background: true
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash -x {0}
+        env:
+          BLOODMOON: ${{ github.workspace }}/bloodmoon
+          BLOODMOON_LUAU: ${{ runner.temp }}/bloodmoon-luau
         run: |
           red=0
           # What Studio is sent by `-w --serve`, also when files are saved at bad moments. It is the one check that sees
@@ -207,15 +210,19 @@ jobs:
           node tests/reference/rojo/own.mjs bloodmoon || red=1
           # What our own plugin makes of it, in Lune in Studio's place: after each change the place is what `pack` makes.
           node packages/rojo/studio/tests/live.mjs bloodmoon || red=1
+          # Whether the count of local variables agrees with Luau's own compiler: a file that loads is not refused, and one
+          # that does not load is.
+          node tests/scripts/locals.mjs || red=1
+          # Whether Luau does what generated programs do as JavaScript, the same ones each time.
+          node tests/fuzz/both.mjs --count 120 --seconds 300 || red=1
           exit $red
-      - name: Forms and programs at random
-        id: programs
+      - name: Forms, and back to roblox-ts
+        id: forms
         background: true
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash -x {0}
         env:
           BLOODMOON: ${{ github.workspace }}/bloodmoon
-          BLOODMOON_LUAU: ${{ runner.temp }}/bloodmoon-luau
         run: |
           red=0
           # From roblox-ts to Bloodmoon and back, in one folder. Without Flamework, which is only installed below.
@@ -225,11 +232,6 @@ jobs:
           # Short ways that leave out what the long one does: a share of the tables of forms, some of them with a comment,
           # a cast or another name in them, the same cases for every pull request. forms.yml compiles all.
           node tests/fuzz/forms.mjs --share 20 --change any --check || red=1
-          # Whether the count of local variables agrees with Luau's own compiler: a file that loads is not refused, and one
-          # that does not load is.
-          node tests/scripts/locals.mjs || red=1
-          # Whether Luau does what generated programs do as JavaScript, the same ones each time.
-          node tests/fuzz/both.mjs --count 120 --seconds 300 || red=1
           exit $red
       # The next two are held against main as well. Every commit on main has kept how it came out there, below, and an entry
       # of the queue is held against the main that it is merged with or, when that is not there yet, the one before. Only
@@ -340,20 +342,21 @@ jobs:
       # those tests out here, but for the fixtures. A run by hand has them all. A test may take 30 seconds, and here a minute:
       # this machine is slower, and at times much slower than at others.
       - name: blood test
-        id: test
-        background: true
         env:
           WHICH: ${{ github.event_name == 'merge_group' && 'packages/compiler packages/docs packages/editor packages/format packages/library packages/rojo packages/start packages/syntax packages/testing packages/tree apps/bloodmoon/src apps/bloodmoon/tests/builds apps/bloodmoon/tests/main_tests.blood apps/bloodmoon/tests/library_tests.blood apps/bloodmoon/tests/luau/golden_tests.blood' || '' }}
         run: blood test --timeout 60 $WHICH
+      # The quick build has nothing to check again after the tests. The one that people get is made by hand, and every night
+      # by packages.yml.
       - id: build
-        run: blood build bloodmoon.main -o bloodmoon.exe
+        if: ${{ !cancelled() }}
+        run: blood build bloodmoon.main ${{ github.event_name == 'merge_group' && '--dev' || '' }} -o bloodmoon.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name != 'merge_group' }}
         with:
           name: bloodmoon-windows
           path: bloodmoon.exe
           retention-days: 1
           if-no-files-found: error
-      - wait: test
       # Files, links and the system's word of changes are all others here than on Linux.
       - run: node tests/reference/rojo/live.mjs bloodmoon.exe
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
