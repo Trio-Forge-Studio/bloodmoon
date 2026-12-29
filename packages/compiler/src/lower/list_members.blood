@@ -1,7 +1,7 @@
 namespace lower
 
-// The members of our types for lists. `member_marks.blood` says which there are, and which of them are functions of the
-// runtime library.
+// The members of our types for lists, and `length`, which texts have too. `member_marks.blood` says which members there
+// are, and which of them are functions of the runtime library.
 
 /// The member `name` of a list that is the function `name` of the runtime library, with the list first.
 pub fn Lower.runtime_member(mut l: Lower, id: u32, name: str, move list: luau.Expr, move args: Vec<luau.Expr>) -> luau.Expr {
@@ -68,9 +68,9 @@ priv fn Lower.says_numbers(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
 
 /// What a read of `length` is.
 pub enum LengthOf {
-    /// The count of a list: `#list`.
+    /// The count of a list or of a text's bytes: `#list`.
     Count
-    /// A field of the object, or the count of a list that is seen as an object with a `length`.
+    /// A field of the object, or the count of a list or text that is seen as an object with a `length`.
     Either
     /// A field like any other.
     Field
@@ -91,18 +91,21 @@ pub fn Lower.length_of(mut l: Lower, a: syntax.Ast, ty: u32) -> LengthOf {
     }
     if others.len() == 0 { return if lists { .Count } else { .Field } }
     if lists { return .Either }
+    // Only where our types declare it does a list or a text have a `length` for TypeScript.
+    let ours_lists = l.lists_have_length(a)
+    let ours_texts = l.texts_have_length(a)
     for part in others {
-        if l.may_be_list(a, part) { return .Either }
+        if (ours_lists && l.may_be_list(a, part)) || (ours_texts && l.may_be_text(a, part)) { return .Either }
     }
     .Field
 }
 
-/// Whether `decl` declares the `length` of our lists.
+/// Whether `decl` declares the `length` of our lists or texts.
 priv fn Lower.is_list_length(l: Lower, a: syntax.Ast, decl: u32) -> bool {
     if decl == 0 { return false }
     let .Interface { name: owner, .. } = a.nodes[a.parent(decl)].data else { return false }
     let .Ident(text) = a.nodes[owner].data else { return false }
-    text == "ArrayLike" && l.c.b.of[owner] != check.NO_SYM && l.c.b.of[owner] == l.c.b.lib_type(text)
+    (text == "ArrayLike" || text == "String") && l.c.b.of[owner] != check.NO_SYM && l.c.b.of[owner] == l.c.b.lib_type(text)
 }
 
 /// Whether the program's types give a list a `length`, as ours do and those of roblox-ts don't.
@@ -112,12 +115,26 @@ priv fn Lower.lists_have_length(mut l: Lower, a: syntax.Ast) -> bool {
     l.is_list_length(a, p.decl)
 }
 
+/// Whether the program's types give a text a `length`, as ours do and those of roblox-ts don't.
+priv fn Lower.texts_have_length(mut l: Lower, a: syntax.Ast) -> bool {
+    let .Some(p) = l.c.prop(a, check.STR, "length") else { return false }
+    l.is_list_length(a, p.decl)
+}
+
 /// Whether a list can be where a value of type `ty` is asked for. Not for a class, whose values `new` makes.
 pub fn Lower.may_be_list(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
-    if l.c.t.kinds[ty] is .Ref { sym, .. } && sym != check.NO_SYM && l.c.b.syms[sym].kind is .Class { return false }
+    if l.is_class_type(ty) { return false }
     let empty = l.c.array_of(check.NEVER)
-    // Only where our types declare it does a list have a `length` for TypeScript.
     l.c.assignable(a, empty, ty)
+}
+
+/// Whether a text can be.
+priv fn Lower.may_be_text(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    !l.is_class_type(ty) && l.c.assignable(a, check.STR, ty)
+}
+
+priv fn Lower.is_class_type(l: Lower, ty: u32) -> bool {
+    l.c.t.kinds[ty] is .Ref { sym, .. } && sym != check.NO_SYM && l.c.b.syms[sym].kind is .Class
 }
 
 /// `base.length`, for the access `id` of a value of type `ty`.
@@ -126,7 +143,7 @@ pub fn Lower.read_length(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         .Count => luau.unary("#", move base)
         .Either => {
             if l.may_be_missing(a, ty) {
-                l.report(id, "Bloodmoon does not support `length` here: a list may be seen as this type, and so may an object without a `length`, which Luau can't tell from an empty list. Type the list as `readonly number[]` or the like, or `length` as `number`")
+                l.report(id, "Bloodmoon does not support `length` here: a list or a text may be seen as this type, and so may an object without a `length`, which Luau can't tell from an empty list. Type the value as `readonly number[]`, `string` or the like, or `length` as `number`")
                 return .None
             }
             let of = l.keep_if_complex(mut out, move base, "exp")
@@ -148,5 +165,5 @@ priv fn Lower.may_be_missing(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
 /// Refuses to write `length` of a value of type `ty` that can be a list.
 pub fn Lower.check_length_write(mut l: Lower, a: syntax.Ast, id: u32, ty: u32) {
     if l.length_of(a, ty) is .Field { return }
-    l.report(id, "Bloodmoon does not support writing `length` here: a list may be seen as this type, and Luau has no `length` of a list to write")
+    l.report(id, "Bloodmoon does not support writing `length` here: a list or a text may be seen as this type, and Luau has no `length` of those to write")
 }

@@ -419,6 +419,40 @@ local function joined(values, mixed)
 	table.insert(_result_9, 3)
 	-- ▲ ReadonlyArray.concat ▲
 	print(_exp_5, table.concat(_result_9, ","), table.concat(frozen, ","))
+	local words = { "a" }
+	local word = "b"
+	local nested = { "c", { "d", word } }
+	local _arg1_2 = { word }
+	-- ▼ ReadonlyArray.concat ▼
+	local _result_10 = table.clone(words)
+	table.insert(_result_10, word)
+	table.move(_arg1_2, 1, #_arg1_2, #_result_10 + 1, _result_10)
+	-- ▲ ReadonlyArray.concat ▲
+	local _exp_6 = table.concat(_result_10, ",")
+	-- ▼ ReadonlyArray.flat ▼
+	local _result_11 = {}
+	for __, _v in nested do
+		if type(_v) == "table" then
+			table.move(_v, 1, #_v, #_result_11 + 1, _result_11)
+		else
+			table.insert(_result_11, _v)
+		end
+	end
+	-- ▲ ReadonlyArray.flat ▲
+	local _exp_7 = table.concat(_result_11, ",")
+	local _arg0_3 = function()
+		return word
+	end
+	-- ▼ ReadonlyArray.flatMap ▼
+	local _result_12 = {}
+	for _i = 1, #words do
+		local _v = words[_i]
+		if _v ~= nil then
+			table.insert(_result_12, (_arg0_3(_v, _i - 1, words)))
+		end
+	end
+	-- ▲ ReadonlyArray.flatMap ▲
+	print(_exp_6, _exp_7, table.concat(_result_12, ","))
 end
 local function opened(values)
 	local _arg0 = function(value)
@@ -461,7 +495,7 @@ local function opened(values)
 	for _i = 1, #values do
 		local _v = values[_i]
 		if _v ~= nil then
-			table.insert(_result_2, _arg0_2(_v, _i - 1, values))
+			table.insert(_result_2, (_arg0_2(_v, _i - 1, values)))
 		end
 	end
 	-- ▲ ReadonlyArray.flatMap ▲

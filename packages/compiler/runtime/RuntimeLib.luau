@@ -311,6 +311,152 @@ function TS.lastIndexOf(list, value, start)
 	return -1
 end
 
+-- The methods of texts that are not written in place. Places count bytes, from 0.
+
+-- A place in a text as JavaScript reads one where it does not count from the end.
+local function position(value, length, default)
+	if value == nil then
+		return default
+	elseif value ~= value then
+		return 0
+	end
+	return (math.modf(math.clamp(value, 0, length)))
+end
+
+-- `text.slice(start, finish)` of places that are not written out.
+function TS.textSlice(text, start, finish)
+	local length = #text
+	-- What most calls give, for which `string.sub` is right by itself.
+	if start and finish and start >= 0 and start <= length and finish >= 0 and finish <= length then
+		return string.sub(text, start + 1, finish)
+	end
+	return string.sub(text, place(start, length, 0) + 1, place(finish, length, length))
+end
+
+-- `text.at(index)` of an index that is not written out.
+function TS.textAt(text, index)
+	local whole = if index == index then math.modf(index) else 0
+	if whole < 0 then
+		whole += #text
+	end
+	if whole >= 0 and whole < #text then
+		return string.sub(text, whole + 1, whole + 1)
+	end
+	return nil
+end
+
+-- `text.charAt(index)` of an index that is not written out.
+function TS.charAt(text, index)
+	local whole = if index == index then math.modf(index) else 0
+	if whole < 0 or whole >= #text then
+		return ""
+	end
+	return string.sub(text, whole + 1, whole + 1)
+end
+
+function TS.startsWith(text, part, at)
+	local from = position(at, #text, 0)
+	return string.sub(text, from + 1, from + #part) == part
+end
+
+function TS.endsWith(text, part, finish)
+	local last = position(finish, #text, #text)
+	local from = last - #part
+	return from >= 0 and string.sub(text, from + 1, last) == part
+end
+
+-- `text.lastIndexOf(part, from)`, which gives -1 when `part` is not there.
+function TS.textLastIndexOf(text, part, from)
+	local last = #text
+	if from == from then
+		last = position(from, last, last)
+	end
+	if part == "" then
+		return last
+	end
+	-- Each find from the start is quick, and there is no one that looks backwards.
+	local found = -1
+	local at = string.find(text, part, 1, true)
+	while at and at - 1 <= last do
+		found = at - 1
+		at = string.find(text, part, at + 1, true)
+	end
+	return found
+end
+
+-- `text.split(separator, most)` with `most`: without it `string.split` is JavaScript's.
+function TS.split(text, separator, most)
+	local parts = string.split(text, separator)
+	if most ~= nil then
+		-- JavaScript counts `most` in 32 bits, so that -1 is all of them.
+		local count = if most - most == 0 then math.modf(most) % 4294967296 else 0
+		for index = #parts, count + 1, -1 do
+			parts[index] = nil
+		end
+	end
+	return parts
+end
+
+-- What stands for the `part` found at `first`: `by`, in which `$` begins a sign, or what `by` gives.
+local function replacement(text, part, first, by)
+	if type(by) == "function" then
+		-- In brackets: a function of Luau may hand on several values.
+		return (by(part, first - 1, text))
+	end
+	return (string.gsub(by, "%$([$&`'])", function(sign)
+		if sign == "$" then
+			return "$"
+		elseif sign == "&" then
+			return part
+		elseif sign == "`" then
+			return string.sub(text, 1, first - 1)
+		end
+		return string.sub(text, first + #part)
+	end))
+end
+
+function TS.replace(text, part, by)
+	local first = string.find(text, part, 1, true)
+	if not first then
+		return text
+	end
+	return string.sub(text, 1, first - 1) .. replacement(text, part, first, by) .. string.sub(text, first + #part)
+end
+
+function TS.replaceAll(text, part, by)
+	local result = {}
+	local kept = 1
+	-- An empty `part` stands before every byte, and at the end.
+	local step = math.max(#part, 1)
+	local first = string.find(text, part, 1, true)
+	while first do
+		table.insert(result, string.sub(text, kept, first - 1))
+		table.insert(result, replacement(text, part, first, by))
+		kept = first + #part
+		first = string.find(text, part, first + step, true)
+	end
+	table.insert(result, string.sub(text, kept))
+	return table.concat(result)
+end
+
+-- What `padStart` and `padEnd` add to `text`.
+local function padding(text, length, fill)
+	local missing = math.floor(length) - #text
+	fill = fill or " "
+	if not (missing > 0) or fill == "" then
+		return ""
+	end
+	return string.sub(string.rep(fill, math.ceil(missing / #fill)), 1, missing)
+end
+
+function TS.padStart(text, length, fill)
+	return padding(text, length, fill) .. text
+end
+
+function TS.padEnd(text, length, fill)
+	return text .. padding(text, length, fill)
+end
+
 function TS.toReversed(list)
 	local count = #list
 	local result = table.create(count)
