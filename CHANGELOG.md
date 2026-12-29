@@ -22,6 +22,10 @@
 
 - **A function in the default of a parameter finds the parameters after it, also those of a pattern or a `...rest`**, as in
   `function hit(read = () => damage, { damage } = { damage: 7 })`. There `read()` gave `undefined`, without an error and as with roblox-ts.
+- **A function works above the line that declares it,** as in JavaScript. `start(); function start() { … }` stopped with an error at the call, as with
+  roblox-ts, and so did a function that another one called too early. One that was only read there, `const all = [start]`, was nothing, without an
+  error. The function now stands in the Luau before its first use.
+  `bloodmoon/no-miscompiled` no longer warns of it.
 
 #### `try`, promises and generators
 
@@ -227,10 +231,6 @@ such code wrote to, its values can stand one place too low: look at an old save.
 - **A function that gives several values could lose all but the first**, when its type is an interface of a package that extends `LuaTuple`, such as
   `interface Row extends LuaTuple<[number, string]> {}`. `const row = read()` kept the first value in place of a table of both, without an error.
   The same could happen with such an interface in another file of your game, when the build used several cores.
-- **A function works above the line that declares it,** as in JavaScript. `start(); function start() { … }` stopped with an error at the call, as with
-  roblox-ts, and so did a function that another one called too early. One that was only read there, `const all = [start]`, was nothing, without an
-  error. The function now stands in the Luau before its first use.
-  `bloodmoon/no-miscompiled` no longer warns of it.
 
 #### `try`, promises and generators
 
