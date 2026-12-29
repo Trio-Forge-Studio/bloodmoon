@@ -12,7 +12,7 @@ class N { next() { return 1; } [Symbol.iterator]() { return this; } } for (const
 class N { next() { return { done: false }; } [Symbol.iterator]() { return this; } } for (const s of new N()) print(s);
 class N { next() { return { value: 1 }; } [Symbol.iterator]() { return this; } } for (const s of new N()) print(s); // missed: roblox-ts goes over no iterator of one's own
 class N { next(): IteratorResult<number> { return { value: 1, done: false }; } [Symbol.iterator](): Iterator<number> { return this; } } for (const s of new N()) print(s); // missed: roblox-ts goes over no iterator of one's own
-class N { next(): any { return 1; } [Symbol.iterator]() { return this; } } for (const s of new N()) print(s); // missed: roblox-ts goes over no iterator of one's own
+class N { next(): any { return 1; } [Symbol.iterator]() { return this; } } for (const s of new N()) print(s); // wording: it says that `any` is not supported
 const y: Iterable<string> = new It();
 const y: Iterable<number> = new It();
 const y: IterableIterator<string> = new It();
@@ -49,3 +49,17 @@ type Seq<T> = { [Symbol.iterator](): Iterator<T>; size(): number }; declare cons
 type Seq<T> = { [Symbol.iterator](): Iterator<T>; count: number }; declare const y: Seq<number>; for (const s of y) print(s); // missed: roblox-ts goes over no iterator of one's own
 declare const y: IterableIterator<number>; for (const s of y) print(s); // missed: roblox-ts goes over no iterator of one's own
 class M { [Symbol.iterator]() { return { next() { return { value: 1, done: false }; } }; } } class G { *[Symbol.iterator](): Generator<number> { print(yield 1); } } declare const y: M | G; for (const s of y) print(s); // wording: the `next` of one takes its iterator, and that of the other does not
+declare const y: Iterable<number>; y[Symbol.iterator](); // missed: roblox-ts takes it, and the Luau would call what is not there
+declare const y: number[] | Set<number>; y[Symbol.iterator](); // missed: roblox-ts takes it, and the Luau would call what is not there
+declare const y: number[]; const f = y[Symbol.iterator]; print(f);
+class N { next() { return { value: 1, done: 0 as unknown }; } [Symbol.iterator]() { return this; } } for (const s of new N()) print(s); // differs: Bloodmoon says what is wrong with `done`
+class N { next() { return { value: 1, done: 0 as 0 | 1 }; } [Symbol.iterator]() { return this; } } const [a] = new N(); print(a);
+class N { next() { return { value: 1, done: false }; } return() {} [Symbol.iterator]() { return this; } } for (const s of new N()) print(s);
+class N { next() { return { value: 1, done: false }; } return() {} [Symbol.iterator]() { return this; } } for (const s of new N()) break;
+class N { next() { return { value: 1, done: false }; } return() {} [Symbol.iterator]() { return this; } } const [a] = new N(); print(a);
+class N { next() { return { value: 1, done: false }; } return() {} [Symbol.iterator]() { return this; } } print([...new N()]);
+class N { next() { return { value: 1, done: false }; } return(): { value?: undefined } { return {}; } [Symbol.iterator]() { return this; } } for (const s of new N()) break; // missed: roblox-ts goes over no iterator of one's own
+class N { next() { return { value: 1, done: false }; } return(): any { return {}; } [Symbol.iterator]() { return this; } } for (const s of new N()) break; // wording: it says that `any` is not supported
+class N { next() { throw "none"; } [Symbol.iterator]() { return this; } } for (const s of new N()) print(s);
+class N<D extends boolean> { constructor(readonly d: D) {} next() { return { value: 1, done: this.d }; } [Symbol.iterator]() { return this; } } for (const s of new N(true)) print(s); // missed: roblox-ts goes over no iterator of one's own
+class N { next() { return { value: 1, done: false }; } return(): IteratorResult<number> | undefined { return; } [Symbol.iterator]() { return this; } } for (const s of new N()) break; // differs: Bloodmoon says what is wrong with `return`

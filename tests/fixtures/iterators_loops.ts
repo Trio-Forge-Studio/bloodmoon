@@ -285,4 +285,38 @@ const [] = new Shutting();
 [] = new Shutting();
 const [,] = new Shutting();
 
+// What the library makes an iterator of, asked for it by hand.
+class Hands { private items = [3, 4]; [Symbol.iterator]() { return this.items[Symbol.iterator](); } }
+print([...new Hands(), ...new Hands()].join(","));
+class Names { constructor(private names: Set<string>) {} [Symbol.iterator]() { return this.names[Symbol.iterator](); } }
+for (const n of new Names(new Set(["ada"]))) print(n);
+const pairs_of = new Map([["a", 1]])[Symbol.iterator]();
+const [key, held] = pairs_of.next().value as [string, number];
+print(key, held, pairs_of.next().done);
+let chars = ""; const letters = "héy"[Symbol.iterator](); for (let r = letters.next(); !r.done; r = letters.next()) chars += `${r.value}.`; print(chars);
+const made = (function* () { yield 1; yield 2; })(); print(made[Symbol.iterator]() === made, made[Symbol.iterator]().next().value);
+let filled = [1, 2]; const before = filled[Symbol.iterator](); filled = []; print(before.next().value);
+const walk = (i: IterableIterator<number>) => i[Symbol.iterator]().next().value; print(walk(made as IterableIterator<number>), walk(new Marked()));
+const none = undefined as number[] | undefined; print(none?.[Symbol.iterator]() === undefined);
+
+// A method of an object behind a type that has a function there.
+const behind = { [Symbol.iterator](): Iterator<number> { const it = { at: 0, next() { this.at += 1; return this.at > 2 ? { done: true as const, value: undefined } : { done: false as const, value: this.at }; } }; return it; } };
+print([...behind].join(","));
+class Sent implements Iterable<string> { [Symbol.iterator](): Iterator<string> { return (function* (): Generator<string, void, unknown> { const got = yield "first"; yield `${got === undefined}`; })() as Iterator<string>; } }
+print([...new Sent()].join(","));
+
+// `return` is asked for when it is called, and one of the two is a method.
+class Late { return?: () => { value: number }; private at = 0; next() { this.at += 1; this.return = () => { print("late", this.at); return { value: 0 }; }; return { value: this.at }; } [Symbol.iterator]() { return this; } }
+for (const n of new Late()) if (n === 2) break;
+class ByMethod { n = 7; next() { return { value: 1 }; } return() { print("by method", this.n); return { value: 0 }; } [Symbol.iterator]() { return this; } }
+class ByField { next() { return { value: 1 }; } return = () => { print("by field"); return { value: 0 }; }; [Symbol.iterator]() { return this; } }
+for (const o of [new ByMethod(), new ByField()] as (ByMethod | ByField)[]) for (const _ of o) break;
+
+// The value is taken before the place is worked out.
+const result = { value: 1 }; const place = () => { result.value = 2; return result; };
+for (place().value of { [Symbol.iterator]() { return this; }, next() { return result; } }) break;
+print(result.value);
+function* anything(x: any) { yield* x; }
+print([...(anything(new Hands()) as Generator<number>)].join(","), [...(anything(new Counting()) as Generator<number>)].join(","));
+
 waiting();

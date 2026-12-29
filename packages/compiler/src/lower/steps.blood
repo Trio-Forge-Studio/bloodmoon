@@ -33,13 +33,14 @@ pub fn Steps.function(s: Steps) -> luau.Expr { s.next.clone() }
 /// `next` are given their object goes by their types, as in any other call. `node` is what is gone through. `is_kept` says
 /// whether the iterator is needed too.
 pub fn Lower.steps_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u32, ty: u32, move value: luau.Expr, is_kept: bool) -> Steps {
-    if l.all_come_from(ty, .Generator) || l.c.t.is_any(ty) { return Steps { next: l.keep(mut out, luau.prop(move value, "next"), "next") } }
-    let ask_self = false
+    if l.all_come_from(ty, .Generator) { return Steps { next: l.keep(mut out, luau.prop(move value, "next"), "next") } }
+    let is_any = l.c.t.is_any(ty)
+    let ask_self = is_any
     let next_self = false
     if l.c.symbol_member(a, ty, "iterator") is .Some(p) { ask_self = l.takes_self(a, node, l.c.read_type(p)) }
     // `Iterator<number>` declares `next` as a function, and an instance of a class can be one all the same.
-    let hides_method = false
-    if l.c.own_iterator(a, ty, false) is .Some(steps) {
+    let hides_method = is_any
+    if !is_any && l.c.own_iterator(a, ty, false) is .Some(steps) {
         if l.c.prop(a, steps, "next") is .Some(p) { next_self = l.takes_self(a, node, l.c.read_type(p)) }
         hides_method = !next_self && l.c.t.parts(l.bound(steps)).any({ one => !l.all_come_from(one, .Generator) && !l.is_made(a, one) })
     }
@@ -48,7 +49,7 @@ pub fn Lower.steps_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node
     let ask = luau.index(whole.clone(), luau.string(ITERATOR_KEY))
     let object: luau.Expr = .None
     let is_method: Option<luau.Expr> = .None
-    if l.c.takes_generator(a, ty, false) || l.iterator_giver(a, ty) is .Some(_) {
+    if is_any || l.c.takes_generator(a, ty, false) || l.iterator_giver(a, ty) is .Some(_) {
         // The runtime library gives a generator no such member, and its `next` no object.
         let own = l.keep(mut out, move ask, "own")
         object = l.keep(mut out, whole.clone(), "iterator")
@@ -61,9 +62,12 @@ pub fn Lower.steps_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node
     }
     let next = l.keep(mut out, luau.prop(object.clone(), "next"), "next")
     if hides_method {
-        // A method stands in the class, and a function in the object itself.
+        // A method stands in the class, or in an object with something else in it. A generator has nothing but its `next`, which would
+        // take the object for what is sent.
         let held = luau.call(luau.name("rawget"), [object.clone(), luau.string("next")])
-        is_method = .Some(l.keep(mut out, luau.binary(move held, "==", .Nil), "isMethod"))
+        let first = luau.call(luau.name("next"), [object.clone()])
+        let more = luau.binary(luau.call(luau.name("next"), [object.clone(), move first]), "~=", .Nil)
+        is_method = .Some(l.keep(mut out, luau.binary(luau.binary(move held, "==", .Nil), "or", move more), "isMethod"))
     }
     Steps { next: move next, object: if next_self || hides_method { .Some(object.clone()) } else { .None }, whole: .Some(move object), is_method: move is_method }
 }

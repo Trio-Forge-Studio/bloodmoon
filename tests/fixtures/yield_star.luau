@@ -672,7 +672,7 @@ show("an `Iterable`", function()
 				_iterator = _own(from)
 			end
 			local _next = _iterator.next
-			local _isMethod = rawget(_iterator, "next") == nil
+			local _isMethod = rawget(_iterator, "next") == nil or next(_iterator, next(_iterator)) ~= nil
 			local _currentInput
 			while true do
 				local _result = if _isMethod then _next(_iterator, _currentInput) else _next(_currentInput)
@@ -853,13 +853,18 @@ show("asked by hand", function()
 			end)
 		end
 	end
-	local _self = Once.new()
-	local from = _self["@@iterator"](_self)
+	local _iterable = Once.new()
+	local _own = _iterable["@@iterator"]
+	local _iterator = _iterable
+	if _own then
+		_iterator = _own(_iterable)
+	end
+	local from = _iterator
 	local key = "@@iterator"
 	local _exp = from.next().value
 	local _exp_1 = from.next().done
-	local _self_1 = Once.new()
-	return `{_exp} {_exp_1} {_self_1[key](_self_1).next().value}`
+	local _self = Once.new()
+	return `{_exp} {_exp_1} {_self[key](_self).next().value}`
 end)
 show("the other symbol", function()
 	local held = {
@@ -878,7 +883,7 @@ show("a list behind the type `Iterable`", function()
 				_iterator = _own(from)
 			end
 			local _next = _iterator.next
-			local _isMethod = rawget(_iterator, "next") == nil
+			local _isMethod = rawget(_iterator, "next") == nil or next(_iterator, next(_iterator)) ~= nil
 			local _currentInput
 			while true do
 				local _result = if _isMethod then _next(_iterator, _currentInput) else _next(_currentInput)

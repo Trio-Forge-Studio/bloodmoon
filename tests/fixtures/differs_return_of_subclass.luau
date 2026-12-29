@@ -74,7 +74,6 @@ print(hidden.closed)
 local seen = Closes.new()
 local _iterator = seen["@@iterator"](seen)
 local _next = _iterator.next
-local _close = _iterator["return"]
 local _inside = false
 local _success, _exit = pcall(function()
 	while true do
@@ -93,12 +92,12 @@ local _success, _exit = pcall(function()
 end)
 if not _success then
 	if _inside then
-		pcall(_close, _iterator)
+		pcall(_iterator["return"], _iterator)
 	end
 	error(_exit, 0)
 end
 if _exit then
-	_close(_iterator)
+	_iterator["return"](_iterator)
 end
 print(seen.closed)
 return nil
