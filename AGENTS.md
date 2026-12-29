@@ -134,7 +134,7 @@ node tests/scripts/broken.mjs EXE          # programs broken at random: the comp
 node benchmark/check.mjs                   # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte, but for `tests/fixtures/ours/benchmark.txt`
 node packages/docs/copy.mjs                # after a change of a page of apps/site/: the copy that `bloodmoon docs` shows; with --check, whether it is old
 blood test                                 # unit tests and golden comparisons
-blood check && blood lint                  # before every pull request
+node tests/scripts/quick.mjs               # before every push: names at the root, changelog, `blood check`, `blood lint`; about 10 s after an edit, 3 minutes in a new checkout
 ```
 
 To see where the checker's types or errors differ from TypeScript's, over every fixture or in

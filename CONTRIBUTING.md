@@ -42,7 +42,7 @@ Before you open a pull request, run:
 
 ```sh
 blood test
-blood check && blood lint
+node tests/scripts/quick.mjs   # `blood check`, `blood lint` and the small things, before every push
 node tests/scripts/conformance.mjs
 ```
 
