@@ -64,6 +64,14 @@ test "a child that comes later and is read at once is said of" {
             // These show nothing of a wait for it.
             ("const [character] = Players.LocalPlayer.CharacterAdded.Wait(); use(character, Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
             ("use(Workspace.Map.Shop); task.wait(1);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            // When the game has loaded, parts of the map may still be missing.
+            ("if (!game.IsLoaded()) game.Loaded.Wait(); use(Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("game.Loaded.Wait(); use(Workspace.Map.Boat);", "Workspace.Map.WaitForChild(\"Boat\")"),
+            ("while (!game.IsLoaded()) task.wait(); use(Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("do { task.wait(); } while (!game.IsLoaded()); use(Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            ("function ready() { game.Loaded.Wait(); } ready(); use(Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
+            // After it, only persistent models are sure to be there, and this one comes bit by bit.
+            ("Workspace.PersistentLoaded.Wait(); use(Workspace.Map.Boat);", "Workspace.Map.WaitForChild(\"Boat\")"),
             ("RunService.Heartbeat.Connect(() => { task.wait(1); }); use(Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
             ("use(Workspace.Map.FindFirstChild(\"Shop\")!, Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
             ("declare const label: TextLabel; label.Text = \"Shop\"; use(Workspace.Map.Shop);", "Workspace.Map.WaitForChild(\"Shop\")"),
@@ -90,18 +98,20 @@ test "a child that comes later and is read at once is said of" {
         assert said_of_wait(l, game, "ReplicatedStorage/a", "use(Workspace.Map.Shop); export const kept = 1;", [(FOR_PLAYERS, "import { kept } from \"./a\"; use(kept);")], true).len() == 1
         // Another script that waits is no help for this one.
         assert said_of_wait(l, game, FOR_PLAYERS, "use(Workspace.Map.Shop);", [(FOR_PLAYERS, "use(Workspace.Map.WaitForChild(\"Shop\"));")], true).len() == 1
-        // Flamework loads the module, and what waits for the game stands where it can't help.
+        // Flamework loads the module, and what waits stands where it can't help.
         let paths = "declare const Flamework: { addPaths(path: string): void }; Flamework.addPaths(\"src\");"
         let elsewhere = (PLAYERS_MODULE, "if (!game.IsLoaded()) game.Loaded.Wait();")
         assert said_of_wait(l, game, PLAYERS_MODULE, "use(Workspace.Map.Shop);", [(FOR_PLAYERS, paths.clone()), elsewhere], true).len() == 1
         assert said_of_wait(l, game, PLAYERS_MODULE, "use(Workspace.Map.Shop);", [(FOR_PLAYERS, "$paths task.wait(5);")], true).len() == 1
         // What waits is imported after it, or only for a type.
         let shared = "use(Workspace.Map.Shop); export const kept = 1;"
-        for wait in ["game.Loaded.Wait();", "task.wait(5);"] {
-            let ready = (PLAYERS_MODULE, "$wait export const ready = 1;")
-            assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (FOR_PLAYERS, "import \"./a\"; import \"./b0\";")], true).len() == 1
-            assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (FOR_PLAYERS, "import type { ready } from \"./b0\"; import \"./a\"; export type Ready = typeof ready;")], true).len() == 1
-        }
+        let ready = (PLAYERS_MODULE, "task.wait(5); export const ready = 1;")
+        assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (FOR_PLAYERS, "import \"./a\"; import \"./b0\";")], true).len() == 1
+        assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (FOR_PLAYERS, "import type { ready } from \"./b0\"; import \"./a\"; export type Ready = typeof ready;")], true).len() == 1
+        // A module that is imported before and waits for the game has not waited for the map.
+        let loaded = (PLAYERS_MODULE, "if (!game.IsLoaded()) game.Loaded.Wait();")
+        assert said_of_wait(l, game, FOR_PLAYERS, "import \"./b0\"; use(Workspace.Map.Shop);", [loaded.clone()], true).len() == 1
+        assert said_of_wait(l, game, PLAYERS_MODULE, "use(Workspace.Map.Shop);", [loaded, (FOR_PLAYERS, "import \"./b0\"; $paths")], true).len() == 1
     }
 }
 
@@ -125,7 +135,7 @@ test "a child that may be there is left alone" {
             "Workspace.Map.ChildAdded.Connect(child => { if (child.Name === \"Shop\") use(Workspace.Map.Shop); });",
             // It waits for something else, which may be enough.
             "task.wait(5); use(Workspace.Map.Shop);",
-            "if (!game.IsLoaded()) game.Loaded.Wait(); use(Workspace.Map.Shop);",
+            "Workspace.PersistentLoaded.Wait(); use(Workspace.Map.Shop, Workspace.Map.Shop.Counter);",
             "Players.LocalPlayer.RequestStreamAroundAsync(new Vector3()); use(Workspace.Map.Shop);",
             "function ready() { task.wait(1); } ready(); use(Workspace.Map.Shop);",
             "function go() { use(Workspace.Map.Shop); } task.wait(1); go();",
@@ -171,24 +181,22 @@ test "a child that may be there is left alone" {
         // Whoever loads the file may wait before.
         let imported = "import { kept } from \"./a\"; use(kept);"
         let paths = "declare const Flamework: { addPaths(path: string): void }; Flamework.addPaths(\"src\");"
-        for wait in ["Workspace.Map.WaitForChild(\"Shop\");", "if (!game.IsLoaded()) game.Loaded.Wait();"] {
+        for wait in ["Workspace.Map.WaitForChild(\"Shop\");", "Workspace.PersistentLoaded.Wait();"] {
             assert said_of_wait(l, game, PLAYERS_MODULE, shared, [(FOR_PLAYERS, "$wait $imported")], true).len() == 0
             assert said_of_wait(l, game, PLAYERS_MODULE, wrong, [(FOR_PLAYERS, "$wait $paths")], true).len() == 0
         }
         // A spec is no part of the game, so it does not matter what waits in there.
-        for wait in ["Workspace.Map.WaitForChild(\"Shop\");", "if (!game.IsLoaded()) game.Loaded.Wait();"] {
+        for wait in ["Workspace.Map.WaitForChild(\"Shop\");", "task.wait(5);"] {
             let spec = ("StarterPlayer/StarterPlayerScripts/b.spec", "$wait $imported")
             assert said_of_wait(l, game, PLAYERS_MODULE, shared, [(FOR_PLAYERS, imported.clone()), spec.clone()], true).len() == 1
             assert said_of_wait(l, game, PLAYERS_MODULE, shared, [(FOR_PLAYERS, paths.clone()), spec.clone()], true).len() == 1
         }
         // A module that is imported before has come to its end.
-        for wait in ["if (!game.IsLoaded()) game.Loaded.Wait();", "task.wait(5);"] {
-            let ready = (PLAYERS_MODULE, wait.clone())
-            assert said_of_wait(l, game, FOR_PLAYERS, "import \"./b0\"; $wrong", [ready.clone()], true).len() == 0
-            assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (FOR_PLAYERS, "import \"./b0\"; import \"./a\";")], true).len() == 0
-            assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (PLAYERS_MODULE, "import \"./b0\";"), (FOR_PLAYERS, "import \"./b1\"; import \"./a\";")], true).len() == 0
-            assert said_of_wait(l, game, PLAYERS_MODULE, wrong, [ready.clone(), (FOR_PLAYERS, "import \"./b0\"; $paths")], true).len() == 0
-        }
+        let ready = (PLAYERS_MODULE, "task.wait(5);")
+        assert said_of_wait(l, game, FOR_PLAYERS, "import \"./b0\"; $wrong", [ready.clone()], true).len() == 0
+        assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (FOR_PLAYERS, "import \"./b0\"; import \"./a\";")], true).len() == 0
+        assert said_of_wait(l, game, PLAYERS_MODULE, shared, [ready.clone(), (PLAYERS_MODULE, "import \"./b0\";"), (FOR_PLAYERS, "import \"./b1\"; import \"./a\";")], true).len() == 0
+        assert said_of_wait(l, game, PLAYERS_MODULE, wrong, [ready.clone(), (FOR_PLAYERS, "import \"./b0\"; $paths")], true).len() == 0
         assert said_of_wait(l, game, PLAYERS_MODULE, wrong, [(FOR_PLAYERS, "task.wait(5); $paths")], true).len() == 0
         assert said_of_wait(l, game, PLAYERS_MODULE, wrong, [(FOR_PLAYERS, paths), (PLAYERS_MODULE, "Workspace.Map.WaitForChild(\"Shop\");")], true).len() == 0
         // Nobody knows when a module runs that no script imports, or only later or for its types.
