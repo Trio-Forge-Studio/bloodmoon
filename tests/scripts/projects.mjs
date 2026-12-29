@@ -196,7 +196,12 @@ let asked = 0;
 async function knownOf(config, about) {
 	const configs = isReadable(config) ? chain(config) : [];
 	// Where one of them is not there, or has no settings that can be read, stock says so.
-	if (configs.length === 0 || !configs.every(isReadable) || (configs.length === 1 && !hasSources())) return errorsOf(config, about);
+	if (configs.length === 0 || !configs.every(isReadable) || (configs.length === 1 && !hasSources())) {
+		return errorsOf(config, about).catch(error => {
+			if (!/stack overflow|nil pointer/.test(error.message)) throw error;
+			console.log("TypeScript 7.1.2 stops here, so 6.0.3 says what is wrong");
+		});
+	}
 	// stock.cjs remembers what is in a file by its name.
 	const file = path.join(temp, `errors-${asked++}.json`);
 	fs.writeFileSync(file, JSON.stringify({ "*": [], ...buildSeven(configs) }));

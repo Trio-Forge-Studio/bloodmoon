@@ -7,7 +7,7 @@ export declare class Keeps<T extends Copies<T>> {
     constructor(of: T);
     get(): string;
 }
-export declare function itself<S extends Itself<S>>(b: Itself<S>, s: S): ((() => string) | number[])[];
+export declare function itself<S extends Itself<S>>(b: Itself<S>, s: S): (number[] | (() => string))[];
 export declare const never: (b: Itself<never>) => number[];
 export declare const marked: <S extends Marked<S>>(b: Marked<S>, s: S) => number;
 export declare function several<S extends Ping<S> & Pong<S>>(p: Ping<S>, q: Pong<S>, s: S): number;
