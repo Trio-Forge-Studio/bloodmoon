@@ -13,7 +13,7 @@ pub enum Grouped {
     Done(Worked)
     /// Something is wrong. The checker has checked every file.
     Checked(check.Checker)
-    /// Something is wrong, but it was found too late for a checker to go on.
+    /// Something is wrong, but it was found too late for a checker to go on. Or one checker might find something that several do not.
     Anew
 }
 
@@ -24,12 +24,15 @@ pub struct Worked {
     pub pairs: Set<(str, str)> = Set.new()
     /// What the files show that were asked for.
     pub told: Vec<Told> = []
+    /// How many pairs of types the checkers remember together, for each relation.
+    remembered: Vec<i64> = [0, 0, 0, 0, 0]
 }
 
 priv fn Worked.join(mut w: Worked, move more: Worked) {
     w.files.append_move(std.mem.take(mut more.files))
     join_pairs(mut w.pairs, more.pairs)
     w.told.append_cloned(more.told)
+    for i in 0..w.remembered.len() { w.remembered[i] += more.remembered[i] }
 }
 
 pub struct Lowered {
@@ -145,6 +148,7 @@ pub fn in_groups(p: Program, router: Router, order: Vec<u64>, asked: Vec<u64>, o
     if groups.len() < 2 { return .None }
     let c = check.start(p.ast)
     c.t.turned = options.turns
+    c.r.most = options.pairs
     // Every group would have a copy.
     c.b.forget_files()
     let s = Signals { is_wrong: std.sync.Atomic.new(p.ast.problems.len() > 0), others: std.sync.Latch.new(groups.len() - 1) }
@@ -171,6 +175,8 @@ priv fn first_of(p: Program, job: Job, move c: check.Checker, s: Signals, w: Sto
 
 priv fn in_order(job: Job, move made: Worked, move more: Worked) -> Grouped {
     made.join(move more)
+    // Each of them remembers less than one checker of all files would, and so gives up later. That one decides where it might.
+    if check.may_give_up(made.remembered, job.options.pairs) { return .Anew }
     let at: Map<u64, u64> = Map.new()
     for n in 0..made.files.len() { at.insert(made.files[n].file, n) }
     let out: Vec<Lowered> = []
@@ -178,7 +184,7 @@ priv fn in_order(job: Job, move made: Worked, move more: Worked) -> Grouped {
         let .Some(n) = at.lookup(i) else { return .Anew }
         out.push(std.mem.replace(mut made.files[n], Lowered { file: i, text: "", diags: [], warnings: [] }))
     }
-    .Done(Worked { files: move out, pairs: std.mem.replace(mut made.pairs, Set.new()), told: std.mem.take(mut made.told) })
+    .Done(Worked { files: move out, pairs: std.mem.replace(mut made.pairs, Set.new()), told: std.mem.take(mut made.told), remembered: made.remembered })
 }
 
 /// Checks and lowers the first group, or checks everything once something is wrong.
@@ -272,7 +278,7 @@ priv fn lower_all(p: Program, job: Job, at: u64, move c: check.Checker, s: Signa
     for i in job.asked {
         if own.contains(i) && told_of(mut l.c, p, i) is .Some(one) { told.push(one.clone()) }
     }
-    Worked { files: move out, pairs: move pairs, told: move told }
+    Worked { files: move out, pairs: move pairs, told: move told, remembered: l.c.remembered() }
 }
 
 /// Whether `c` found an error so far that no comment silences.
