@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local TOP = 10
 local STEP = 2
 local HALF = TOP / STEP
@@ -596,93 +595,6 @@ do
 			break
 		end
 		print(n())
-		_i = i
-	end
-end
-do
-	local _i = 0
-	local _shouldIncrement = false
-	while true do
-		local i = _i
-		if _shouldIncrement then
-			i += 1
-		else
-			_shouldIncrement = true
-		end
-		if not (i < 9) then
-			break
-		end
-		local _exitType, _returns = TS.try(function()
-			if i == 2 then
-				return TS.TRY_CONTINUE
-			end
-			if num() > 2 then
-				return TS.TRY_BREAK
-			end
-			i += 1
-		end, function()
-			return TS.TRY_CONTINUE
-		end)
-		if _exitType == TS.TRY_BREAK then
-			break
-		elseif _exitType then
-			_i = i
-			continue
-		end
-		_i = i
-	end
-end
-do
-	local _i = 0
-	local _shouldIncrement = false
-	while true do
-		local i = _i
-		if _shouldIncrement then
-			i += 1
-		else
-			_shouldIncrement = true
-		end
-		if not (i < 9) then
-			break
-		end
-		i += 1
-		local _exitType, _returns = TS.try(function()
-			do
-				local _j = 0
-				local _shouldIncrement_1 = false
-				while true do
-					local j = _j
-					if _shouldIncrement_1 then
-						j += 1
-					else
-						_shouldIncrement_1 = true
-					end
-					if not (j < 9) then
-						break
-					end
-					j += 1
-					local _exitType_1, _returns_1 = TS.try(function()
-						if j > i then
-							return TS.TRY_CONTINUE
-						end
-					end, nil, function()
-						print(j)
-					end)
-					if _exitType_1 then
-						_j = j
-						continue
-					end
-					_j = j
-				end
-			end
-			return TS.TRY_CONTINUE
-		end, nil, function()
-			print(i)
-		end)
-		if _exitType then
-			_i = i
-			continue
-		end
 		_i = i
 	end
 end

@@ -8,6 +8,12 @@
 
 ### Changed
 
+- **A map, a set or a list that hides in another type can't be spread into an object any more.** `{ ...scores }` was an error for a `Map`, but
+  not for `T extends Map<string, number>`, `{ kind: string } & Map<string, number>` or an interface that extends a `Map`. Then every entry
+  became a field of the object, where JavaScript gives none of them. The same goes for `<Frame {...props} />`. The type alone decides, also
+  where the value never is a map. If it can also be a plain object, test which one it is before you spread it. If you know that it is one, say
+  so with a cast: `{ ...(value as Options) }`.
+
 ### Fixed
 
 #### Loops and `switch`
@@ -21,19 +27,32 @@
   with `constructor(readonly speed: number)`, and with a variable of the constructor above `super(…)`. If you count on the parameter, set the field in
   the constructor: `this.top = speed`.
 
-
 #### `try`, promises and generators
 
 - **The defaults and patterns of a generator's parameters run at the call.** With `function* loot(id = ++rolls)`, `loot()` counted only at the first
   `next()`, without an error and as with roblox-ts, so what had changed until then went into it.
+- `f(yield x)` and `[yield x]` pass on one value. In a generator that a `for...of` goes through, they passed on two: the second was the
+  result of the step before.
 
 #### Lists, maps, sets and texts
 
 - **`[...pairs(map)]` gives the pairs of the map.** It stopped the game with an error, as with roblox-ts, and so did a loop into a variable of before,
   `for (pair of pairs(map))`. It still does for `const each = pairs(map)` and then `[...each]`: write `pairs(map)` where you go over it.
   A function that a call of yours gives now gets the arguments of the `for` in a spread too, as it did in `for (const x of make())`.
+- Whether `{ ...value }` was refused for a value that is an object or a `Map`, `Options | Map<string, number>`, could depend on how many cores the
+  build used. It is always refused now.
+
+#### The library `bloodmoon`
+
+- **`is` gives the right answer for a union of objects of which one has the key `1` and another the key `"1"`.** For
+  `is<{ "1": "a"; z: "y" } | { 1: "b"; z: "x" }>` it could say no to `{ 1: "b", z: "x" }`.
+- `is` takes a limit that no number reaches, as in `Between<number, 0, 1e999>`. The game stopped at the first call.
+- `is` checks everything that a type of two kinds of number asks for. `is<u8 & f32>(1.5)` said yes, and `is<f32 & u8>(1.5)` no.
 
 #### Names
+
+- `text[key]` with a key that can be a text, such as a `${number}`, called your own `tonumber` where a file has a variable of that name. It gave `undefined`
+  or stopped with an error, as with roblox-ts.
 
 #### Types and errors
 
@@ -43,6 +62,10 @@
   packs data of such a type, that list can move, and the build warns of it. The error TS2635 also names the member that TypeScript names.
 
 #### Builds, `--watch` and the command line
+
+- In a folder without a `tsconfig.json`, the error says where to start.
+- A place file, such as `map.rbxl`, as the `$path` of a Rojo project was refused without a word on what to do. The error now says how to save the part that you need as a
+  model.
 
 #### `bloodmoon test`
 
@@ -55,6 +78,10 @@
 
 - **A name that does not exist in `IsA` of an `EnumItem` is an error at once everywhere**, in a callback too: `items.filter((x) => x.IsA("Nope"))` over a
   list of `EnumItem`. The build did not end within ten minutes.
+- **A `try` takes about half the time when nothing goes wrong in it:** 0.18 µs instead of 0.34, and 0.23 instead of 0.57 when it returns and has a
+  `finally`. One that returns what a call gives takes about a quarter less where the type of that is `any`, `unknown` or a type parameter: 0.36 µs
+  instead of 0.50. A `try` is a `pcall` now, with the code of `catch` and `finally` after it as it stands. What it does is the same, but for one
+  thing that shows in logs: a text that is thrown in a `catch`, or that goes on after a `finally`, no longer has its place in front of it twice.
 
 ## 0.1.0-alpha.11
 

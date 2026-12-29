@@ -32,3 +32,4 @@ interface Two { one?: One }
 type First = One;
 type Second = Two;
 type Third = { one?: number };
+type Fourth = { 1?: number } & { "1"?: number };

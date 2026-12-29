@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- The body has a variable with the name of the loop's own, where the turn ends.
 local function clause()
 	do
@@ -210,15 +209,14 @@ local function caught()
 				break
 			end
 			e_1 += 1
-			local _exitType, _returns = TS.try(function()
+			local _success, _error = pcall(function()
 				if e_1 > 1 then
 					error({ "text" })
 				end
-			end, function(e)
-				print(e[1])
-				return TS.TRY_CONTINUE
 			end)
-			if _exitType then
+			if not _success then
+				local e = _error
+				print(e[1])
 				_e = e_1
 				continue
 			end
@@ -325,14 +323,12 @@ local function escaped()
 			end
 			i_7 += 1
 			print(i_7)
-			local _exitType, _returns = TS.try(function()
+			local _success = pcall(function()
 				if i_7 == 1 then
 					error("text")
 				end
-			end, function(i)
-				return TS.TRY_CONTINUE
 			end)
-			if _exitType then
+			if not _success then
 				_i = i_7
 				continue
 			end
