@@ -641,7 +641,7 @@ return function()
 		expect(a - (b + c)).to.equal(Vector3.new(6, 14, 22))
 	end)
 	it("should use the default separator for explicit undefined", function()
-		expect(table.concat({ 1, 2 }, ", ")).to.equal("1, 2")
+		expect(table.concat({ 1, 2 }, ",")).to.equal("1, 2")
 	end)
 	it("should evaluate a separator before converting array elements to strings", function()
 		local separator = ":"
@@ -796,7 +796,7 @@ return function()
 		local empty = function() end
 		expect(typeof((empty()))).to.equal("nil")
 		expect(type((empty())) == "nil").to.equal(true)
-		expect(table.concat({ 1, 2 }, if (empty()) == nil then ", " else (empty()))).to.equal("1, 2")
+		expect(table.concat({ 1, 2 }, if (empty()) == nil then "," else (empty()))).to.equal("1, 2")
 	end)
 	it("should preserve reads before a conditionally selected callback changes their binding", function()
 		local value = 1
