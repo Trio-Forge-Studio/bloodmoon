@@ -54,7 +54,7 @@
 - **What `{ ...value }`, `<Frame {...value} />` and `const { id, ...rest } = value` make of a union has the fixed order of TypeScript 7.1 too.**
   Where the members of the union are objects, their order could still hang on which type was read first, in error messages, in `.d.ts` files and in
   what Flamework writes for such a type. A guard accepts the same as before. If your game packs data of a type that you take from such a spread or
-  rest, as with `typeof`, read "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more, and the build warns of it.
+  rest, as with `typeof`, read "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more.
 
 #### Builds, `--watch` and the command line
 
