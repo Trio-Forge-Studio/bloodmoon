@@ -167,11 +167,10 @@ without and with Flamework: time and peak memory of roblox-ts and Bloodmoon, and
 of a build again with nothing changed (the `noop` scenario), when every variant shown has it.
 `Speed.astro` reads every `benchmark/results/*.json` while building, and takes each variant from the
 newest run that has both. A variant shows only when every build finished and Bloodmoon wrote the
-same Luau as roblox-ts for every file; with none, the section is not there. The headline ratios are
-the smallest of the variants shown, rounded down. Below the bars stands
+same Luau as roblox-ts for every file; with none, the section is not there. The headline has the ratios
+of the variants shown, from the smallest to the largest, rounded down. Below the figures stands
 only a link to `benchmark/README.md`. The `speed` page has the tables and says how we measured. After a new series,
 put "The figures on the website" in `benchmark/README.md` right, and "In short" and the other sentences of the `speed` page.
-In each group of the charts the best stands first.
 
 ## Deploying
 

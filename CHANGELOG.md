@@ -16,6 +16,11 @@
   became a field of the object, where JavaScript gives none of them. The same goes for `<Frame {...props} />`. The type alone decides, also
   where the value never is a map. If it can also be a plain object, test which one it is before you spread it. If you know that it is one, say
   so with a cast: `{ ...(value as Options) }`.
+- **`bloodmoon test` runs a test file on the side it belongs to**: as the server in `ServerScriptService` and `ServerStorage`, as a player in
+  `StarterPlayer`, `StarterGui` and `ReplicatedFirst`. All ran as both at once. A passing test of the player's code can fail now, for example when that
+  code uses a data store or reads `ServerStorage`. That is right: it passed here and failed in the game. A test of a player also has
+  `Players.LocalPlayer` now. Remotes still work in both directions, and tests in `ReplicatedStorage` run as before. To choose the side yourself, write
+  `// @test-side client`, `server` or `both` in the first line. [What each side has](https://bloodmoon-rbx.dev/docs/integrations/tests/#server-or-player).
 
 ### Fixed
 
@@ -68,6 +73,8 @@
   of each function is declared. Ours could differ where these types share a signature, through a common base or an alias as in
   `Fn & { kind: "walk" }`, in error messages, in `.d.ts` files and in what Flamework writes. A guard accepts the same as before. If your game
   packs data of such a type, that list can move, and the build warns of it. The error TS2635 also names the member that TypeScript names.
+- `yield*`, `for…of` and `[...x]` over an instance of a subclass give the subclass where the iterator of its base class gives `this`:
+  with `*[Symbol.iterator](): Generator<this, void, undefined>` in `Team`, `yield* red` gives a `Red`, not a `Team`, so that `m.color` is no error.
 - A variable that `declare global` declares in one file and another file assigns no longer keeps your program from building: `const known = level !== undefined`
   still tells what `level` is, as in TypeScript, which looks for what assigns it in the file that declares it. A build after an edit now says the same as a
   whole one there. The value can be another by then: see `not-its-type` in `docs/differences.md`.
@@ -212,11 +219,6 @@ such code wrote to, its values can stand one place too low: look at an old save.
 
 ### Changed
 
-- **`bloodmoon test` runs a test file on the side it belongs to**: as the server in `ServerScriptService` and `ServerStorage`, as a player in
-  `StarterPlayer`, `StarterGui` and `ReplicatedFirst`. All ran as both at once. A passing test of the player's code can fail now, for example when that
-  code uses a data store or reads `ServerStorage`. That is right: it passed here and failed in the game. A test of a player also has
-  `Players.LocalPlayer` now. Remotes still work in both directions, and tests in `ReplicatedStorage` run as before. To choose the side yourself, write
-  `// @test-side client`, `server` or `both` in the first line. [What each side has](https://bloodmoon-rbx.dev/docs/integrations/tests/#server-or-player).
 - **A file with too many local variables is an error at the build.** Luau allows 200 at once in a function, and in a file outside its
   functions. With more, the file was built without a word and did not load in the game: `Out of local registers`. Now the error stands at the
   variable that is one too many. Move a part of the code into a function, a block `{ }` or another file. A file that loads builds as before.
