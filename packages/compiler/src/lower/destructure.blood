@@ -31,6 +31,7 @@ priv fn Lower.read_key(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, who
         .Num(text) => l.c.t.num_lit(text, false)
         _ => l.type_of(a, named)
     }
+    if l.refuse_hidden_iterator(a, key, named, ty, whole) { return .None }
     if l.always(l.bound(whole), .Str, .None) {
         keys.push(by.clone())
         return l.string_index(a, named, mut out, from.clone(), Operand { expr: move by }, ty)
@@ -104,9 +105,17 @@ pub fn Lower.unpack(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patter
                 let value = if rest { l.read_rest(mut out, r, n) } else { l.read(mut out, mut r, n, false) }
                 l.unpack_item(a, mut out, name, init, value)
             }
+            // A `...` at the end takes all there is.
+            if !ends_whole(a, items) { l.close_reader(mut out, r) }
         }
         _ => {}
     }
+}
+
+/// Whether the last of `items`, the places of an array pattern, is a `...`.
+priv fn ends_whole(a: syntax.Ast, items: Vec<u32>) -> bool {
+    if items.len() == 0 { return false }
+    a.nodes[items[items.len() - 1]].data is .PatItem { rest: true, .. } | .Spread(_)
 }
 
 priv fn Lower.unpack_item(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, name: u32, init: Option<u32>, value: luau.Expr) {
@@ -210,7 +219,7 @@ priv fn Lower.spreads_any(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
 pub fn Lower.assign_pattern(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, left: u32, right: u32) -> luau.Expr {
     let from = l.expr(a, mut out, right)
     let dropped = is_statement(a, id)
-    if a.children(left).len() == 0 {
+    if a.children(left).len() == 0 && !l.shows_when_empty(a, left, l.bound(l.type_of(a, right))) {
         let empty = if a.nodes[left].data is .Array(_) { from is .Array(items) && items.len() == 0 } else { from is .Table(fields) && fields.len() == 0 }
         return if dropped && empty { .None } else { from }
     }
@@ -300,6 +309,8 @@ pub fn Lower.scatter(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patte
                 let value = l.read(mut first, mut r, n, false)
                 l.write_part(a, mut out, pair.0, pair.1, move first, value)
             }
+            // A `...` at the end takes all there is.
+            if !ends_whole(a, items) { l.close_reader(mut out, r) }
         }
         .Object(props) => {
             let keys: Vec<luau.Expr> = []

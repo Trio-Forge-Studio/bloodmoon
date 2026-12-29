@@ -37,6 +37,9 @@ function core.report(err, _scope, trace: string?)
 	warn(if trace then `{err}\n{trace}` else err)
 end
 
+-- The session that `start` of `bloodmoon` made on this side, for tools and tests. Nothing here reads or writes it.
+core.session = nil
+
 -- For `xpcall`: an error with the way to it, which is lost once its coroutine is dead.
 local function caught(err)
 	return { err = err, trace = debug.traceback(nil, 2) }
