@@ -50,8 +50,8 @@ interface Workspace_Map extends Folder {
   ```
 
 - The first lines of the file say from which Rojo project and with which options it was written, with paths from its own folder. `serve` leaves a file of another project alone, so that
-  serving `lobby.project.json` does not write the lobby over the types of the game. The command itself writes the file for the project that it is given. When neither the command line nor `bloodmoon.json` says one of them now, `serve` leaves the file alone and
-  says what to put there, as it could lose a map that only the place has. `--check` says it too, and the command itself writes, with a warning.
+  serving `lobby.project.json` does not write the lobby over the types of the game. The command itself writes the file for the project that it is given.
+- When the file was written with an option that neither the command line nor `bloodmoon.json` has now, `serve` leaves the file alone and says what to put there, as it could lose a map that only the place has. `--check` says it too, and the command itself writes, with a warning.
 - **With `--place FILE` the project goes over that place**, as `serve` does it: for a map that only the place file has.
 - `CHILDREN` stands for types alone. The file has it, and the calls that use it, at its end. It asks for `@rbxts/types` in its first lines, as the calls have to
   come behind Roblox's own.
