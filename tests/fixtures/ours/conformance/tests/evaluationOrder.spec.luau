@@ -200,16 +200,18 @@ return function()
 		end
 		local badIndex = 0 / 0
 		local includesSuccess = pcall(function()
-			local _exp = table.find({ 1 }, 1, badIndex + 1) ~= nil
+			local _exp = { 1 }
+			local _exp_1 = table.find(_exp, 1, math.max(0, if badIndex <= -1 then #_exp + math.ceil(badIndex) else math.min(badIndex, #_exp)) + 1) ~= nil
 			value = 1
-			return observe(_exp, value)
+			return observe(_exp_1, value)
 		end)
 		expect(includesSuccess).to.equal(false)
 		expect(value).to.equal(0)
 		local indexOfSuccess = pcall(function()
-			local _exp = (table.find({ 1 }, 1, badIndex + 1) or 0) - 1
+			local _exp = { 1 }
+			local _exp_1 = (table.find(_exp, 1, math.max(0, if badIndex <= -1 then #_exp + math.ceil(badIndex) else math.min(badIndex, #_exp)) + 1) or 0) - 1
 			value = 1
-			return observe(_exp, value)
+			return observe(_exp_1, value)
 		end)
 		expect(indexOfSuccess).to.equal(false)
 		expect(value).to.equal(0)
@@ -1033,7 +1035,9 @@ return function()
 			table.insert(order, "from")
 			return 0
 		end
-		expect((table.find(arr, getValue(), getFrom() + 1) or 0) - 1).to.equal(1)
+		local _arg0 = getValue()
+		local _arg1 = getFrom()
+		expect((table.find(arr, _arg0, math.max(0, if _arg1 <= -1 then #arr + math.ceil(_arg1) else math.min(_arg1, #arr)) + 1) or 0) - 1).to.equal(1)
 		expect(order[1]).to.equal("value")
 		expect(order[2]).to.equal("from")
 	end)

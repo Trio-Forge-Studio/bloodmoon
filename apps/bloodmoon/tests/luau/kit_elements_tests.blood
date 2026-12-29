@@ -1,0 +1,52 @@
+namespace bloodmoon
+
+/// A build of a game with `text` for its file `view.tsx`, whose elements come from `bloodmoon/ui`. Answers its Luau, or what it said.
+priv fn with_elements(shared: syntax.Ast, types: str, options: str, text: str) -> str needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs } {
+        lay()?
+        write_at("$HOME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
+        write_at("$HOME/node_modules/bloodmoon/ui/jsx-runtime.d.ts", types)?
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, $options } }")?
+        write_at("$HOME/src/view.tsx", text)?
+        write_at("$HOME/src/b.ts", "export const Enum = 1;\n")?
+        let said = again(shared).text
+        if said != "" { said } else { out_of("view")? }
+    }
+}
+
+const OWN_ELEMENTS: str = "\"jsx\": \"react-jsx\", \"jsxImportSource\": \"bloodmoon/ui\""
+
+test "what elements cannot do yet is an error at its place" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/ui/jsx-runtime.d.ts")? }
+    let wrong: u64 = 0
+    for (text, said) in [
+        ("export const a = <><frame /></>;", "a fragment of `bloodmoon/ui` that stands by itself yet"),
+        ("const b = <frame />;\nexport const a = <frame>{b}</frame>;", "only supports elements written in place as children"),
+        ("declare const rows: Array<JSX.Element>;\nimport type { JSX } from \"bloodmoon/ui/jsx-runtime\";\nexport const a = <frame>{rows}</frame>;", "only supports elements written in place as children"),
+        ("const given = { Name: \"x\" };\nexport const a = <frame {...given} />;", "`...` in an element of `bloodmoon/ui` yet"),
+        ("export const a = <frame children={<frame />} />;", "Write them between the tags"),
+        ("const Color3 = 1;\nexport const a = [<frame />, Color3];", "`Color3` is what the elements of `bloodmoon/ui` are made with"),
+        ("import { Enum } from \"./b\";\nexport const a = <frame ZIndex={Enum} />;", "`Enum` is what the elements of `bloodmoon/ui` are made with"),
+        ("export const a = <frame data-x=\"1\" />;", "A `Frame` has nothing called `data-x`"),
+        ("const Card = () => <frame />;\nexport const a = <Card />;", "cannot be used as a JSX component"),
+        ("export const a = <frame Parent={undefined} />;", "Property 'Parent' does not exist"),
+        ("export const a = <textlabel Texte=\"x\" />;", "Did you mean 'Text'?"),
+        ("export const a = <frame>x</frame>;", "don't accept text as child elements"),
+    ] {
+        let one = provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { with_elements(shared, types, OWN_ELEMENTS, "$text\n")? }
+        if one.contains(said) { continue }
+        wrong += 1
+        provide { std.sys.Host } { std.sys.Stdio.eprintln("$text\n$one") }
+    }
+    assert wrong == 0
+}
+
+test "a file may take its elements from the library where its project does not" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/ui/jsx-runtime.d.ts")? }
+    let made = provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        with_elements(shared, types, "\"jsx\": \"react\"", "/** @jsxImportSource bloodmoon/ui */\nexport const a = <folder Name=\"x\" />;\n")?
+    }
+    assert made.contains("local _folder = Instance.new(\"Folder\")\n_folder.Name = \"x\"\nlocal a = _folder\n")
+}

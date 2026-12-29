@@ -74,12 +74,13 @@ pub fn Lower.class(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
 
 /// The table a class is, and how `new` makes an instance of it.
 priv fn Lower.class_table(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, own: luau.Expr, inner_name: bool) {
-    let .Class { base, mods, .. } = a.nodes[id].data else { return }
+    let .Class { name, base, mods, .. } = a.nodes[id].data else { return }
     if mods.is_abstract && base is .None {
         out.push(.Assign { target: own.clone(), op: "=", value: .Table([]) })
         return
     }
-    let shown = if own is .Name { name: text, .. } { text.clone() } else { "Anonymous" }
+    let is_apart = l.apart.contains(l.c.b.of[id])
+    let shown = if name is .Some(n) && is_apart { a.text(n).clone() } else if own is .Name { name: text, .. } { text.clone() } else { "Anonymous" }
     let fields: Vec<luau.Field> = [luau.Field {
         key: luau.string("__tostring"), value: .Func { params: [], varargs: false, body: [.Return([luau.string(shown)])] }
     }]
@@ -118,6 +119,7 @@ priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
     }
     let head: (Vec<luau.Expr>, bool) = ([], base is .Some(_))
     if made is .Some(func) && a.nodes[func].data is .Func { params, body: .Some(body), .. } && a.nodes[body].data is .Block(stmts) {
+        l.keep_from_fields(a, id, func)
         let given: Vec<luau.Stmt> = []
         head = l.params(a, func, mut given)
         let set: Vec<luau.Stmt> = []
@@ -147,7 +149,7 @@ priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
     out.push(.Func { name: own.clone(), method: .Some("constructor"), is_local: false, params: head.0.clone(), varargs: head.1, body: move code })
 }
 
-priv fn is_super_call(a: syntax.Ast, id: u32) -> bool {
+pub fn is_super_call(a: syntax.Ast, id: u32) -> bool {
     let .Eval(expr) = a.nodes[id].data else { return false }
     let .Call { callee, .. } = a.nodes[expr].data else { return false }
     a.nodes[callee].data is .Super
