@@ -1,6 +1,6 @@
 namespace rbxts
 
-// Where roblox-ts only says that a name can't be used, these also say which, why, and what to do. `tests/scripts/stock-words.mjs`
+// Where roblox-ts only says that a name can't be used, or TypeScript that it can't be found, these also say why and what to do. `tests/scripts/stock-words.mjs`
 // has the rule of `as_stock` too, for the scripts that compare with roblox-ts.
 
 /// Of a name that Luau does not read as one. Every name of TypeScript that has only the characters of one in Luau is a keyword there.
@@ -20,8 +20,39 @@ pub fn reserved_name(name: str) -> str { "Cannot use the name `$name`, which the
 /// The same of a member of a class.
 pub fn reserved_member(name: str) -> str { "Cannot use the name `$name` for a member of a class, which the compiled Luau needs for itself. Give it another name." }
 
-/// `said` with the texts of this file as roblox-ts has them, to compare with what it says and to know which refusal it is.
+/// Values of JavaScript that Roblox does not have, with what does the same there.
+const NOT_IN_ROBLOX: [(str, str); 9] = [
+    ("console", "`print(…)`, or `warn(…)`,"), ("setTimeout", "`task.delay(seconds, …)`"), ("setInterval", "a loop with `task.wait(seconds)`"),
+    ("Math", "`math`, as in `math.max(a, b)`,"), ("JSON", "`JSONEncode` and `JSONDecode` of `game.GetService(\"HttpService\")`"),
+    ("Date", "`DateTime.now()`, or `os.time()`,"), ("parseInt", "`tonumber(…)`"), ("parseFloat", "`tonumber(…)`"), ("Error", "a string, as in `throw \"…\"`,")
+]
+
+/// Of a value that a program for a browser has, what to write in a game. TypeScript only says that it can't find it.
+pub fn not_in_roblox(name: str) -> Option<str> {
+    for one in NOT_IN_ROBLOX {
+        if one.0 == name { return .Some("Cannot find name '$name', which Roblox does not have. Use ${one.1} instead.") }
+    }
+    .None
+}
+
+/// What TypeScript says of a name of the DOM.
+pub fn no_dom(name: str) -> str { "Cannot find name '$name'. Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'." }
+
+/// `said` with the texts of this file as roblox-ts and TypeScript have them, to compare with what they say and to know which refusal it is.
 pub fn as_stock(said: str) -> str {
+    let known = said.replace(TSCONFIG_PAGE, STOCK_TSCONFIG_PAGE)
+    for one in NOT_IN_ROBLOX {
+        if not_in_roblox(one.0) is .Some(ours) && known.contains(ours) { known = known.replace(ours, if one.0 == "console" { no_dom(one.0) } else { "Cannot find name '${one.0}'." }) }
+    }
+    named_as_stock(known)
+}
+
+/// Where the options are told that every `tsconfig.json` needs, and where roblox-ts tells them.
+pub const TSCONFIG_PAGE: str = "https://bloodmoon-rbx.dev/docs/configuration/tsconfig/"
+const STOCK_TSCONFIG_PAGE: str = "https://roblox-ts.com/docs/quick-start#project-folder-setup"
+
+/// The same for the names that are refused.
+priv fn named_as_stock(said: str) -> str {
     let first = "Cannot use the name `"
     let last = "Give it another name."
     let out = ""
@@ -46,4 +77,11 @@ test "a refused name is told by its name, and turns back into what roblox-ts say
     assert as_stock(invalid_name("end")) == NO_INVALID_IDENTIFIER && as_stock(invalid_name("ünï")) == NO_INVALID_IDENTIFIER
     assert as_stock("a ${reserved_name("next")}\nb ${invalid_name("end")} c") == "a $NO_RESERVED_IDENTIFIER\nb $NO_INVALID_IDENTIFIER c"
     assert as_stock(NO_VAR) == NO_VAR
+}
+
+test "a value of the browser is told with what Roblox has instead" {
+    assert (not_in_roblox("Math") ?? "") == "Cannot find name 'Math', which Roblox does not have. Use `math`, as in `math.max(a, b)`, instead."
+    assert as_stock("a ${not_in_roblox("console") ?? ""}\nb ${not_in_roblox("Date") ?? ""}") == "a ${no_dom("console")}\nb Cannot find name 'Date'."
+    assert not_in_roblox("Buffer") is .None
+    assert as_stock("x\n$TSCONFIG_PAGE\n- y") == "x\n$STOCK_TSCONFIG_PAGE\n- y"
 }

@@ -6,4 +6,4 @@
 ### New
 
 - **`bloodmoon fmt` also formats `.json` files**, as Prettier does: `package.json`, `tsconfig.json`, `bloodmoon.json`, `*.project.json` and all others.
-  Comments stay.
+  Comments stay, and so does a file that `bloodmoon trace --save` wrote.

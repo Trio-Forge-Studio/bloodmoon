@@ -1,0 +1,79 @@
+---
+title: Server and players
+searchTitle: "RemoteEvent in TypeScript for Roblox"
+description: "Send messages between the server and the players of a Roblox game in TypeScript: add a RemoteEvent, give it types, and check what a player sends."
+---
+
+A script of a player cannot change the game for others. It asks the server with a `RemoteEvent`, and the server decides.
+
+Add one to `ReplicatedStorage` in your Rojo project, beside `TS`:
+
+```json title="default.project.json"
+"Buy": { "$className": "RemoteEvent" }
+```
+
+Say once what it carries, in a file that both sides import:
+
+```ts title="src/shared/remotes.ts"
+const ReplicatedStorage = game.GetService("ReplicatedStorage");
+
+export const buy = ReplicatedStorage.WaitForChild("Buy") as RemoteEvent<(item: string) => void>;
+```
+
+## The player asks
+
+```ts title="src/client/main.client.ts"
+import { buy } from "../shared/remotes";
+
+buy.OnClientEvent.Connect((item) => print(`You have a ${item} now`));
+buy.FireServer("Sword");
+```
+
+## The server decides
+
+```ts title="src/server/main.server.ts"
+import { buy } from "../shared/remotes";
+import { addCoins } from "./coins";
+
+const prices = new Map([
+	["Sword", 10],
+	["Shield", 15],
+]);
+
+buy.OnServerEvent.Connect((player, item) => {
+	if (!typeIs(item, "string")) return;
+	const price = prices.get(item);
+	if (price === undefined || !addCoins(player, -price)) return;
+	buy.FireClient(player, item);
+});
+```
+
+`addCoins` is that of [Save player data](/docs/save-data/).
+
+## Which call to use
+
+| From | To | Send | Receive |
+|---|---|---|---|
+| A player | The server | `buy.FireServer("Sword")` | `buy.OnServerEvent` |
+| The server | One player | `buy.FireClient(player, "Sword")` | `buy.OnClientEvent` |
+| The server | All players | `buy.FireAllClients("Sword")` | `buy.OnClientEvent` |
+
+## Notes
+
+- **Never trust what a player sends.** Players can change their scripts. On the server, the type of `item` is `unknown`, so TypeScript makes you check it.
+- **Send what the player wants, not the result**: `"Sword"`, and not the price or the new number of coins.
+- **To check an object, use [`is`](/docs/library/check/)** from Bloodmoon's library, such as `is<{ item: string }>(value)`.
+- **If you add the remote while `rojo serve` runs**, restart it, and connect again.
+- **[`bloodmoon test`](/docs/integrations/tests/) can test this.** Remotes work there in both directions.
+
+## Troubleshooting
+
+<div class="bm-stack">
+
+| Problem | Fix |
+|---|---|
+| `Infinite yield possible on 'ReplicatedStorage:WaitForChild("Buy")'` | Add the remote to `default.project.json`, and sync again |
+| `Property 'FireServer' does not exist …` | Add `as RemoteEvent<…>` after `WaitForChild` |
+| Nothing happens | Check that the server file ends in `.server.ts`, or that one that does imports it |
+
+</div>
