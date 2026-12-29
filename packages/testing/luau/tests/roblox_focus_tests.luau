@@ -57,7 +57,8 @@ tests["only one box has the focus"] = function()
 	a:CaptureFocus()
 	table.clear(seen)
 	b:CaptureFocus()
-	list(seen, "A.FocusLost(false,nil) released:A B.Focused focused:B")
+	-- UserInputService says nothing of the first.
+	list(seen, "A.FocusLost(false,nil) B.Focused focused:B")
 	same(a:IsFocused(), false)
 	same(input:GetFocusedTextBox(), b)
 end
@@ -95,53 +96,102 @@ tests["a box that clears on focus is cleared"] = function()
 	same(a.Text, "")
 end
 
-tests["the cursor counts bytes, while the box has the focus"] = function()
+tests["the cursor counts bytes, with and without the focus"] = function()
 	local w = help.world(true)
 	local a = box(w, "A", {})
-	a.ClearTextOnFocus, a.Text = false, "héllo"
+	a.ClearTextOnFocus = false
+	same(a.CursorPosition, 1)
+	same(a.SelectionStart, -1)
+	a.Text = "héllo"
+	-- The third byte is in the middle of a letter.
+	a.CursorPosition, a.SelectionStart = 3, 1
+	same(a.CursorPosition, 2)
+	same(a.SelectionStart, 1)
+	a:CaptureFocus()
+	same(a.CursorPosition, 7)
+	same(a.SelectionStart, -1)
+	for _, pair in { { 3, 2 }, { 4, 4 }, { 100, 7 }, { 0, 1 } } do
+		a.CursorPosition = pair[1]
+		same(a.CursorPosition, pair[2])
+	end
+	a.CursorPosition, a.SelectionStart = 5, 2
 	local moved = 0
 	a:GetPropertyChangedSignal("CursorPosition"):Connect(function()
 		moved += 1
 	end)
-	a.CursorPosition = 3
-	a.SelectionStart = 1
-	same(a.CursorPosition, -1)
-	same(a.SelectionStart, -1)
-	same(moved, 0)
-	a:CaptureFocus()
-	same(a.CursorPosition, 7)
-	same(a.SelectionStart, -1)
-	for _, pair in { { 3, 3 }, { 100, 7 }, { 0, 1 }, { -1, -1 }, { -5, -1 } } do
-		a.CursorPosition = pair[1]
-		same(a.CursorPosition, pair[2])
-	end
-	a.CursorPosition = 5
-	a.SelectionStart = 2
-	same(a.SelectionStart, 2)
-	moved = 0
 	a:ReleaseFocus()
 	same(a.CursorPosition, -1)
 	same(a.SelectionStart, -1)
 	same(moved, 1)
 end
 
-tests["a shorter text takes the cursor and the selection along"] = function()
+tests["a box whose cursor is nowhere has no focus until it is somewhere"] = function()
+	local w = help.world(true)
+	local seen = {}
+	local input = input_of(w, seen)
+	local a = box(w, "A", seen)
+	a.ClearTextOnFocus, a.Text = false, "hi"
+	a:CaptureFocus()
+	table.clear(seen)
+	a.CursorPosition = -1
+	same(a:IsFocused(), false)
+	same(input:GetFocusedTextBox(), nil)
+	a.CursorPosition = 2
+	same(a:IsFocused(), true)
+	same(input:GetFocusedTextBox(), a)
+	list(seen, "")
+end
+
+tests["a box that another takes the focus from keeps its cursor"] = function()
+	local w = help.world(true)
+	local a, b = box(w, "A", {}), box(w, "B", {})
+	a.ClearTextOnFocus, a.Text = false, "something"
+	a:CaptureFocus()
+	a.CursorPosition, a.SelectionStart = 3, 2
+	b:CaptureFocus()
+	same(a.CursorPosition, 3)
+	same(a.SelectionStart, 2)
+end
+
+tests["a shorter text takes the cursor along, and is told after it"] = function()
 	local w = help.world(true)
 	local a = box(w, "A", {})
 	a.ClearTextOnFocus, a.Text = false, "something"
 	a:CaptureFocus()
 	a.SelectionStart = 6
+	local seen = {}
+	a.Changed:Connect(function(name)
+		table.insert(seen, name)
+	end)
 	a.Text = "hi"
 	same(a.CursorPosition, 3)
 	same(a.SelectionStart, 3)
+	list(seen, "CursorPosition SelectionStart Text ContentText")
+	table.clear(seen)
+	a.Text = "a longer one"
 	a.Text = "a longer one"
 	same(a.CursorPosition, 3)
-	local texts = 0
-	a:GetPropertyChangedSignal("Text"):Connect(function()
-		texts += 1
-	end)
-	a.Text = "a longer one"
-	same(texts, 0)
+	list(seen, "Text ContentText")
+end
+
+tests["ContentText is the text without tags"] = function()
+	local w = help.world(true)
+	for _, class in { "TextLabel", "TextButton", "TextBox" } do
+		local label = w.env.Instance.new(class)
+		local seen = {}
+		label.Changed:Connect(function(name)
+			table.insert(seen, name)
+		end)
+		label.Text = "a < b"
+		same(label.ContentText, "a < b")
+		list(seen, "Text ContentText")
+		label.RichText = true
+		raises(function()
+			return label.ContentText
+		end, "ContentText of a RichText with tags does not exist in bloodmoon test")
+		label.Text = "plain"
+		same(label.ContentText, "plain")
+	end
 end
 
 tests["a box that leaves the game loses the focus, and none outside takes it"] = function()
@@ -170,9 +220,11 @@ tests["a box that leaves the game loses the focus, and none outside takes it"] =
 	a.Parent = w.env.Instance.new("Frame", gui)
 	same(a:IsFocused(), true)
 	a.Parent = nil
+	-- Outside, it says `Focused` all the same.
 	a:CaptureFocus()
 	same(a:IsFocused(), false)
-	list(seen, "A.FocusLost(false,nil)")
+	same(w.env.game:GetService("UserInputService"):GetFocusedTextBox(), nil)
+	list(seen, "A.FocusLost(false,nil) A.Focused")
 end
 
 tests["each player's computer has a focus of its own"] = function()
@@ -214,7 +266,17 @@ tests["the top bar leaves room beside Roblox's buttons"] = function()
 	list({ inset.Min.X, inset.Min.Y, inset.Max.X, inset.Max.Y }, "164 0 1280 58")
 	local top, bottom = gui:GetGuiInset()
 	list({ top, bottom }, "0, 58 0, 0")
-	gui:GetPropertyChangedSignal("TopbarInset")
+	local areas = {}
+	for _, item in w.env.Enum.ScreenInsets:GetEnumItems() do
+		table.insert(areas, `{item.Name}:{gui:GetInsetArea(item)}`)
+	end
+	same(
+		table.concat(areas, " "),
+		"None:0, -58, 1280, 662 DeviceSafeInsets:0, -58, 1280, 662 CoreUISafeInsets:0, 0, 1280, 662 TopbarSafeInsets:164, -58, 1280, 0"
+	)
+	raises(function()
+		gui:GetInsetArea("None")
+	end, "Unable to cast string to ScreenInsets in GetInsetArea")
 end
 
 -- As Roblox Studio 0.751 showed: for 18 seconds and more, until something else was set.

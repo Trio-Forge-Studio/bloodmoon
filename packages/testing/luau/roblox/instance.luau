@@ -865,9 +865,14 @@ return function(parts: any)
 		local found = find_property(state.class, name)
 		if not found then
 			if classes.class(state.class) then
-				error(`{name} is not a valid property name.`, 0)
+				error(
+					`Invalid argument to ResetPropertyToDefault(): Class {state.class} has no property named \`{name}\``,
+					0
+				)
 			end
 			missing.raise(`The property {state.class}.{name}`, nil, 2)
+		elseif found.access == "r" then
+			error(`Invalid argument to ResetPropertyToDefault(): {state.class}.{name} is read-only`, 0)
 		end
 		local value = nil
 		if found.access == "rw" and not property.may_be_nil(found.kind) then

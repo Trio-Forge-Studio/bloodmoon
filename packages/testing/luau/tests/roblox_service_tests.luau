@@ -319,8 +319,8 @@ tests["a property goes back to its default"] = function()
 	value.Value = label
 	value:ResetPropertyToDefault("Value")
 	same(value.Value, nil)
-	raises(function() label:ResetPropertyToDefault("Nothing") end, "Nothing is not a valid property name.")
-	raises(function() label:ResetPropertyToDefault("ClassName") end, "Property is read only")
+	raises(function() label:ResetPropertyToDefault("Nothing") end, "Invalid argument to ResetPropertyToDefault(): Class TextLabel has no property named `Nothing`")
+	raises(function() label:ResetPropertyToDefault("ClassName") end, "TextLabel.ClassName is read-only")
 	raises(function() label:ResetPropertyToDefault() end, "Argument 1 missing or nil")
 	-- `Image` only writes `ImageContent`.
 	local image = w.env.Instance.new("ImageLabel")

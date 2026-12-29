@@ -23,6 +23,7 @@ local make_visits = require("@self/visits")
 local make_reflection = require("@self/reflection")
 local make_input = require("@self/input")
 local make_focus = require("@self/focus")
+local make_contenttext = require("@self/contenttext")
 local make_guiservice = require("@self/guiservice")
 local make_tweens = require("@self/tween")
 local enum = require("@self/enum")
@@ -207,6 +208,7 @@ return function(options: Options): World
 		make_players({ instances = instances, clock = clock, on_frame = on_frame, is_server = at_server })
 	make_focus({ instances = instances, clock = clock, players = players })
 	make_guiservice({ instances = instances, window = window })
+	make_contenttext(instances)
 	make_bindables({
 		instances = instances,
 		clock = clock,

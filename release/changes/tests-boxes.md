@@ -1,7 +1,7 @@
 ### New
 
 - **`bloodmoon test`: `ResetPropertyToDefault` works.** React calls it when a property is no longer given.
-- **`bloodmoon test`: `CursorPosition` and `SelectionStart` of a `TextBox` can be read.** They are -1, as in Roblox while nobody edits the box.
+- **`bloodmoon test`: `CursorPosition` and `SelectionStart` of a `TextBox` can be read.**
 
 ### Fixed
 
