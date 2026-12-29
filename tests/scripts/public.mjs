@@ -719,7 +719,7 @@ if (args.includes("--fetch")) {
 	console.log(`${chosen.length - failed} of ${chosen.length} projects are here`);
 	process.exit(failed ? 1 : 0);
 }
-if (!args.includes("--no-build") && !option("exe")) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+if (!args.includes("--no-build") && !option("exe")) execFileSync("blood", ["build", "bloodmoon.main", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 // The words of its failures are in a development build only.
 if (fs.readFileSync(exe).includes("blood failure at: ")) throw new Error(`${exe} is a development build, whose times say nothing: build it without --dev`);
 const results = [];

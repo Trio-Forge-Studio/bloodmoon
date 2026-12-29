@@ -190,7 +190,7 @@ for (const f of walk(path.join(wantedDir, "cases"))) {
 	}
 }
 
-if (!flag("--no-build")) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+if (!flag("--no-build")) execFileSync("blood", ["build", "bloodmoon.main", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 
 /// What Bloodmoon answers for each file, all of them being one program, by path. When it
 /// crashes, halves of the list find the file that did it.

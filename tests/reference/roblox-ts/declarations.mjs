@@ -5,7 +5,7 @@
 // The last form prints where `bloodmoon --declarations FILE.ts` differs from the first form, for
 // the given files or for every fixture in tests/fixtures/ and tests/fixtures/declarations/. The exit code is 1 when one differs or is
 // refused that tests/reference/roblox-ts/known.txt does not name, or when that names one that is right. One that TypeScript refuses with the
-// same errors counts as the same. It runs ../../../bloodmoon.exe, or $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
+// same errors counts as the same. It runs ../../../bloodmoon.exe, or $BLOODMOON: build it first with `blood build bloodmoon.main --dev -o bloodmoon.exe`.
 //
 // Of a FILE.d.ts it is what roblox-ts puts in the output of a project that has declarations.
 import "../typescript/on-six.mjs";

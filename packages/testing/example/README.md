@@ -4,7 +4,7 @@ To try `packages/testing/luau/studio.luau` and `packages/testing/src/studio.bloo
 
 ```sh
 npm install --prefix packages/testing/example --no-package-lock --legacy-peer-deps
-blood build --dev -o bloodmoon.exe && node apps/bloodmoon-luau/build.mjs bloodmoon-luau.exe
+blood build bloodmoon.main --dev -o bloodmoon.exe && node apps/bloodmoon-luau/build.mjs bloodmoon-luau.exe
 ./bloodmoon.exe test --roblox -p packages/testing/example
 ```
 

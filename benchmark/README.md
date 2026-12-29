@@ -92,7 +92,7 @@ The website reads its tables from `results/` by itself. Its sentences and what s
 ## The check before a merge
 
 ```sh
-blood build --dev -o bloodmoon.exe            # or a release build, or any binary
+blood build bloodmoon.main --dev -o bloodmoon.exe            # or a release build, or any binary
 node benchmark/check.mjs                      # takes ./bloodmoon.exe (or ./bloodmoon)
 node benchmark/check.mjs --bloodmoon PATH     # another binary; also $BLOODMOON
 node benchmark/check.mjs --variants plain --keep   # one variant, and keep its project folders

@@ -174,7 +174,7 @@ const stock = texts => together(theirs, texts, stockOnce);
 
 const ours = values.stock ? undefined : project("own");
 const binary = path.resolve(away, process.env.BLOODMOON ?? path.join(import.meta.dirname, `../../bloodmoon${process.platform === "win32" ? ".exe" : ""}`));
-if (ours && !fs.existsSync(binary)) throw new Error("run `blood build --dev -o bloodmoon.exe` first");
+if (ours && !fs.existsSync(binary)) throw new Error("run `blood build bloodmoon.main --dev -o bloodmoon.exe` first");
 
 const own = texts => together(ours, texts, left => {
 	const done = spawnSync(binary, ["-p", ours, "--writeTransformedFiles"], { cwd: ours, encoding: "utf8", timeout: 60_000 + 2_000 * left.length, maxBuffer: 1 << 28 });

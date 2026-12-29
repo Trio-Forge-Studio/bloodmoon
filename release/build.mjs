@@ -63,7 +63,7 @@ const ask = (command, words, options = {}) => spawnSync(command, words, { cwd: r
 
 /** A release build of this checkout, with `more` words for `blood build`. */
 function build(to, more) {
-	const done = spawnSync("blood", ["build", "--release", "--lto", how.lto, ...more, "-o", to], { cwd: root, stdio: "inherit" });
+	const done = spawnSync("blood", ["build", "bloodmoon.main", "--release", "--lto", how.lto, ...more, "-o", to], { cwd: root, stdio: "inherit" });
 	if (done.error) throw new Unable(`blood cannot be run (${done.error.message})`);
 	if (done.status !== 0) throw new Unable(`blood build ${more.join(" ")} failed`);
 }

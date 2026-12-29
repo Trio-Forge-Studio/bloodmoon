@@ -98,7 +98,7 @@ export const COMPILERS = [
 				blood: run(blood, ["--version"]),
 				profile: "blood build --release",
 			};
-			run(blood, ["build", "--release", "-o", BLOODMOON_EXE], { cwd: source, stdio: "inherit" });
+			run(blood, ["build", "--release", ...(fs.existsSync(path.join(source, "workspace.blood")) ? ["bloodmoon.main"] : []), "-o", BLOODMOON_EXE], { cwd: source, stdio: "inherit" });
 			stamp.built = new Date().toISOString();
 			fs.writeFileSync(BLOODMOON_STAMP, JSON.stringify(stamp, null, "\t"));
 		},

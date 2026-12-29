@@ -86,7 +86,7 @@ export function marked(lune, jobs) {
 function made(file) {
 	const root = path.join(here, "../..");
 	const exe = process.env.BLOODMOON ?? ["bloodmoon.exe", "bloodmoon"].map(f => path.join(root, f)).find(f => fs.existsSync(f));
-	if (!exe) throw new Error(`tests/fixtures/ours.txt lists ${file}: run \`blood build --dev -o bloodmoon.exe\` first`);
+	if (!exe) throw new Error(`tests/fixtures/ours.txt lists ${file}: run \`blood build bloodmoon.main --dev -o bloodmoon.exe\` first`);
 	const done = spawnSync(exe, ["--project", "tests/reference/roblox-ts", `tests/fixtures/${file}`], { cwd: root, encoding: "utf8" });
 	if (done.status !== 0) throw new Error(`Bloodmoon does not take tests/fixtures/${file}: ${done.error?.message ?? done.stdout + done.stderr}`);
 	return done.stdout;

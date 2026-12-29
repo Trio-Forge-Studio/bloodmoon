@@ -3,7 +3,7 @@
 //
 // The second form prints where the tree of `bloodmoon --tree` differs, for the given files or
 // for the declaration files of @rbxts/types and @rbxts/compiler-types. It runs
-// ../../../bloodmoon.exe, or $BLOODMOON: build it first with `blood build -o bloodmoon.exe`.
+// ../../../bloodmoon.exe, or $BLOODMOON: build it first with `blood build bloodmoon.main -o bloodmoon.exe`.
 //
 // A line is what a node is, then where it starts and ends, in bytes. The names are those of
 // `packages/syntax/src/dump.blood`. Nodes that only one side has, such as TypeScript's `HeritageClause`,

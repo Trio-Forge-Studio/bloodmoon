@@ -4,7 +4,7 @@
 // The first form prints the type of every variable, property access, element access and
 // call, and every type error, as `bloodmoon --types FILE.ts` does. The second prints where
 // the two differ, for the given files or for every fixture in tests/fixtures/. It runs
-// ../../../bloodmoon.exe, or $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
+// ../../../bloodmoon.exe, or $BLOODMOON: build it first with `blood build bloodmoon.main --dev -o bloodmoon.exe`.
 //
 // Both sides write types their own way rather than as `typeToString`, so that the order in
 // which TypeScript happens to meet types does not count: members of unions are sorted, and

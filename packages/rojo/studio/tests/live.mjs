@@ -2,7 +2,7 @@
 // Our plugin, in Lune, connected to the real `PROGRAM serve` and `PROGRAM -w --serve`. After every case the place it keeps
 // has to be what `PROGRAM pack` makes of the same folder; `same_place.luau` says what the two may differ in. The cases are the
 // rows of "What happens when" in docs/studio.md, and bad moments. With NAMEs only those cases. `--luau` leaves out those that
-// compile, which need `node tests/reference/roblox-ts/setup.mjs`: for a PROGRAM that has no compiler, `packages/rojo/src/place/tool.blood`.
+// compile, which need `node tests/reference/roblox-ts/setup.mjs`: for a PROGRAM that has no compiler, `tests/reference/rojo/tool/`.
 // Nothing here fails because the machine is slow: what has to come is waited for as long as `LONG`, and a fixed wait is only
 // there to see something that must not come.
 import { spawn, spawnSync } from "node:child_process";

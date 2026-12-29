@@ -103,7 +103,7 @@ blood check && blood lint                  # before every pull request
 ```
 
 To see where the checker's types or errors differ from TypeScript's, over every fixture or in
-one file: `blood build --dev -o bloodmoon.exe`, then `node tests/reference/roblox-ts/types.mjs --compare [FILE.ts]`.
+one file: `blood build bloodmoon.main --dev -o bloodmoon.exe`, then `node tests/reference/roblox-ts/types.mjs --compare [FILE.ts]`.
 Lowering reads those types, so a difference there is often wrong Luau elsewhere.
 `node tests/reference/roblox-ts/tree.mjs --compare [FILE.ts]` does the same for the parser's tree. When you add a
 node, name it in `packages/syntax/src/dump.blood` and there. `node tests/reference/roblox-ts/declarations.mjs --compare [FILE.ts]` does

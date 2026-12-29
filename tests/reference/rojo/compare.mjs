@@ -1,5 +1,5 @@
 // node tests/reference/rojo/compare.mjs PROGRAM FOLDER...
-// Holds PROGRAM, Bloodmoon or `packages/rojo/src/place/tool.blood` built alone, to Rojo over every project file in the folders:
+// Holds PROGRAM, Bloodmoon or `place.tool.main`, its commands alone, to Rojo over every project file in the folders:
 // the sourcemaps, and the place or the model as XML and in Roblox's binary format, chunk by chunk. Writes nothing into them, and says where two differ first.
 import fs from "node:fs";
 import os from "node:os";

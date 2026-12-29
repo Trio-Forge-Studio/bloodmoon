@@ -28,7 +28,7 @@
 // without its transformers, and the comparison counts it as one file.
 //
 // Each file is a program of its own, checked first, as roblox-ts checks a file before it compiles
-// it: once its macros have asked for the methods they stand for. It runs ../../../bloodmoon.exe, or $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
+// it: once its macros have asked for the methods they stand for. It runs ../../../bloodmoon.exe, or $BLOODMOON: build it first with `blood build bloodmoon.main --dev -o bloodmoon.exe`.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";

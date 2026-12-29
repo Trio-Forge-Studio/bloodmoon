@@ -29,7 +29,7 @@ const given = option("exe");
 const not = option("not")?.toLowerCase().split(",") ?? [];
 const names = args.filter(a => !a.startsWith("--")).map(a => a.toLowerCase());
 const exe = path.resolve(given ?? path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon"));
-if (!args.includes("--no-build") && !given) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+if (!args.includes("--no-build") && !given) execFileSync("blood", ["build", "bloodmoon.main", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 
 /** The rules Bloodmoon has, as its code names them. */
 const known = fs.readdirSync(path.join(root, "packages/lint/src")).filter(f => f.endsWith(".blood"))

@@ -103,7 +103,7 @@ To build it from source, you need [Blood](https://github.com/anomalyco/blood), a
 git clone https://github.com/Trio-Forge-Studio/bloodmoon
 cd bloodmoon
 blood pkg fetch
-blood build -o bloodmoon.exe   # on Windows; elsewhere -o bloodmoon
+blood build bloodmoon.main -o bloodmoon.exe   # on Windows; elsewhere -o bloodmoon
 ```
 
 Blood can also build for a Linux with musl instead of glibc, which has not been tried with Bloodmoon. musl has no `mallopt`:

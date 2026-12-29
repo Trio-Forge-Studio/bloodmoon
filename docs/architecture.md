@@ -12,7 +12,7 @@ change at a time. The name is Blood plus the moon Lua is named after.
 
 ```sh
 blood pkg fetch                          # once per machine
-blood build -o bloodmoon.exe
+blood build bloodmoon.main -o bloodmoon.exe
 ./bloodmoon.exe [-p DIR] [--json]        # a project, as `rbxtsc` does
 ./bloodmoon.exe FILE.ts [-o FILE.luau] [--json]   # one file
 ```

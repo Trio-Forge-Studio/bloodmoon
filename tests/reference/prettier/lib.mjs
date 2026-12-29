@@ -8,7 +8,7 @@ export { prettier };
 
 const here = import.meta.dirname;
 export const root = path.join(here, "../../..");
-/** The program to compare: `$BLOODMOON`, or the one `blood build --dev -o bloodmoon.exe` makes. */
+/** The program to compare: `$BLOODMOON`, or the one `blood build bloodmoon.main --dev -o bloodmoon.exe` makes. */
 export const program = process.env.BLOODMOON ?? path.join(root, "bloodmoon.exe");
 
 const SOURCE = /\.tsx?$/;

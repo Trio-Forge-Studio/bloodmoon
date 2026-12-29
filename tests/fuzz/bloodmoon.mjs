@@ -5,7 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 const binary = process.env.BLOODMOON ?? path.join(import.meta.dirname, "../../bloodmoon.exe");
-if (!fs.existsSync(binary)) throw new Error("run `blood build -o bloodmoon.exe` first");
+if (!fs.existsSync(binary)) throw new Error("run `blood build bloodmoon.main -o bloodmoon.exe` first");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-fuzz-"));
 process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 

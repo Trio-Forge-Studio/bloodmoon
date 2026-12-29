@@ -77,7 +77,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-mistakes-"));
 let missed = 0;
 if ("nothing is wrong with the planned edits".includes(process.argv[2] ?? "")) {
 	const exe = path.join(temp, "right.exe");
-	const built = spawnSync("blood", ["build", "-o", exe], { cwd: root, encoding: "utf8" });
+	const built = spawnSync("blood", ["build", "bloodmoon.main", "-o", exe], { cwd: root, encoding: "utf8" });
 	if (built.status !== 0) throw new Error(`it does not build: ${built.stdout}${built.stderr}`);
 	const done = spawnSync(process.execPath, [path.join(import.meta.dirname, "rebuild.mjs"), exe, "--planned"], { encoding: "utf8" });
 	console.log(done.status === 0 ? "nothing is wrong with the planned edits" : `WRONG with the planned edits:\n${done.stdout}${done.stderr}`);
@@ -91,7 +91,7 @@ for (const [n, m] of mistakes.entries()) {
 	const exe = path.join(temp, `${n}.exe`);
 	try {
 		fs.writeFileSync(file, text.replace(m.from, m.to));
-		const built = spawnSync("blood", ["build", "-o", exe], { cwd: root, encoding: "utf8" });
+		const built = spawnSync("blood", ["build", "bloodmoon.main", "-o", exe], { cwd: root, encoding: "utf8" });
 		if (built.status !== 0) throw new Error(`it does not build: ${built.stdout}${built.stderr}`);
 	} finally {
 		fs.writeFileSync(file, text);
