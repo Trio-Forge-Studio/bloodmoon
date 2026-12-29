@@ -168,6 +168,9 @@ Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8
 On `main`, and held back from every release until a real save has been through a DataStore ([library.md](library.md) says how):
 
 - `toBuffer<T>(value)`, `fromBuffer<T>(data)` and `isBufferOf<T>(data)` of `bloodmoon`.
+- `bloodmoon/networking`: `toServer`, `toClient`, `onRefused` and all methods of what they give. A message is made in a `const` at the
+  top of a file, or in a field of an object there; elsewhere it is an error. So is a type with something that cannot be sent, such as a function. Not
+  supported, and only said on the server while the game runs: messages in a script of an `Actor`.
 
 ## Known differences
 

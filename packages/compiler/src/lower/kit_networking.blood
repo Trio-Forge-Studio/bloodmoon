@@ -1,0 +1,100 @@
+namespace lower
+
+// The messages of `bloodmoon/networking`. What makes one also gets its name, that of the file and the constant, and what
+// packs its types: `networking.toServer("shared/net.shoot", 14, writeShoot, readShoot, { perSecond = 20 })`.
+// `Done.takes` has the names too, and the end of a build lists those of the whole game; see `packages/library/src/messages.blood`.
+
+/// The function that the method `name` is, which the node `at` declares. A module has one function for each name, and
+/// two interfaces have a `send`.
+priv fn message_function(a: syntax.Ast, at: u32, name: str) -> str {
+    let is_to_client = a.nodes[a.parent(at)].data is .Interface { name: owner, .. } && a.text(owner) == "ToClient"
+    if name == "send" && is_to_client { "sendTo" } else { name.clone() }
+}
+
+/// The constant at the top of the file whose value the call `id` is, and after it the fields that lead to the call:
+/// `net/shoot` for `const net = { shoot: toServer() }`. Such a place is reached once, whenever the file is loaded.
+priv fn message_place(a: syntax.Ast, id: u32) -> Option<str> {
+    let at = a.skip_up(id)
+    let fields = ""
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Prop { key, value } => {
+                let object = a.parent(up)
+                if value != at || !(a.nodes[object].data is .Object { .. }) { return .None }
+                let .Ident(name) | .Str(name) = a.nodes[key].data else { return .None }
+                fields = "/${kit.escaped_key(name)}$fields"
+                at = a.skip_up(object)
+            }
+            .Decl { name, .. } => {
+                let .Ident(text) = a.nodes[name].data else { return .None }
+                let statement = a.parent(up)
+                let is_const = a.nodes[statement].data is .Var { kind, .. } && kind == syntax.VarKind.Const
+                if !is_const || a.parent(statement) != a.files[a.file_of(id)].root { return .None }
+                return .Some("$text$fields")
+            }
+            _ => return .None
+        }
+    }
+}
+
+/// The call `id` of `toServer` or `toClient`.
+pub fn Lower.kit_message(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, name: str, module: KitModule, args: Vec<u32>) -> luau.Expr {
+    let .Call { callee, type_args, .. } = a.nodes[id].data else { return .None }
+    let made = name["networking/init.".len()..].clone()
+    let .Some(place) = message_place(a, id) else {
+        l.report(callee, "`$made` can only be called for a `const` at the top of a file, or for a field of an object there: client and server know the message by that name")
+        return .None
+    }
+    let .Ref { args: types, .. } = l.c.t.kinds[l.type_of(a, id)].clone() else { return .None }
+    let full = "${kit.escaped(l.place.name)}.$place"
+    let what = made.clone()
+    let all: Vec<luau.Expr> = [luau.string(full)]
+    let at = if type_args.len() > 0 { type_args[0] } else { callee }
+    match try l.message_packing(a, at, types[0], constant_of(place), mut all) {
+        .Ok(layout) => what.push(" $layout")
+        .Err(why) => {
+            l.report(at, why.told("A message cannot have"))
+            return .None
+        }
+    }
+    all.append_move(l.args(a, mut out, args))
+    // Nothing for a message without a value that is told nothing.
+    while all.len() > 1 && all[all.len() - 1] is .Nil { let _ = all.pop() catch { NotFound { .. } => break } }
+    let _ = l.kit.takes.insert("${module.name}.${kit.note(full, what)}")
+    luau.call(l.kit_function(a, id, module, made), move all)
+}
+
+/// The last name of a message's place.
+priv fn constant_of(place: str) -> str {
+    let parts = place.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// Adds what packs the type `ty` to `all`: its size, and the functions that write and read it. Answers how it lies in the
+/// buffer, which both sides have to have in common.
+priv fn Lower.message_packing(mut l: Lower, a: syntax.Ast, node: u32, ty: u32, called: str, mut all: Vec<luau.Expr>) -> str fails { NoShape } {
+    if ty == check.VOID {
+        for _ in 0..3 { all.push(.Nil) }
+        return "nothing"
+    }
+    let of = l.shape_of(a, ty)?
+    if l.shapes.unpackable(of, true) is .Some(why) { fail why.clone() }
+    if l.shapes.names[of] == "" { l.shapes.names[of] = called.clone() }
+    // The declarations of networking import those of `bloodmoon`, so the module is there.
+    let .Some(tools) = l.kit_named("init") else { return "" }
+    let ask = BufferAsk { node, module: tools, most: 1000 }
+    all.push(l.buffer_size(a, ask, of))
+    all.push(l.buffer_writer(a, ask, of))
+    all.push(l.buffer_reader(a, ask, of))
+    // Two builds that pack in different ways must not understand each other.
+    "$BUFFER_FORMAT;${l.shapes.layout(of)}"
+}
+
+/// The module `name` of the library, when the program has its declarations.
+pub fn Lower.kit_named(l: Lower, name: str) -> Option<KitModule> {
+    for path in l.place.kit.keys_view() {
+        if l.place.kit.get_view(path) is .Some(m) && m.name == name { return .Some(m.to_owned()) }
+    }
+    .None
+}
