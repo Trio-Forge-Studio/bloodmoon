@@ -353,7 +353,11 @@ pub fn Lower.count_statement(l: Lower, mut out: Effects, s: luau.Stmt) {
             l.count(mut out, value)
         }
         .Call(expr) => l.count(mut out, expr)
-        .Return(values) => l.count_each(mut out, values)
+        .Return(values) => {
+            l.count_each(mut out, values)
+            // In the middle of an expression, where a program fails: nothing after it runs.
+            if !l.counts_body && l.programs.bodies.len() > 0 { out.throws = true }
+        }
         .Do(body) => l.count_all(mut out, body)
         // It may never end.
         .While { cond, body } | .Repeat { cond, body } => {
@@ -424,7 +428,9 @@ pub fn Lower.calls_body(mut l: Lower, params: Vec<luau.Expr>, body: Vec<luau.Stm
     let locals: Vec<u32> = []
     for p in params { locals.push(key_of(p)) }
     add_locals(mut locals, body)
+    l.counts_body = true
     let all = l.effects_of(body)
+    l.counts_body = false
     all.reads = [key for key in all.reads if !is_temp_key(key) && !locals.contains(key)]
     all.writes = [key for key in all.writes if !is_temp_key(key) && !locals.contains(key)]
     l.calling(move all)

@@ -1,5 +1,5 @@
 // held: typed programs are being built. `release/npm/pack.mjs` leaves out what stands between such marks.
-// Programs and `Effect`. The compiler knows a program by `[program]` and a failure by `[failure]`: `packages/compiler/src/lower/program.blood`.
+// Programs and `Effect`. The compiler knows a program by `[program]` and a failure by `[failure]`: `packages/compiler/src/lower/programs.blood`.
 // No object has either of them, nor the `[Symbol.iterator]` below, which only tells TypeScript what `yield*` gives.
 declare const program: unique symbol;
 declare const failure: unique symbol;
@@ -10,10 +10,10 @@ declare const failure: unique symbol;
  */
 export interface Effect<out A, out E = never, out R = never> {
 	readonly [program]: { readonly a: A; readonly e: E; readonly r: R };
-	[Symbol.iterator](): Steps<Effect<A, E, R>, A>;
+	readonly [Symbol.iterator]: () => Steps<Effect<A, E, R>, A>;
 }
 interface Steps<Y, A> {
-	next(...args: ReadonlyArray<any>): IteratorResult<Y, A>;
+	readonly next: (...args: ReadonlyArray<any>) => IteratorResult<Y, A>;
 }
 type AnyEffect = Effect<any, any, any>;
 
@@ -41,7 +41,7 @@ export interface Tagged {
 }
 type NoArgs<A> = {} extends A ? void : A;
 interface Fails {
-	[Symbol.iterator](): Steps<Effect<never, this>, never>;
+	readonly [Symbol.iterator]: () => Steps<Effect<never, this>, never>;
 }
 export type ErrorClass<Tag extends string> = new <A extends object = {}>(args: NoArgs<A>) => Fails & { readonly _tag: Tag; readonly [failure]: true } & Readonly<A>;
 /**

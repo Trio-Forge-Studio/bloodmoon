@@ -36,7 +36,7 @@ pub fn KitUse.told(k: KitUse) -> str {
 }
 
 /// The module whose declarations have the node `at`.
-priv fn Lower.kit_of(l: Lower, a: syntax.Ast, at: u32) -> Option<KitModule> { l.place.kit.lookup(a.files[a.file_of(at)].path) }
+pub fn Lower.kit_of(l: Lower, a: syntax.Ast, at: u32) -> Option<KitModule> { l.place.kit.lookup(a.files[a.file_of(at)].path) }
 
 /// The module that the string `spec` asks for.
 priv fn Lower.kit_asked(l: Lower, a: syntax.Ast, spec: u32) -> Option<KitModule> {
@@ -46,6 +46,13 @@ priv fn Lower.kit_asked(l: Lower, a: syntax.Ast, spec: u32) -> Option<KitModule>
     l.place.kit.lookup(a.files[file].path)
 }
 
+/// The module that declares what is imported as `sym`: `export * from "./effect"` hands on what is of another one.
+priv fn Lower.kit_home(l: Lower, a: syntax.Ast, sym: u32) -> Option<KitModule> {
+    let .Some(meant) = l.c.b.targets.lookup(sym) else { return .None }
+    if meant.value == check.NO_SYM || l.c.b.syms[meant.value].decls.len() == 0 { return .None }
+    l.kit_of(a, l.c.b.syms[meant.value].decls[0])
+}
+
 /// Finds the functions of the library that the file imports.
 pub fn Lower.find_kit_names(mut l: Lower, a: syntax.Ast, file: u64) {
     if l.place.kit.len() == 0 { return }
@@ -53,7 +60,10 @@ pub fn Lower.find_kit_names(mut l: Lower, a: syntax.Ast, file: u64) {
         let .Import { spec, items, .. } = a.nodes[s].data else { continue }
         let .Some(found) = l.kit_asked(a, spec) else { continue }
         for i in items {
-            if a.nodes[i].data is .Specifier { name, from, .. } { l.kit.names.insert(l.c.b.of[name], (found.clone(), a.text(from ?? name))) }
+            if a.nodes[i].data is .Specifier { name, from, .. } {
+                let sym = l.c.b.of[name]
+                l.kit.names.insert(sym, (l.kit_home(a, sym) ?? found.clone(), a.text(from ?? name)))
+            }
         }
     }
     if l.kit.names.len() > 0 { l.find_places(a, file) }
@@ -75,6 +85,7 @@ pub fn Lower.kit_import(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
 pub fn Lower.kit_value(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) -> Option<luau.Expr> {
     if l.kit.names.len() == 0 { return .None }
     let .Some(found) = l.kit.names.lookup(sym) else { return .None }
+    if l.effect_value(id, found) { return .Some(.None) }
     if is_kit_macro("${found.0.name}.${found.1}") {
         // [[Lower.kit_macro]] writes the call, and asks for nothing of the module that it does not need.
         let up = a.parent(a.skip_up(id))

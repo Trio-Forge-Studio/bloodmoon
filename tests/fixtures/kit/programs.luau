@@ -1,0 +1,242 @@
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
+local effect = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "bloodmoon", "framework", "effect")
+-- Typed programs: what `yield*` runs, what `return` gives, and where a failure ends them. `node packages/library/run.mjs` runs what becomes of it.
+local NoCoins
+do
+	local super = effect.TaggedError("NoCoins")
+	NoCoins = setmetatable({}, {
+		__tostring = function()
+			return "NoCoins"
+		end,
+		__index = super,
+	})
+	NoCoins.__index = NoCoins
+	function NoCoins.new(...)
+		local self = setmetatable({}, NoCoins)
+		return self:constructor(...) or self
+	end
+	function NoCoins:constructor(...)
+		super.constructor(self, ...)
+	end
+end
+local Closed
+do
+	local super = effect.TaggedError("Closed")
+	Closed = setmetatable({}, {
+		__tostring = function()
+			return "Closed"
+		end,
+		__index = super,
+	})
+	Closed.__index = Closed
+	function Closed.new(...)
+		local self = setmetatable({}, Closed)
+		return self:constructor(...) or self
+	end
+	function Closed:constructor(...)
+		super.constructor(self, ...)
+	end
+end
+local said = {}
+local say = function(text)
+	table.insert(said, text)
+	return #said
+end
+-- What was said since the last time.
+local heard = function()
+	local all = table.concat(said, ", ")
+	table.clear(said)
+	return all
+end
+local PRICE = 50
+-- Only run by other programs: a plain function
+local pay = function(coins)
+	if coins < PRICE then
+		return NoCoins.new({
+			missing = PRICE - coins,
+		})
+	end
+	say(`paid of {coins}`)
+	return nil, coins - PRICE
+end
+-- In the middle of expressions: what stands before is worked out before
+local function _mixed(coins)
+	local left = coins
+	local _failure, _value = pay(left)
+	if _failure then
+		return _failure
+	end
+	local _exp = left + _value
+	left -= PRICE
+	local _failure_1, _value_1 = pay(left)
+	if _failure_1 then
+		return _failure_1
+	end
+	local total = _exp + left + _value_1
+	local _result
+	if left > 1000 then
+		local _failure_2, _value_2 = pay(left)
+		if _failure_2 then
+			return _failure_2
+		end
+		_result = _value_2
+	else
+		_result = -1
+	end
+	local none = _result
+	local _condition = left > 1000
+	if _condition then
+		local _failure_2, _value_2 = pay(left)
+		if _failure_2 then
+			return _failure_2
+		end
+		_condition = _value_2 > 0
+	end
+	local some = _condition
+	return nil, `{total} {none} {some}`
+end
+local mixed = function(_arg)
+	return {
+		run = function()
+			return _mixed(_arg)
+		end,
+	}
+end
+-- Taken as a value, and run directly as well
+local function _twice(text)
+	say(text)
+	return nil, say(text)
+end
+local twice = function(_arg)
+	return {
+		run = function()
+			return _twice(_arg)
+		end,
+	}
+end
+local makers = { twice }
+effect.run(function()
+	local later = makers[1]("later")
+	say("first")
+	local _failure, count = _twice("now")
+	if _failure then
+		return _failure
+	end
+	local _failure_1, _value = later.run()
+	if _failure_1 then
+		return _failure_1
+	end
+	local _failure_2, _value_1 = later.run()
+	if _failure_2 then
+		return _failure_2
+	end
+	local again = _value + _value_1
+	say(`{count} {again}`)
+end)
+assert(heard() == "first, now, now, later, later, later, later, 3 12")
+-- Only a value, and each run has its own parameters
+local _object = {}
+local _left = "from"
+local function _run(at, step)
+	if step == nil then
+		step = 2
+	end
+	at += step
+	say(`at {at}`)
+end
+_object[_left] = function(_arg, _arg_1)
+	return {
+		run = function()
+			return _run(_arg, _arg_1)
+		end,
+	}
+end
+local count = _object
+local counting = count.from(1)
+effect.run(counting.run)
+effect.run(counting.run)
+assert(heard() == "at 3, at 3")
+-- Any number of values
+local _object_1 = {}
+local _left_1 = "of"
+local function _run_1(...)
+	local words = { ... }
+	say(table.concat(words, "+"))
+end
+_object_1[_left_1] = effect.fn(_run_1)
+local all = _object_1
+effect.run(all.of("a", "b", "c").run)
+assert(heard() == "a+b+c")
+-- A failure ends the program, and the ones that run it, where it happens
+local steps = function(coins, isOpen)
+	for at = 1, 5 do
+		say(`step {at}`)
+		if not isOpen and at == 2 then
+			do
+				return Closed.new()
+			end
+		end
+		local _failure, _value = pay(coins)
+		if _failure then
+			return _failure
+		end
+		coins = _value
+	end
+	return nil, "never"
+end
+local outer = function(coins, isOpen)
+	return {
+		run = function()
+			local _failure, last = steps(coins, isOpen)
+			if _failure then
+				return _failure
+			end
+			say(last)
+		end,
+	}
+end
+-- Nothing answers a failure yet, so this runs a program as the Luau of other programs does.
+local ran = function(program)
+	local failure, value = program.run()
+	return if failure then `{failure._tag} {failure.missing}` else `gave {value}`
+end
+assert(ran(outer(120, true)) == "NoCoins 30")
+assert(heard() == "step 1, paid of 120, step 2, paid of 70, step 3")
+assert(ran(outer(120, false)) == "Closed nil")
+assert(heard() == "step 1, paid of 120, step 2")
+assert(ran(outer(300, true)) == "gave nil")
+assert(heard() == "step 1, paid of 300, step 2, paid of 250, step 3, paid of 200, step 4, paid of 150, step 5, paid of 100, never")
+assert(ran({
+	run = function()
+		local _failure, _value = _mixed(120)
+		if _failure then
+			return _failure
+		end
+		say(_value)
+	end,
+}) == "gave nil")
+assert(heard() == "paid of 120, paid of 70, 280 -1 false")
+assert(ran(mixed(60)) == "NoCoins 40")
+assert(heard() == "paid of 60")
+-- A program in a program, and one that gives nothing
+effect.run(function()
+	local _failure, inner = (function()
+		return (function()
+			say("in")
+			return nil, 7
+		end)()
+	end)()
+	if _failure then
+		return _failure
+	end
+	local _failure_1, nothing = (function() end)()
+	if _failure_1 then
+		return _failure_1
+	end
+	if nothing == nil then
+		say(`{inner}`)
+	end
+end)
+assert(heard() == "in, 7")
+return nil
