@@ -40,6 +40,8 @@
 - **The cases of a `switch` see what the others declare.** A function, a class or an `enum` of one `case` stopped another with an error. A `let` or a
   `const` with the name of what is switched over, or one that a function reads above its line, was taken for another variable without an error,
   as with roblox-ts. `bloodmoon/no-miscompiled` no longer says anything of it.
+- **The field of a class that is made in a `for` keeps the variable of its turn.** In `for (let i = 0; i !== 3; i++)`, an object of a class with
+  `n = i` made after the loop got what `i` was in the end, without an error and as with roblox-ts.
 
 #### Functions and classes
 
