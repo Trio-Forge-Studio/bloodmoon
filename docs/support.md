@@ -249,6 +249,9 @@ roblox-ts writes on TypeScript 6.0.3, the last one it can run on. These are the 
   have no `self` in Luau and still be called with `:`. `golden/receivers_wanted.ts` holds it, and its namesake among the declarations.
 - **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
 - **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
+- **`noUnusedLocals` where files import each other**: a private member that only another file reads, `object["name"]`, is always refused with
+  TS6133. 7.1.2 does the same where no circle of imports is. In one, its answer hangs on the order of the files and on how many
+  checkers it runs.
 
 TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon does as it does, with its errors. What to write instead:
 

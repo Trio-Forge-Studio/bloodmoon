@@ -487,8 +487,11 @@ priv fn method_key(a: syntax.Ast, id: u32) -> Option<u32> {
 
 // ---- Private members ----
 
-/// Notes that `id` uses the private member `decl`, unless it only writes it or is that method.
+/// Notes that `id` uses the private member `decl`, unless it only writes it, is that method or stands in another file. TypeScript tells what is
+/// unused in a file once that is checked, which is before those that import it, so what they read comes too late. Where files import each
+/// other, its answer hangs on their order and on the number of its checkers. Ours never does.
 pub fn Checker.touch(mut c: Checker, a: syntax.Ast, id: u32, decl: u32) {
+    if a.file_of(id) != a.file_of(decl) { return }
     if access_kind(a, id) == 1 && !can_set(a, decl) { return }
     if a.nodes[id].data is .Member { object, .. } && a.nodes[decl].data is .CMethod { .. } {
         let home = c.home_of(a, decl)
@@ -499,26 +502,6 @@ pub fn Checker.touch(mut c: Checker, a: syntax.Ast, id: u32, decl: u32) {
         }
     }
     let _ = c.touched.insert(decl)
-    let from = a.file_of(id)
-    let home = a.file_of(decl)
-    if from != home && a.files[home].rules.locals { let _ = c.beyond.insert((from, decl)) }
-}
-
-/// The private members that a file reads of another one, by `c["p"]`, where the other file is wrong once nobody reads them: the file that
-/// reads, the one with the member, and what tells the member from the others there. An edit of a body does not change that, but for
-/// a class that is not a statement of its file.
-pub fn Checker.reads_beyond(c: Checker, a: syntax.Ast) -> Vec<(u64, u64, str)> {
-    [(read.0, a.file_of(read.1), told_member(a, read.1)) for read in c.beyond.items_view()]
-}
-
-priv fn told_member(a: syntax.Ast, decl: u32) -> str {
-    let at = decl
-    while !(a.nodes[at].data is .Class { .. } | .File(_)) { at = a.parent(at) }
-    if a.nodes[at].data is .Class { name: .Some(name), .. } && a.nodes[a.parent(at)].data is .File(_) {
-        let key = if a.nodes[decl].data is .Param { name: own, .. } { own } else { key_of(a, decl) ?? decl }
-        return "${a.text(name)} ${is_static(a, decl)} ${a.text(key)}"
-    }
-    "${std.hash.xxh64(std.bytes.of_str(a.files[a.file_of(decl)].text), 0)} ${a.nodes[decl].start}"
 }
 
 /// Whether two nodes declare the same member of a class.

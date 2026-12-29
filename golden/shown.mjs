@@ -243,7 +243,7 @@ const places = HOLDERS.map(([holder, asked]) => ({
 	texts: TYPED.map(body => `${HELPERS}${holder.replace("BODY", () => body)}\n`),
 }));
 
-// Private members that only other files read, one of them or both.
+// Private members that their class reads, one of them or both, and that other files read, which does not count.
 const MEMBERS = [
 	["private p = 1;", 'held["p"]'],
 	["private static s = 1;", 'Held["s"]'],
@@ -252,6 +252,8 @@ const MEMBERS = [
 	["constructor(private q = 1) {}", "held[key]"],
 ];
 const some = [[], [0], [1], [0, 1]];
+const none = [some[0], some[3]];
+const inside = read => read.replace(/^held/, "this").replace("[key]", '["q"]');
 const privates = MEMBERS.flatMap((one, n) => MEMBERS.slice(n + 1).map(other => [one, other])).flatMap(two =>
 	[it => `export class Held { ${it} }\n`, it => `export const Held = class { ${it} };\n`].map((from, way) => {
 		const reads = (which, more) => `import { Held } from "./shown";\n${more}const held = new Held();\nconst key = "q";\nexport const read = [key, held, ${which.map(n => two[n][1]).join(", ")}];\n`;
@@ -259,7 +261,10 @@ const privates = MEMBERS.flatMap((one, n) => MEMBERS.slice(n + 1).map(other => [
 			title: `private members, ${two.map(([it]) => it).join(" ")}${way === 0 ? "" : " of an expression"}`,
 			needs: true,
 			texts: [1, 2].flatMap(n =>
-				some.flatMap(first => some.map(second => [from(`${two.map(([it]) => it).join(" ")} own(): void { print(${n}); }`), reads(first, ""), reads(second, 'import {} from "./passes_shown";\n')])),
+				some.flatMap(mine => {
+					const own = from(`${two.map(([it]) => it).join(" ")} own(): void { print(${[n, ...mine.map(m => inside(two[m][1]))].join(", ")}); }`);
+					return none.flatMap(first => none.map(second => [own, reads(first, ""), reads(second, 'import {} from "./passes_shown";\n')]));
+				}),
 			),
 		};
 	}),
@@ -281,7 +286,7 @@ const filesOf = kind => ({
 const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, places, privates].map(all => all.map(filesOf));
 
 /**
- * Another text of the kind that `all` has, or one of any kind: what it is, and its files. What private members hang on is asked
+ * Another text of the kind that `all` has, or one of any kind: what it is, and its files. Whether private members are read is asked
  * where the settings have `noUnusedLocals`, and then half of the time.
  */
 export function another(all, pick, isNew) {

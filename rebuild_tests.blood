@@ -175,43 +175,38 @@ test "only what a change reaches is made anew" {
     }
 }
 
-/// What a build says after the file at `path` got `text`, or is gone when that is "".
+/// What a build says after the file at `path` got `text`.
 priv fn said_after(cmd: project.Command, mut held: project.Held, path: str, text: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
-    if text == "" { std.sys.Fs.remove(path)? } else { write_at(path, text)? }
+    write_at(path, text)?
     try { project.build_with(cmd, mut held)?.show(.Plain) } catch { why => why.show(.Plain) }
 }
 
-test "a file whose private member another file no longer reads is wrong" {
+test "what a file reads of the private members of another one counts for nothing there" {
     let shared = provide { std.sys.Host } { installed()? }
     let plugin = "\"incremental\": true, \"experimentalDecorators\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"game\" }]"
+    let reads = "import { C } from \"./c\";\nexport function read(c: C): number { return BODY; }\n"
+    let one = "export class C {\n\tprivate p = 1;\n\tm(): void { BODY }\n}\n"
     for more in ["\"noUnusedLocals\": true", "\"noUnusedLocals\": true, $plugin"] {
-        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
-            lay()?
-            write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, $more } }")?
-            write_at("$HOME/node_modules/rbxts-transformer-flamework/package.json", "{ \"name\": \"rbxts-transformer-flamework\", \"version\": \"1.3.2\" }")?
-            let one = "export class C {\n\tprivate p = 1;\n\tm(): void {}\n}\n"
-            write_at("$HOME/src/c.ts", one)?
-            let reads = "import { C } from \"./c\";\nexport function read(c: C): number { return c[\"p\"]; }\n"
-            write_at("$HOME/src/d.ts", reads)?
-            let cmd = project.command(["-p", HOME.clone(), "--cores", "1"], "/work")?
-            let held = project.Held { given: .Some(shared.clone()), is_partial: true }
-            let _ = project.build_with(cmd, mut held)?
-            assert held.anew == 4
-            // It reads it still.
-            let _ = said_after(cmd, mut held, "$HOME/src/d.ts", reads.replace("return ", "return 1 + "))?
-            if !more.contains("plugins") { assert held.anew == 1 }
-            // The two are checked together.
-            assert said_after(cmd, mut held, "$HOME/src/c.ts", one.replace("m(): void {}", "m(): void { print(1); }"))? == ""
-            assert held.anew == 2
-            // Another process knows as much.
-            assert held.save("/work/files", "me")
-            for text in [reads.replace("c[\"p\"]", "0"), ""] {
-                let other = project.Held { given: .Some(shared.clone()), is_partial: true }
-                other.load("/work/files", "me")
-                assert said_after(cmd, mut other, "$HOME/src/d.ts", text)?.contains("src/c.ts:2:10: error TS6133")
-                write_at("$HOME/src/d.ts", reads.replace("return ", "return 1 + "))?
+        // The second time the two import each other.
+        for own in [one, "import { read } from \"./d\";\n${one}export const n = read(new C());\n"] {
+            provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+                lay()?
+                write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, $more } }")?
+                write_at("$HOME/node_modules/rbxts-transformer-flamework/package.json", "{ \"name\": \"rbxts-transformer-flamework\", \"version\": \"1.3.2\" }")?
+                write_at("$HOME/src/c.ts", own.replace("BODY", ""))?
+                let cmd = project.command(["-p", HOME.clone(), "--cores", "1"], "/work")?
+                let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+                // Whether the class reads its member itself after that.
+                let steps: Vec<(str, str, bool)> = [
+                    ("d", "c[\"p\"]", false), ("d", "0", false), ("d", "c[\"p\"] + 1", false), ("c", "print(1);", false), ("c", "print(this.p);", true), ("d", "0", true),
+                    ("d", "c[\"p\"]", true), ("c", "print(1);", false), ("d", "0", false)
+                ]
+                for s in steps {
+                    let text = if s.0 == "c" { own.replace("BODY", s.1) } else { reads.replace("BODY", s.1) }
+                    let said = said_after(cmd, mut held, "$HOME/src/${s.0}.ts", text)?
+                    assert if s.2 { said == "" } else { said.contains("error TS6133") }
+                }
             }
-            assert said_after(cmd, mut held, "$HOME/src/d.ts", reads.replace("c[\"p\"]", "0"))?.contains("src/c.ts:2:10: error TS6133")
         }
     }
 }
