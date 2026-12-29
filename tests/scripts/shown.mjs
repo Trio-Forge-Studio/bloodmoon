@@ -32,6 +32,12 @@ const kinds = {
 			'throw "never";',
 		]),
 	},
+	// The first is refused where it is given, and the others are not.
+	"a method that asks for its object": {
+		passes: 'import { Shown } from "./shown";\nexport const passes = new Shown();\n',
+		asks: 'import { passes } from "./passes_shown";\nexport const asked: { run: () => number } = passes;\n',
+		texts: bodies("export class Shown {\n\tn = 1;\n\trun(): number { BODY }\n}\n", ["return this.n;", "return 2;", "print(2); return 2;", "return new Shown().n;"]),
+	},
 	"an object": {
 		passes,
 		asks: 'import { passes } from "./passes_shown";\nconst it = passes();\nexport const asked = it.first ? 1 : it.other ? 2 : 3;\nit.first = it.first;\n',
