@@ -100,14 +100,14 @@ piece(() => {
 	for (let i = 0, j = 5; i < 2; i++, j--) turns.push(as<TextLabel>(<textlabel Text={`${i}${j} ${pet.level}`} />));
 });
 pet.level = 3;
-same(turns.map(t => t.Text).join(), "0:x 3, 1:y 3, 2:z 3, 05 3, 14 3");
+same(turns.map(t => t.Text).join(", "), "0:x 3, 1:y 3, 2:z 3, 05 3, 14 3");
 
 // A change writes what an attribute writes, before the next value is read.
 piece(() => {
 	let n = 0;
 	const seen = <textlabel LayoutOrder={pet.level + n++} />;
 	const list = [n, ((pet.level = 4), n)];
-	same(list.join(), "1, 2");
+	same(list.join(", "), "1, 2");
 	same(seen !== undefined, true);
 });
 
