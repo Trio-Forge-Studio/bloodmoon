@@ -200,17 +200,18 @@ you start, and use `blood test -k TEXT` while working.
   - "blood check, lint, test", on Linux, with `tests/scripts/run.mjs`; the only one that runs for a pull
     request before the queue, at each push.
   - "same as roblox-ts": `tests/scripts/conformance.mjs`, `benchmark/check.mjs`, `tests/fuzz/forms.mjs` on a share of its cases,
-    `tests/reference/roblox-ts/order.mjs --strict`, red when
+    `tests/fuzz/both.mjs`, `tests/scripts/compiles.mjs`, `tests/reference/roblox-ts/order.mjs --strict`, red when
     a union of a fixture is in another order than TypeScript's, `tests/reference/roblox-ts/declarations.mjs --compare` and `tests/reference/flamework/compare.mjs`,
     red when a fixture is refused or differs, `tests/scripts/refresh.mjs` on the fixtures, red when their Luau is not the judge's, and `tests/scripts/typescript.mjs --check`, red
     when one of TypeScript's own tests comes out worse than there.
-  - "Windows": a build and `blood test`.
+  - "Windows": a build and `blood test`, without the tests of the linter, the Luau and the types, that hang on no system. By hand
+    it runs them all. A test that can come out otherwise on Windows goes into `apps/bloodmoon/tests/builds/`, or beside its package.
 - GitHub runs 20 jobs at once for all of us, and the queue waits with the rest: push when a step is
   done, not after each commit. To see all three before the queue, for a change that may touch what they
   check: `gh workflow run checks.yml --ref BRANCH`, about six minutes. That run keeps its programs for
   a day, which saves you a build: `gh run download RUN -n bloodmoon-linux` or `-n bloodmoon-windows`.
-- What the queue has checked is the commit that gets on `main`, so the push to `main` only runs "same as
-  roblox-ts" again. The Windows program of a commit on `main` is in the queue's run:
+- What the queue has checked is the commit that gets on `main`, so the push to `main` checks nothing
+  again: it only keeps what the queue found, for the next ones to be held against. The Windows program of a commit on `main` is in the queue's run:
   `gh run list --workflow checks.yml --event merge_group --commit SHA`.
 - A change to how imports are found or files are read: run `node tests/reference/typescript/setup.mjs && node tests/reference/roblox-ts/files.mjs`, which says when the files of a
   project are in another order than TypeScript has them. No job does.

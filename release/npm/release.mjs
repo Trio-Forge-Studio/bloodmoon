@@ -64,7 +64,7 @@ async function check(version) {
 	const runs = (await answer.json()).check_runs.filter(r => r.app.slug === "github-actions");
 	for (const job of JOBS) {
 		const all = runs.filter(r => r.name === job).sort((a, b) => b.id - a.id);
-		// What the merge queue has checked is this very commit. The push to `main` leaves out two of the jobs then,
+		// What the merge queue has checked is this very commit. The push to `main` leaves out these jobs then,
 		// and GitHub has them as skipped beside the queue's. That says nothing, for or against.
 		const last = all.find(r => r.conclusion !== "skipped") ?? all[0];
 		if (last?.conclusion !== "success") stop(`"${job}" is not green on ${commit}, but ${last ? (last.conclusion ?? last.status) : "missing"}`);

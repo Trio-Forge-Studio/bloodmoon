@@ -7,8 +7,8 @@
 # A pull request only gets the first job, since GitHub runs 20 jobs at once for all of us. The others
 # come in the merge queue, or by hand for any branch: `gh workflow run checks.yml --ref BRANCH`.
 #
-# The commit that the queue has checked is the very one that gets on main, so a push to main only runs "same
-# as roblox-ts" again: it keeps what later entries of the queue are held against, and only main may write that.
+# The commit that the queue has checked is the very one that gets on main, so a push to main checks nothing again:
+# it only takes from the queue's run what later entries are held against, and keeps it where only main may write.
 # By hand, main gets all three too. That is needed once after each new version of Blood: only the jobs of main
 # keep it in GitHub's cache (.github/actions/blood), and until then every Windows job downloads it.
 #
@@ -67,34 +67,41 @@ jobs:
       - uses: ./.github/actions/blood
         with:
           version: ${{ env.BLOOD }}
-      - run: blood check
-      - run: blood lint
-      # The program has the pages of the site in it. When this fails: node packages/docs/copy.mjs
-      - run: node packages/docs/copy.mjs --check
-      # The tests compile with the declarations of the stock roblox-ts that this installs.
-      - run: node tests/reference/roblox-ts/setup.mjs
-      - run: blood test
-      # The rest comes last, so that whatever happens to it, `blood test` has had its say.
       - uses: ./.github/actions/lune
         with:
           version: ${{ env.LUNE_VERSION }}
           sha256: ${{ env.LUNE_SHA256 }}
-      # The Luau that stock roblox-ts writes, against the same TypeScript as JavaScript. No build. Fixtures with Luau of our own run
-      # as TypeScript 7.1.2 has them, which the first line installs.
-      - run: node tests/reference/typescript/setup.mjs
-      - run: node tests/scripts/run.mjs
-      # The same for programs of several files.
-      - run: node tests/scripts/modules.mjs
-      # Our plugin for Roblox Studio, in a stand-in of Studio, and whether the program has it as it is now. No build.
-      - run: node packages/rojo/studio/test.mjs
-      # What --traces puts into a game, with stand-ins for Roblox.
-      - run: '"$LUNE" run packages/testing/traces/try.luau'
-      # Our own library, `bloodmoon/...`.
-      - run: node packages/library/run.mjs
-      # What a game's structure needs, in our stand-in of Roblox. No build. Without native code, in which Lune has a fault.
-      - run: '"$LUNE" run packages/framework/tests/run.luau'
-        env:
-          LUNE_LUAU_JIT: "false"
+      # The tests compile with the declarations of the stock roblox-ts that the first line installs. Fixtures with Luau of
+      # our own run as TypeScript 7.1.2 has them.
+      - run: |
+          node tests/reference/roblox-ts/setup.mjs
+          node tests/reference/typescript/setup.mjs
+      # What needs no build goes beside what Blood does, each line whether or not one before it is red.
+      - name: What needs no build
+        id: aside
+        background: true
+        shell: bash -x {0}
+        run: |
+          red=0
+          # The program has the pages of the site in it. When this fails: node packages/docs/copy.mjs
+          node packages/docs/copy.mjs --check || red=1
+          # The Luau that stock roblox-ts writes, against the same TypeScript as JavaScript.
+          node tests/scripts/run.mjs || red=1
+          # The same for programs of several files.
+          node tests/scripts/modules.mjs || red=1
+          # Our plugin for Roblox Studio, in a stand-in of Studio, and whether the program has it as it is now.
+          node packages/rojo/studio/test.mjs || red=1
+          # What --traces puts into a game, with stand-ins for Roblox.
+          "$LUNE" run packages/testing/traces/try.luau || red=1
+          # Our own library, `bloodmoon/...`.
+          node packages/library/run.mjs || red=1
+          # What a game's structure needs, in our stand-in of Roblox. Without native code, in which Lune has a fault.
+          LUNE_LUAU_JIT=false "$LUNE" run packages/framework/tests/run.luau || red=1
+          exit $red
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - wait: aside
       # `bloodmoon-luau` is a program apart, with the Luau of packages/testing/luau in it, so it is only looked at by
       # a change of its own, and by hand.
       - id: machine
@@ -119,7 +126,7 @@ jobs:
 
   same:
     name: same as roblox-ts
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -131,6 +138,32 @@ jobs:
       - uses: ./.github/actions/blood
         with:
           version: ${{ env.BLOOD }}
+      - uses: ./.github/actions/lune
+        with:
+          version: ${{ env.LUNE_VERSION }}
+          sha256: ${{ env.LUNE_SHA256 }}
+      - run: |
+          node tests/reference/roblox-ts/setup.mjs
+          node tests/reference/typescript/setup.mjs
+      # The scripts go side by side, in a few rows. In a row each one has its turn, whether or not one before it is red, and
+      # `+ red=1` stands below one that is.
+      - name: What needs no program
+        id: early
+        background: true
+        shell: bash -x {0}
+        env:
+          BLOODMOON_LUAU: ${{ runner.temp }}/bloodmoon-luau
+        run: |
+          red=0
+          # `blood test` holds Bloodmoon to tests/fixtures/*.luau. This holds those files to what the judge makes, where
+          # tests/fixtures/ours.txt does not say otherwise, and the list of the library's files, so that none is edited by
+          # hand or old. The refused cases, which take longer, are asked again once a day (typescript-7.yml).
+          node tests/scripts/refresh.mjs --check || red=1
+          # Luau's own compiler, for the next one and for locals.mjs.
+          node apps/bloodmoon-luau/build.mjs "$BLOODMOON_LUAU" || red=1
+          # Whether it can read every file that the fixtures expect.
+          node tests/scripts/compiles.mjs || red=1
+          exit $red
       - id: build
         run: blood build bloodmoon.main -o bloodmoon
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -139,151 +172,151 @@ jobs:
           path: bloodmoon
           retention-days: 1
           if-no-files-found: error
-      # Red when a file that tests/fixtures/conformance.txt has as the same no longer is.
-      - run: node tests/scripts/conformance.mjs --no-build
-      # On Linux it always has the judge compile the suite again: `inputs.txt` lists files in the order of
-      # Windows. So this also shows that what the repository has of it is right.
-      - name: Is tests/fixtures/conformance what the judge makes?
+      - wait: early
+      - name: Suite, benchmark and several cores
+        id: suite
+        background: true
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash -x {0}
         run: |
+          red=0
+          # Red when a file that tests/fixtures/conformance.txt has as the same no longer is. The judge only compiles the
+          # suite when it or what the repository has of it is another than tests/fixtures/conformance/inputs.txt says.
+          node tests/scripts/conformance.mjs --no-build || red=1
+          # So this is red when tests/fixtures/conformance is not what the judge makes.
           git add --intent-to-add tests/fixtures/conformance
-          git diff --exit-code --stat -- tests/fixtures/conformance ':!tests/fixtures/conformance/inputs.txt'
-      # What Studio is sent by `-w --serve`, also when files are saved at bad moments. It is the one check that sees
-      # the compiler ask for the time of every file because the system does not tell it of changes.
-      - run: node tests/reference/rojo/live.mjs bloodmoon
+          git diff --exit-code --stat -- tests/fixtures/conformance ':!tests/fixtures/conformance/inputs.txt' || red=1
+          node benchmark/check.mjs --keep || red=1
+          # The same again on two to four cores, with the files dealt to them at random: in the same ways for every
+          # pull request, so that a red one is its own doing. `--seed new` tries others, before a release.
+          node tests/scripts/dealt.mjs ./bloodmoon ~/.cache/bloodmoon-benchmark/work/bloodmoon-1-* || red=1
+          exit $red
+      - name: Studio and library
+        id: studio
+        background: true
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      - uses: ./.github/actions/lune
+        shell: bash -x {0}
+        run: |
+          red=0
+          # What Studio is sent by `-w --serve`, also when files are saved at bad moments. It is the one check that sees
+          # the compiler ask for the time of every file because the system does not tell it of changes.
+          node tests/reference/rojo/live.mjs bloodmoon || red=1
+          # Our own library with the functions that a game gets, not with all.
+          node packages/library/run.mjs --game bloodmoon || red=1
+          # What `serve` sends to our own plugin.
+          node tests/reference/rojo/own.mjs bloodmoon || red=1
+          # What our own plugin makes of it, in Lune in Studio's place: after each change the place is what `pack` makes.
+          node packages/rojo/studio/tests/live.mjs bloodmoon || red=1
+          exit $red
+      - name: Forms and programs at random
+        id: programs
+        background: true
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        with:
-          version: ${{ env.LUNE_VERSION }}
-          sha256: ${{ env.LUNE_SHA256 }}
-      # Our own library with the functions that a game gets, not with all.
-      - run: node packages/library/run.mjs --game bloodmoon
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      # What `serve` sends to our own plugin.
-      - run: node tests/reference/rojo/own.mjs bloodmoon
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      # What our own plugin makes of it, in Lune in Studio's place: after each change the place is what `pack` makes.
-      - run: node packages/rojo/studio/tests/live.mjs bloodmoon
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      # Also when a step above is red: it says more of what is wrong. So does the next.
-      - run: node benchmark/check.mjs --keep
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      # The same again on two to four cores, with the files dealt to them at random: in the same ways for every
-      # pull request, so that a red one is its own doing. `--seed new` tries others, before a release.
-      - run: node tests/scripts/dealt.mjs ./bloodmoon ~/.cache/bloodmoon-benchmark/work/bloodmoon-1-*
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      # From roblox-ts to Bloodmoon and back, in one folder. Without Flamework, which is not installed here.
-      - run: node tests/scripts/back.mjs ./bloodmoon
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      # Short ways that leave out what the long one does: a share of the tables of forms, some of them with a comment,
-      # a cast or another name in them, the same cases for every pull request. forms.yml compiles all.
-      - run: node tests/fuzz/forms.mjs --share 20 --change any --check
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          BLOODMOON: ${{ github.workspace }}/bloodmoon
-      # Whether the count of local variables agrees with Luau's own compiler: a file that loads is not refused, and one
-      # that does not load is.
-      - name: node tests/scripts/locals.mjs
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash -x {0}
         env:
           BLOODMOON: ${{ github.workspace }}/bloodmoon
           BLOODMOON_LUAU: ${{ runner.temp }}/bloodmoon-luau
         run: |
-          node apps/bloodmoon-luau/build.mjs "$BLOODMOON_LUAU"
-          node tests/scripts/locals.mjs
-      # Whether Luau does what generated programs do as JavaScript, the same ones each time. It does not decide yet: it is new, and
-      # shows here first how often it is right to stop a pull request.
-      - run: node tests/fuzz/both.mjs --count 120 --seconds 90
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          BLOODMOON: ${{ github.workspace }}/bloodmoon
-      # Whether Luau's own compiler can read every file that the fixtures expect. It does not decide yet either.
-      - run: node tests/scripts/compiles.mjs
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        continue-on-error: true
-      # Types made in another order put the members of a union in another order. Every commit on main
-      # keeps how many are right in each fixture, and an entry of the queue is held against the main that it
-      # is merged with or, while that is still being checked, the one before. Only main writes this
-      # cache, and GitHub gives main nothing that a pull request has written, whatever that does.
+          red=0
+          # From roblox-ts to Bloodmoon and back, in one folder. Without Flamework, which is only installed below.
+          node tests/scripts/back.mjs ./bloodmoon || red=1
+          # What Flamework's transformer leaves of a file, its guards and its lists, with the real packages of Flamework.
+          node tests/reference/flamework/setup.mjs && node tests/reference/flamework/compare.mjs || red=1
+          # Short ways that leave out what the long one does: a share of the tables of forms, some of them with a comment,
+          # a cast or another name in them, the same cases for every pull request. forms.yml compiles all.
+          node tests/fuzz/forms.mjs --share 20 --change any --check || red=1
+          # Whether the count of local variables agrees with Luau's own compiler: a file that loads is not refused, and one
+          # that does not load is.
+          node tests/scripts/locals.mjs || red=1
+          # Whether Luau does what generated programs do as JavaScript, the same ones each time.
+          node tests/fuzz/both.mjs --count 120 --seconds 300 || red=1
+          exit $red
+      # The next two are held against main as well. Every commit on main has kept how it came out there, below, and an entry
+      # of the queue is held against the main that it is merged with or, when that is not there yet, the one before. Only
+      # main writes this cache, and GitHub gives main nothing that a pull request has written, whatever that does.
       - name: Which main to compare with
         id: main
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: echo "commit=$(git rev-parse ${{ github.event_name == 'merge_group' && 'HEAD^1' || 'HEAD' }})" >> "$GITHUB_OUTPUT"
-      - name: Find the order of its types
-        id: order
+      - name: Find how it came out there
+        id: before
         if: ${{ !cancelled() && steps.build.outcome == 'success' && github.ref != 'refs/heads/main' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: order.json
-          key: order-7-${{ steps.main.outputs.commit }}
-          restore-keys: order-7-
-      - name: node tests/reference/roblox-ts/order.mjs --compare
+          path: before
+          key: before-7-${{ steps.main.outputs.commit }}
+          restore-keys: before-7-
+      - name: Types
+        id: types
+        background: true
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash -x {0}
         env:
           BLOODMOON: ${{ github.workspace }}/bloodmoon
-          MAIN: ${{ steps.order.outputs.cache-matched-key }}
+          MAIN: ${{ steps.before.outputs.cache-matched-key }}
         run: |
-          against=()
-          if [ -f order.json ]; then
+          red=0
+          mkdir -p after
+          order=() tests=()
+          if [ -d before ]; then
             echo "Against main, $MAIN"
-            against=(--against order.json)
-          fi
-          node tests/reference/roblox-ts/order.mjs --compare --strict --save order.json "${against[@]}"
-      # The `.d.ts` file of each fixture, by both. What Bloodmoon does not write yet stands in tests/reference/roblox-ts/known.txt.
-      - run: node tests/reference/roblox-ts/declarations.mjs --compare
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          BLOODMOON: ${{ github.workspace }}/bloodmoon
-      # `blood test` holds Bloodmoon to tests/fixtures/*.luau. This holds those files to what the judge makes, where tests/fixtures/ours.txt does not say
-      # otherwise, and the list of the library's files, so that none is edited by hand or old. The refused cases, which take
-      # longer, are asked again once a day (typescript-7.yml).
-      - run: node tests/scripts/refresh.mjs --check
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      # What Flamework's transformer leaves of a file, its guards and its lists, with the real packages of Flamework.
-      - name: node tests/reference/flamework/compare.mjs
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          node tests/reference/flamework/setup.mjs
-          node tests/reference/flamework/compare.mjs
-      # TypeScript's own tests, each a program of its own: they show wide changes of the checker that no
-      # fixture and no public project does. Held against main as the order of the types is. What
-      # roblox-ts makes of them is known from tests/fixtures/typescript-theirs.txt.
-      - name: Find how TypeScript's tests came out
-        id: typescript
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.ref != 'refs/heads/main' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: typescript.json
-          key: tests-of-typescript-7-${{ steps.main.outputs.commit }}
-          restore-keys: tests-of-typescript-7-
-      - name: node tests/scripts/typescript.mjs --check
-        id: typescript_check
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          MAIN: ${{ steps.typescript.outputs.cache-matched-key }}
-        run: |
-          against=()
-          if [ -f typescript.json ]; then
-            echo "Against main, $MAIN"
-            mv typescript.json typescript-main.json
-            against=(--against=typescript-main.json)
+            order=(--against before/order.json) tests=(--against=before/typescript.json)
           elif [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::warning::No commit of main has said how TypeScript's tests come out, so nothing is compared"
+            echo "::warning::No commit of main has said how the types and TypeScript's tests come out, so nothing is compared"
           fi
-          node tests/scripts/typescript.mjs --check --exe="$PWD/bloodmoon" --keep=typescript.json "${against[@]}"
+          # Types made in another order put the members of a union in another order.
+          node tests/reference/roblox-ts/order.mjs --compare --strict --save after/order.json "${order[@]}" || red=1
+          # The `.d.ts` file of each fixture, by both. What Bloodmoon does not write yet stands in tests/reference/roblox-ts/known.txt.
+          node tests/reference/roblox-ts/declarations.mjs --compare || red=1
+          # TypeScript's own tests, each a program of its own: they show wide changes of the checker that no
+          # fixture and no public project does. What roblox-ts makes of them is known from
+          # tests/fixtures/typescript-theirs.txt.
+          node tests/scripts/typescript.mjs --check --exe="$PWD/bloodmoon" --keep=after/typescript.json "${tests[@]}" || red=1
+          exit $red
+      - wait-all:
+      # For the job below, once this commit is on main.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: after
+          path: after
+          retention-days: 1
+      # By hand, for a commit that no queue has checked.
+      - if: github.ref == 'refs/heads/main'
+        run: mv after before
       - name: Keep it
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.ref == 'refs/heads/main' }}
+        if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: order.json
-          key: order-7-${{ steps.main.outputs.commit }}
-      - name: Keep how TypeScript's tests came out
-        if: ${{ !cancelled() && steps.typescript_check.outcome == 'success' && github.ref == 'refs/heads/main' }}
+          path: before
+          key: before-7-${{ steps.main.outputs.commit }}
+
+  # The queue has checked the commit that is pushed to main. What it found is what the next ones are held against.
+  keep:
+    name: keep what the queue found
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      # A commit that was never in the queue has none, and then the next ones are held against the one before.
+      - id: found
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run=$(gh run list --workflow checks.yml --event merge_group --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[].databaseId')
+          if [ -n "$run" ] && gh run download "$run" --name after --dir before; then
+            echo "there=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The merge queue has kept nothing of $GITHUB_SHA"
+          fi
+      - if: steps.found.outputs.there
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: typescript.json
-          key: tests-of-typescript-7-${{ steps.main.outputs.commit }}
+          path: before
+          key: before-7-${{ github.sha }}
 
   windows:
     name: Windows
@@ -302,19 +335,28 @@ jobs:
       - uses: ./.github/actions/blood
         with:
           version: ${{ env.BLOOD }}
-      - run: blood build bloodmoon.main -o bloodmoon.exe
+      - run: node tests/reference/roblox-ts/setup.mjs
+      # Which Luau comes out, which errors and what the linter says hangs on no system, and Linux tests that: the queue leaves
+      # those tests out here, but for the fixtures. A run by hand has them all. A test may take 30 seconds, and here a minute:
+      # this machine is slower, and at times much slower than at others.
+      - name: blood test
+        id: test
+        background: true
+        env:
+          WHICH: ${{ github.event_name == 'merge_group' && 'packages/compiler packages/docs packages/editor packages/format packages/library packages/rojo packages/start packages/syntax packages/testing packages/tree apps/bloodmoon/src apps/bloodmoon/tests/builds apps/bloodmoon/tests/main_tests.blood apps/bloodmoon/tests/library_tests.blood apps/bloodmoon/tests/luau/golden_tests.blood' || '' }}
+        run: blood test --timeout 60 $WHICH
+      - id: build
+        run: blood build bloodmoon.main -o bloodmoon.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bloodmoon-windows
           path: bloodmoon.exe
           retention-days: 1
           if-no-files-found: error
-      - run: node tests/reference/roblox-ts/setup.mjs
-      # A test may take 30 seconds, and here a minute: this machine is slower, and at times much slower than at others.
-      - run: blood test --timeout 60
+      - wait: test
       # Files, links and the system's word of changes are all others here than on Linux.
       - run: node tests/reference/rojo/live.mjs bloodmoon.exe
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - id: machine
         run: git diff --quiet HEAD^1 -- apps/bloodmoon-luau packages/testing/luau .github || echo "changed=true" >> "$GITHUB_OUTPUT"
       - name: node apps/bloodmoon-luau/try.mjs

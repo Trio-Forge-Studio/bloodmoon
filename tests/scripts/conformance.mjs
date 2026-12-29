@@ -78,17 +78,24 @@ for (const { name, number, text } of snippetsOf(path.join(suite, "compiler"), co
 
 // The roblox-ts side: `conformance/PATH.luau`, or `PATH.txt` with one `line:col: message` per
 // refusal. `conformance/cases/NAME.spec.luau` has the cases of a file, each under its line.
-// `-- REFUSED` stands before the refusals of a case. `inputs.txt` says what they were made from.
+// `-- REFUSED` stands before the refusals of a case. `inputs.txt` says what they were made from, and has a digest of them
+// too: the judge is asked again when either has changed, so that one edited by hand does not stay.
 const heading = /^-- (CASE|REFUSED) (\d+)\n/m;
-const inputs = () => {
+const digest = (base, files) => {
 	const hash = crypto.createHash("sha256");
-	for (const f of [...walk(path.join(suite, "src")), ...projects, ...walk(path.join(suite, "compiler")), path.join(import.meta.dirname, "cases.mjs"), path.join(import.meta.dirname, "snippets.mjs"), path.join(suite, "tsconfig.json"), path.join(suite, "default.project.json")]) {
-		hash.update(slashes(path.relative(suite, f))).update(fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n"));
-	}
+	// By their names with slashes, which is the same order on every system.
+	const named = files.map(f => [slashes(path.relative(base, f)), f]).sort(([a], [b]) => (a < b ? -1 : 1));
+	for (const [name, f] of named) hash.update(name).update(fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n"));
+	return hash.digest("hex");
+};
+const inputs = () => {
+	const read = [...walk(path.join(suite, "src")), ...projects, ...walk(path.join(suite, "compiler")), import.meta.filename, path.join(import.meta.dirname, "cases.mjs"), path.join(import.meta.dirname, "snippets.mjs"), path.join(suite, "tsconfig.json"), path.join(suite, "default.project.json")];
+	const made = fs.existsSync(wantedDir) ? walk(wantedDir).filter(f => !["inputs.txt", ".list"].includes(path.relative(wantedDir, f))) : [];
 	const version = dir => JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
 	const packages = fs.readdirSync(path.join(suite, "node_modules/@rbxts")).sort();
 	return [
-		`suite ${hash.digest("hex")}`,
+		`suite ${digest(suite, read)}`,
+		`made ${digest(wantedDir, made)}`,
 		`roblox-ts ${version(path.join(root, "tests/reference/roblox-ts/node_modules/roblox-ts"))}`,
 		`judge ${judgeVersion}`,
 		...packages.map(p => `@rbxts/${p} ${version(path.join(suite, "node_modules/@rbxts", p))}`),
