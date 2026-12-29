@@ -1,0 +1,110 @@
+namespace lint
+
+// Whether rules say all kinds of nodes that they look at. One that forgets a kind in [[About.kinds]] never sees such a node, and nothing else
+// would tell.
+
+/// The node `n` alone in a tree. What it holds and what is around it lead nowhere, so whoever goes on from it traps.
+priv fn alone(n: syntax.Node) -> syntax.Ast {
+    let a = syntax.Ast.new()
+    a.nodes.push(syntax.Node { full: n.full, start: n.start, end: n.end, parent: std.u32.MAX, data: n.data.clone() })
+    a
+}
+
+/// The option `name` with the value that `json` writes, as settings have it.
+priv fn with(name: str, json: str) -> Vec<std.json.Value> {
+    let text = if (try name.find(".")).ok() is .Some(dot) { "{\"${name[..dot]}\":{\"${name[dot + 1..]}\":$json}}" } else { "{\"$name\":$json}" }
+    [std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }]
+}
+
+/// The options to try a rule with: none, and each word and each value alone. Some look at more kinds with one.
+priv fn ways_to_ask(about: About) -> Vec<Vec<std.json.Value>> {
+    let out: Vec<Vec<std.json.Value>> = [[]]
+    for word in about.words { out.push([std.json.Value.parse("\"$word\"") catch { std.json.Bad { .. } => std.json.Value.Null }]) }
+    for name in about.options {
+        out.push(with(name, "true"))
+        out.push(with(name, "false"))
+    }
+    for (name, values) in about.texts {
+        for value in values { out.push(with(name, "\"$value\"")) }
+    }
+    out
+}
+
+/// Shows each node of the fixtures, [[alone]], to the rules of the half `half` that do not name its kind, at the turns that [[looked_over]]
+/// would give them. They have to leave it at that: nothing is reported, and a rule that goes on to another node traps, in the function that did
+/// so. That kind is missing in its `kinds`, or the rule asks for something else before it knows the kind. A rule that leaves quietly when
+/// nothing is around the node passes here: only its own tests see what it forgot.
+priv fn unnamed_are_left(half: u64) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, syntax.Syntax } {
+    let known = [r.about() for r in all_rules()]
+    // Whoever looks, by the place in `known`.
+    let looks: Vec<(u64, Look)> = []
+    for i in 0..known.len() {
+        if i % 2 != half || known[i].kinds.len() == 0 { continue }
+        for options in ways_to_ask(known[i]) {
+            looks.push((i, Look { file: 0, is_whole: true, on_server: true, on_client: true, rules: [Active { rule: all_rules()[i], level: .Error, options: options.clone() }] }))
+        }
+    }
+    let c = check.start(syntax.parse_file(syntax.Ast.new(), "a.ts", "")?)
+    let there: Vec<Kind> = []
+    for entry in std.sys.Fs.list("tests/fixtures/lint")? {
+        if project.source_ext(entry.name) == "" { continue }
+        let whole = syntax.parse_file(syntax.Ast.new(), entry.name, std.sys.Fs.read_text("tests/fixtures/lint/${entry.name}")?)?
+        for n in whole.nodes {
+            let kind = Kind.of(n.data)
+            if !there.contains(kind) { there.push(kind) }
+            let a = alone(n)
+            for at in 0..looks.len() {
+                let i = looks[at].0
+                if known[i].kinds.contains(kind) { continue }
+                let rule = looks[at].1.rules[0].rule
+                // Before what stands inside, after it, and for its narrow selectors.
+                let turns = [(false, false, !known[i].late || known[i].twice), (true, false, known[i].late || known[i].twice), (false, true, known[i].also_narrow)]
+                for (leaving, narrow, is_given) in turns {
+                    if !is_given { continue }
+                    looks[at].1.leaving = leaving
+                    looks[at].1.narrow = narrow
+                    visit(rule, mut looks[at].1, a, mut c, 0)
+                }
+                if looks[at].1.found.len() > 0 {
+                    std.sys.Stdio.eprintln("${known[i].name} reports a node of a kind that its `kinds` do not name, in tests/fixtures/lint/${entry.name}: ${looks[at].1.found[0].text}")
+                    return false
+                }
+            }
+        }
+    }
+    // Without such a node this says nothing of the kind, and one that [[Kind.of]] gets wrong would not be here.
+    for one in known {
+        if one.kinds.all({ k => there.contains(k) }) { continue }
+        std.sys.Stdio.eprintln("no fixture of tests/fixtures/lint has a node of each kind that ${one.name} names")
+        return false
+    }
+    true
+}
+
+// In two halves, for no test may take long.
+test "a rule names all kinds of nodes that it looks at, first half" {
+    provide { std.sys.Host } { assert unnamed_are_left(0)? }
+}
+
+test "a rule names all kinds of nodes that it looks at, second half" {
+    provide { std.sys.Host } { assert unnamed_are_left(1)? }
+}
+
+test "each kind that a rule names has a place of its own" {
+    for r in all_rules() {
+        let kinds = r.about().kinds
+        for i in 0..kinds.len() {
+            // Twice there, a rule would look twice.
+            for j in 0..i { assert kinds[i] != kinds[j] && kinds[i].place() != kinds[j].place() }
+        }
+    }
+}
+
+// A kind that is new in the tree has a place after those that the rules name.
+test "a kind that no rule names is shown to the rules without kinds" {
+    let turns = turns_of([About { name: "one", kinds: [.Ident] }, About { name: "every" }])
+    let last = turns.entering.len() - 1
+    assert last == Kind.Ident.place() + 1
+    assert turns.entering[last].len() == 1 && turns.entering[last][0] == 1
+    assert turns.entering[Kind.Ident.place()].len() == 2
+}

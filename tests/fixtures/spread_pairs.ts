@@ -22,8 +22,10 @@ print("many:", [...wide()].size());
 // One that is no call may be a function of the program, which a `for` would give arguments.
 let at = 0;
 const counted = ((_?: unknown, before = 0) => $tuple(++at <= 2 ? at : undefined, before)) as IterableFunction<LuaTuple<[number | undefined, number]>>;
+// Only JavaScript needs an iterator for it. Luau has no `Symbol`, and the key is taken as a string so that the line stays stock's.
 if (Symbol) {
-	counted[Symbol.iterator] = function* () {
+	const key = (Symbol as unknown as { iterator: string }).iterator;
+	(counted as unknown as Record<string, () => unknown>)[key] = function* () {
 		yield counted();
 		yield counted();
 	};

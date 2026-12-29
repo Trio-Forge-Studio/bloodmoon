@@ -9,6 +9,9 @@ local ended = {
 			value = 99,
 		}
 	end,
+	["@@iterator"] = function(self)
+		return self
+	end,
 }
 local _next = ended.next
 local _result = _next()
@@ -44,6 +47,9 @@ local bare = {
 		_object[_left] = _original
 		return _object
 	end,
+	["@@iterator"] = function(self)
+		return self
+	end,
 }
 local _next_1 = bare.next
 local _result_1 = _next_1()
@@ -58,7 +64,12 @@ end
 local three = _value
 print(two, three)
 local function picked(source)
-	local _next_2 = source.next
+	local _own = source["@@iterator"]
+	local _iterator = source
+	if _own then
+		_iterator = _own(source)
+	end
+	local _next_2 = _iterator.next
 	local _result_2 = _next_2()
 	local _done_2 = _result_2.done
 	local first = if _done_2 then nil else _result_2.value
@@ -77,7 +88,12 @@ local function picked(source)
 	local rest = _rest_1
 	local assigned = 0
 	local _binding = source
-	local _next_3 = _binding.next
+	local _own_1 = _binding["@@iterator"]
+	local _iterator_1 = _binding
+	if _own_1 then
+		_iterator_1 = _own_1(_binding)
+	end
+	local _next_3 = _iterator_1.next
 	local _result_3 = _next_3()
 	local _done_3 = _result_3.done
 	local _value_1
@@ -89,6 +105,33 @@ local function picked(source)
 	assigned = _value_1
 	return { first, #rest, assigned }
 end
+local left = 5
+local some = {
+	next = function()
+		local _object = {
+			done = left == 0,
+		}
+		local _left = "value"
+		local _result_2
+		if left == 0 then
+			_result_2 = -1
+		else
+			local _original = left
+			left -= 1
+			_result_2 = _original
+		end
+		_object[_left] = _result_2
+		return _object
+	end,
+	["@@iterator"] = function(self)
+		return self
+	end,
+}
+local _binding = picked(some)
+local of = _binding[1]
+local more = _binding[2]
+local last = _binding[3]
+print(of, more, last)
 return {
 	picked = picked,
 }
