@@ -443,7 +443,7 @@ return function(parts: any)
 		return nil
 	end
 
-	-- Who hears of each one that leaves the game or is destroyed.
+	-- Who hears of each one that leaves the game, also because it is destroyed.
 	local gone: { (object: any) -> () } = {}
 
 	local function tell_gone(object: any)
@@ -630,8 +630,6 @@ return function(parts: any)
 			set_parent(object, nil, true)
 		end
 		state.destroyed = true
-		-- One that was never in the game too.
-		tell_gone(object)
 		-- Nobody has seen these.
 		state.pending = nil
 		for _, group in { state.signals, state.property_signals, state.attribute_signals } do

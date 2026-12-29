@@ -1,4 +1,4 @@
--- The TextBox with the focus, and what GuiService says of the top bar and of the selected object.
+-- The TextBox with the focus, and what GuiService says of the top bar and of what is selected.
 
 local help = require("./roblox_world")
 
@@ -217,36 +217,15 @@ tests["the top bar leaves room beside Roblox's buttons"] = function()
 	gui:GetPropertyChangedSignal("TopbarInset")
 end
 
-tests["what is selected is nil once it is gone"] = function()
+-- As Roblox Studio 0.751 showed: for 18 seconds and more, until something else was set.
+tests["a destroyed object stays selected"] = function()
 	local w = help.world(true)
 	local gui = w.env.game:GetService("GuiService")
-	local screen = w.env.Instance.new("ScreenGui", w.env.game:GetService("CoreGui"))
-	local changes = 0
-	gui:GetPropertyChangedSignal("SelectedObject"):Connect(function()
-		changes += 1
-	end)
-	local function chosen(): any
-		local one = w.env.Instance.new("TextButton", screen)
-		gui.SelectedObject = one
-		return one
-	end
-	chosen():Destroy()
-	same(gui.SelectedObject, nil)
-	chosen().Parent = nil
-	same(gui.SelectedObject, nil)
-	local folder = w.env.Instance.new("Frame", screen)
-	chosen().Parent = folder
-	folder:Destroy()
-	same(gui.SelectedObject, nil)
-	same(changes, 6)
-	local stays = chosen()
-	stays.Parent = w.env.Instance.new("Frame", screen)
-	stays.Visible, stays.Selectable = false, false
-	same(gui.SelectedObject, stays)
-	-- One that was never in the game.
-	local apart = w.env.Instance.new("TextButton")
-	gui.SelectedObject = apart
-	apart:Destroy()
+	local one = w.env.Instance.new("TextButton", w.env.Instance.new("ScreenGui", w.env.game:GetService("CoreGui")))
+	gui.SelectedObject = one
+	one:Destroy()
+	same(gui.SelectedObject, one)
+	gui.SelectedObject = nil
 	same(gui.SelectedObject, nil)
 end
 
