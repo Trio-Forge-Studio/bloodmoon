@@ -1,0 +1,69 @@
+namespace testing
+
+// What to say when the build has none of the specs that were asked for. Many projects leave their specs out in
+// `tsconfig.json`, for another test runner: then it is of no use to hear how a spec has to be named.
+
+/// `texts` is what was asked for on the command line.
+fn Derived.none_found(d: Derived, texts: Vec<str>) -> str needs { std.sys.Fs } {
+    let left_out = d.left_out_of_build(texts)
+    if left_out.is_empty() {
+        let more = if texts.is_empty() { "" } else { ", with that in their path" }
+        return "error bloodmoon: no spec files, whose names end in .spec.ts or .test.ts$more"
+    }
+    let others = match left_out.len() { 1 => "", 2 => " and one more", n => " and ${n - 1} more" }
+    "error bloodmoon: ${rojo.relative(d.home, d.own_config)} leaves ${left_out[0]}$others out of the build. Look at its \"include\" and \"exclude\""
+}
+
+/// The specs in the user's folder that were asked for and are no part of the build, as paths from there.
+priv fn Derived.left_out_of_build(d: Derived, texts: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let config = project.load(d.config) catch {
+        // The build has read it, so this is only when it went away since.
+        project.Refused { .. } | std.sys.IoError { .. } => return []
+    }
+    let built: Set<str> = Set.new()
+    for f in config.files { let _ = built.insert(f.clone()) }
+    let all: Vec<str> = []
+    written(d.home, d.out, mut all)
+    let here = project.real_path(".")
+    let asked = [plain(t) for t in texts]
+    [rojo.relative(d.home, f) for f in all if !built.contains(f) && (asked.is_empty() || asked.any({ t => leads_to(t, f, d.home, here) }))]
+}
+
+/// The specs in TypeScript in the folder `dir`, in the order of their paths, but for packages, hidden folders and the output `out`.
+priv fn written(dir: str, out: str, mut into: Vec<str>) needs { std.sys.Fs } {
+    // What can't be read has nothing to say here.
+    let found = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    found.sort_by({ x, y => x.name.cmp(y.name) })
+    for e in found {
+        let path = "$dir/${e.name}"
+        if e.kind == std.sys.FileKind.Dir {
+            if e.name != "node_modules" && !e.name.starts_with(".") && path != out { written(path, out, mut into) }
+        } else if [".spec.ts", ".spec.tsx", ".test.ts", ".test.tsx"].any({ end => e.name.ends_with(end) }) {
+            into.push(move path)
+        }
+    }
+}
+
+test "specs that the build leaves out are named" {
+    provide { std.sys.MemFs } {
+        for f in ["src/main.ts", "src/built.spec.ts", "node_modules/@rbxts/b.spec.ts", "out/c.spec.ts", ".git/d.spec.ts"] {
+            std.sys.Fs.make_dir_all(rojo.parent("/g/$f"))?
+            std.sys.write_text("/g/$f", "")?
+        }
+        std.sys.write_text("/g/tsconfig.test.json", "{ \"compilerOptions\": { \"outDir\": \"out\" }, \"include\": [\"src\"], \"exclude\": [\"src/apart\"] }")?
+        let d = derive(["-p", "/g/tsconfig.test.json"], "/g", "test")?
+        let none = "error bloodmoon: no spec files, whose names end in .spec.ts or .test.ts"
+        // The build has this one, whatever became of it.
+        assert d.none_found([]) == none && d.none_found(["built"]) == "$none, with that in their path"
+        std.sys.Fs.make_dir_all("/g/src/apart")?
+        std.sys.write_text("/g/src/apart/coins.spec.ts", "")?
+        let (left_out, look) = ("error bloodmoon: tsconfig.test.json leaves src/apart/coins.spec.ts", "out of the build. Look at its \"include\" and \"exclude\"")
+        assert d.none_found([]) == "$left_out $look"
+        for asked in ["coins", "apart/coins.spec.ts", "/g/src/apart/coins.spec.ts"] { assert d.none_found([asked.clone()]) == "$left_out $look" }
+        assert d.none_found(["shop"]) == "$none, with that in their path"
+        std.sys.write_text("/g/src/apart/hud.test.tsx", "")?
+        assert d.none_found([]) == "$left_out and one more $look"
+        std.sys.write_text("/g/src/apart/shop.spec.ts", "")?
+        assert d.none_found([]) == "$left_out and 2 more $look"
+    }
+}
