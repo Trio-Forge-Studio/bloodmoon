@@ -149,7 +149,8 @@ the places that forget it.
   `tests/fixtures/conformance/` is what roblox-ts makes of its tests.
 - A repair that makes Luau other than stock's: list the fixture that shows it in `tests/fixtures/ours.txt`, and the files of
   roblox-ts's tests that change with it in `tests/fixtures/ours/conformance.txt`, each with the name of that fixture. Then
-  `node tests/scripts/refresh.mjs NAME` and `node tests/scripts/conformance.mjs --keep` write what we make of them.
+  `node tests/scripts/refresh.mjs NAME` and `node tests/scripts/conformance.mjs --keep` write what we make of them. For a program that stock
+  refuses or stops at, the line is `NAME.ts: alone: why`.
 
 Many agents share this machine and its memory. Run one `blood` command at a time, stop what
 you start, and use `blood test -k TEXT` while working.

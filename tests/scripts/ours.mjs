@@ -25,6 +25,10 @@ export function reasons(file = path.join(here, "ours.txt")) {
 /** Where the Luau that stock roblox-ts makes of a listed fixture stands. */
 export const stockOf = name => path.join(here, "stock", `${name}.luau`);
 
+/** What stands there for a fixture that stock has no Luau of, as it refuses it or stops. Its line in `ours.txt` is `NAME.ts: alone: why`. */
+export const NONE = "-- Stock roblox-ts makes no Luau of it.\n";
+export const isAlone = (file, all = reasons()) => all.get(file)?.startsWith("alone: ") ?? false;
+
 /**
  * What is wrong with the list itself, a line each: a fixture that is not there, one without stock's Luau
  * beside it, one that is stock's again, and Luau of stock for a fixture that is not listed.

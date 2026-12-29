@@ -1,0 +1,43 @@
+namespace lower
+
+// A spread among arguments that are taken by place, as in `$range(...ends)`: of a tuple, each element gets a name.
+
+/// The elements of the spread tuple `tuple`, whose Luau `value` gives all of them. Nothing when it is no tuple.
+///
+/// A `...T[]` in it counts as one: TypeScript only takes that where a last argument may be left out, and what comes after is not asked for.
+pub fn Lower.by_place(mut l: Lower, a: syntax.Ast, tuple: u32, move value: luau.Expr, move before: Vec<luau.Stmt>) -> Option<Vec<Operand>> {
+    let .Tuple { items: types, .. } = l.c.t.kinds[l.type_of(a, tuple)] else { return .None }
+    if types.len() == 0 {
+        before.push(.Local { names: [l.temp("")], values: [move value] })
+        return .Some([Operand { expr: .None, before: move before }])
+    }
+    let names: Vec<luau.Expr> = []
+    for i in 0..types.len() { names.push(l.temp("spread$i")) }
+    before.push(.Local { names: names.clone(), values: [move value] })
+    let items: Vec<Operand> = []
+    for name in names { items.push(Operand { expr: name.clone(), before: std.mem.take(mut before) }) }
+    .Some(move items)
+}
+
+/// The start, the end and the step that `args` give a loop over `$range`. Fewer than two when it can't be told which is which.
+pub fn Lower.range_ends(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> Vec<luau.Expr> {
+    let items: Vec<Operand> = []
+    for arg in args {
+        let before: Vec<luau.Stmt> = []
+        let value = l.expr(a, mut before, arg)
+        let .Spread(tuple) = a.nodes[arg].data else {
+            // What was refused still counts as an argument.
+            if value is .None { value = luau.name("_") }
+            items.push(Operand { expr: move value, before: move before })
+            continue
+        }
+        let .Some(parts) = l.by_place(a, tuple, move value, move before) else { return [] }
+        items.append_move(move parts)
+    }
+    let all = l.ordered(mut out, move items)
+    let ends: Vec<luau.Expr> = []
+    for e in all {
+        if !(e is .None) { ends.push(e.clone()) }
+    }
+    ends
+}

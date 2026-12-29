@@ -6,14 +6,14 @@
 // `.d.ts` files and the refusals of stock roblox-ts 3.0.0-dev-d850993 on TypeScript 6.0.3 with the order of 7.1.2.
 // Run `node tests/reference/roblox-ts/setup.mjs` and `node tests/reference/typescript/setup.mjs` once before. NAMEs leave the rest, and the whole projects, as they are.
 // A fixture that `ours.txt` lists gets the Luau of Bloodmoon, from `$BLOODMOON` or the build at the top of the
-// checkout, and stock's goes to `stock/NAME.luau`.
+// checkout, and stock's goes to `stock/NAME.luau`. One that stock can't write, `NAME.ts: alone: why`, is not given to it.
 // A fixture that is refused keeps the Luau it had, and is told at the end, which then is 1.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { errors, onSix, verdicts } from "../reference/typescript/judge.mjs";
-import { check, keep } from "./ours.mjs";
+import { check, isAlone, keep, NONE } from "./ours.mjs";
 
 const project = path.join(import.meta.dirname, "../reference/roblox-ts");
 const here = path.join(import.meta.dirname, "../fixtures");
@@ -53,8 +53,13 @@ if (fixtures.length > 0) {
 		fs.copyFileSync(`${here}/${f}`, `${src}/${f}`);
 		fs.rmSync(`${project}/out/${path.parse(f).name}.luau`, { force: true });
 	}
-	const run = onSix([cli], { seven: Object.fromEntries(taken.map(f => [`src/${f}`, []])) });
 	const stock = name => `${project}/out/${name}.luau`;
+	// One that stock stops at would leave it without an answer for all the others.
+	const [alone, asked] = [taken.filter(f => isAlone(f)), taken.filter(f => !isAlone(f))];
+	for (const f of alone) fs.rmSync(`${src}/${f}`);
+	const run = asked.length > 0 ? onSix([cli], { seven: Object.fromEntries(asked.map(f => [`src/${f}`, []])) }) : {};
+	fs.mkdirSync(`${project}/out`, { recursive: true });
+	for (const f of alone) fs.writeFileSync(stock(path.parse(f).name), NONE);
 	for (const { name } of taken.map(f => path.parse(f))) if (!fs.existsSync(stock(name))) throw new Error(`stock roblox-ts wrote no ${name}.luau: ${run.stdout}${run.stderr}`);
 	fs.rmSync(src, { recursive: true, force: true });
 	if (checking) check(taken, stock, [...wrong, ...refused.map(line => `TypeScript 7.1.2 refuses ${line}`)]);
