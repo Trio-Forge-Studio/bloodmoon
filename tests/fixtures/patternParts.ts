@@ -59,3 +59,4 @@ class Made {
 }
 inLet = inConst;
 print(part, whole, sums, writes, named, run, Made);
+run();

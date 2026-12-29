@@ -14,25 +14,31 @@ local EVENTS = {
 	"Heartbeat",
 }
 
--- parts: instances, clock, is_server, is_client
+-- parts: instances, clock, is_server, is_client, is_spec, by_side(text)
 return function(parts: any)
 	local instances, clock = parts.instances, parts.clock
 	local is_server: boolean, is_client: boolean = parts.is_server, parts.is_client
 	-- Both at once is a place open in Studio, not playing.
 	local is_edit = is_server and is_client
+	-- A spec of one side is as a place that plays in Studio.
+	local is_studio = is_edit or parts.is_spec
 	local service: any = nil
 
-	local function answer(value: boolean)
+	-- `at_player` is what holds at the computer of a player whom `asPlayer` stands for: that of a client while the game runs.
+	local function answer(value: boolean, at_player: boolean?)
 		return function(): boolean
-			return value
+			return if at_player ~= nil and clock.player() then at_player else value
 		end
+	end
+	local function at_client(): boolean
+		return is_client or clock.player() ~= nil
 	end
 
 	-- A server has no screen: Roblox refuses these there.
 	local function client_only(name: string)
 		return function()
-			if not is_client then
-				error(`{name} event can only be used from local scripts`, 0)
+			if not at_client() then
+				error(parts.by_side(`{name} event can only be used from local scripts`), 0)
 			end
 		end
 	end
@@ -42,8 +48,8 @@ return function(parts: any)
 	local steps: { Step } = {}
 
 	local function check_client(method: string)
-		if not is_client then
-			error(`RunService:{method} can only be called from the client`, 0)
+		if not at_client() then
+			error(parts.by_side(`RunService:{method} can only be called from the client`), 0)
 		end
 	end
 
@@ -84,12 +90,12 @@ return function(parts: any)
 		methods = {
 			BindToRenderStep = bind,
 			UnbindFromRenderStep = unbind,
-			IsServer = answer(is_server),
-			IsClient = answer(is_client),
-			IsRunning = answer(not is_edit),
-			IsStudio = answer(is_edit),
+			IsServer = answer(is_server, false),
+			IsClient = answer(is_client, true),
+			IsRunning = answer(not is_edit, true),
+			IsStudio = answer(is_studio),
 			IsRunMode = answer(false),
-			IsEdit = answer(is_edit),
+			IsEdit = answer(is_edit, false),
 		},
 		guard = {
 			PreRender = client_only("PreRender"),
@@ -110,7 +116,7 @@ return function(parts: any)
 	clock.set_points({
 		PreRender = function()
 			for _, step in table.clone(steps) do
-				if table.find(steps, step) then
+				if table.find(steps, step) and not clock.is_over(step.owner) then
 					clock.run_for(step.owner, function()
 						clock.resume(clock.create(step.work), FRAME)
 					end)
@@ -136,7 +142,10 @@ return function(parts: any)
 			fire("Heartbeat", FRAME)
 		end,
 	}, function(): (number, number)
-		local functions, threads = #steps, 0
+		local functions, threads = 0, 0
+		for _, step in steps do
+			functions += if clock.is_over(step.owner) then 0 else 1
+		end
 		for _, extra in extras do
 			local some, more = extra.count()
 			functions += some

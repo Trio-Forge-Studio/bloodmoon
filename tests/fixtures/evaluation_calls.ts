@@ -82,7 +82,7 @@ function calls(box: Box, i: number) {
 	return target;
 }
 
-function macros(numbers: number[], i: number) {
+export function macros(numbers: number[], i: number) {
 	numbers.push(i, i++, i);
 	list().push(i++);
 	list().push();

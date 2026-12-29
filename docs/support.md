@@ -107,7 +107,7 @@ What a pattern takes from a variable has the type its property is known to have 
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
 
-Types follow control flow through TypeScript's own flow graph (`packages/compiler/src/check/graph.blood`, `packages/compiler/src/check/flow.blood`):
+Types follow control flow through TypeScript's own flow graph (`packages/compiler/src/check/flow/graph.blood`, `packages/compiler/src/check/flow/flow.blood`):
 loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
 optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
 type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
@@ -165,6 +165,15 @@ Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8
   another type, and a value of type `any` is an error there.
 - `bloodmoon/maths/spline/catmull-rom`, `…/bezier` and `…/rounded`, and the curves they give, whole.
 
+On `main`, and held back from every release until a real save has been through a DataStore ([library.md](library.md) says how):
+
+- `toBuffer<T>(value)`, `fromBuffer<T>(data)` and `isBufferOf<T>(data)` of `bloodmoon`.
+- `bloodmoon/networking`: `toServer`, `toClient`, `onRefused` and all methods of what they give. A message is made in a `const` at the
+  top of a file, or in a field of an object there; elsewhere it is an error. So is a type with something that cannot be sent, such as a function. Not
+  supported, and only said on the server while the game runs: messages in a script of an `Actor`.
+- `bloodmoon/serialization`: `serializer<T>()` and all that it gives, for the types that `toBuffer` takes. Its methods can only be called, and
+  without a spread.
+
 ## Known differences
 
 Bloodmoon is not a fork, but much of it is translated into Blood from the projects that
@@ -181,6 +190,8 @@ Bloodmoon refuses those.
 - On purpose: in a `.d.ts` file, the `infer T extends X` of a condition nobody wrote gets parentheses where the text
   would otherwise read as something else, as in `() => (infer T extends string) ? T : never`, and `X` names the type
   parameters that are there. TypeScript 6.0.3 writes some of these so that the file does not parse, or says another type.
+- On purpose: in `<a b= "C:\new" />`, with a space after the `=`, the string has no escapes, as TypeScript 7.1 reads it and as it
+  is without the space. roblox-ts on TypeScript 6.0.3 or 5.9.3 makes `\n` a new line there.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
@@ -294,7 +305,8 @@ program writes it, and for a library's, only where the program uses it (`package
 
 roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
 Luau that does not load; Bloodmoon refuses both. A file or a
-function with more than 200 local variables at once does not load either, so the variable that is one too many is an error
+function with more than 200 local variables at once does not load either, nor does one that uses more than 200 variables of the functions
+around it, so the variable that is one too many is an error
 (`packages/compiler/src/luau/places.blood`). They are counted as Luau does at the levels Roblox uses: no constants, and none that is used no more. A call
 with more than 254 arguments, or fewer where many variables are in use, builds without an error, and Luau refuses to load the file. roblox-ts ends without an
 answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an
@@ -341,6 +353,10 @@ bloodmoon --cores 1            # use one core: less memory, but longer for a lar
 bloodmoon --traces             # also write what leads errors in the game back to TypeScript
 bloodmoon --version            # its own version, and that of the roblox-ts it matches
 ```
+
+A build warns when a package that the code imports, or one that it needs itself, asks for another scope in its Luau, and no `$path` of the Rojo
+project covers that scope: `@rbxts/react` without `@rbxts-js`. In Roblox it would wait for that folder forever. Nothing is said of a project that is built as a package:
+who uses it has the Rojo project.
 
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,

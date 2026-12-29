@@ -1,6 +1,6 @@
 # The formatter
 
-`bloodmoon fmt` writes what Prettier 3.10.3 writes, byte for byte, for `.ts`, `.tsx` and `.d.ts`.
+`bloodmoon fmt` writes what Prettier 3.10.3 writes, byte for byte, for `.ts`, `.tsx`, `.d.ts` and `.json`.
 Prettier decides: when the two differ, ours is wrong. It lives in `packages/format/src/` and reads files with the
 compiler's own parser, `packages/syntax/src/`.
 
@@ -43,10 +43,27 @@ Some files that Prettier formats are an error with a place here, and stay as the
   stand, as with Prettier.
 - `with (a) b` and `import defer`.
 
+## JSON
+
+`json_files.blood` reads a `.json` into the same tree, under a node `JsonRoot`, and hands its comments to
+`Tree.attach`. The printers of TypeScript then print it, as in Prettier. `Options.language` says which kind it is:
+
+| Language | For | What is different from TypeScript |
+|---|---|---|
+| `Json` | Every other `.json`, such as `tsconfig.json`, `bloodmoon.json` and `*.project.json` | Double quotes around every string and name, no comma after the last, a value stays on the line of its name |
+| `JsonStringify` | `package.json`, `package-lock.json`, `composer.json` | A printer of its own, `Printer.plain_json`: one thing to a line, numbers as they are. A comment is an error |
+| `Jsonc`, `Json5` | A `.json` for which the config file has this `parser` | `Jsonc`: the commas of `trailingComma`. `Json5`: also the quotes of TypeScript |
+
+- Pragmas do not count in `Json`. In `JsonStringify` none is put in.
+- Beside what is no JSON for Prettier either, templates are refused. In `JsonStringify` so are holes in arrays and
+  a `+` before a number: Prettier drops them, and the file would say something else.
+- Without a `parser` the name decides. `.jsonc`, `.json5` and names without an ending, such as `.prettierrc`, are not
+  formatted.
+
 ## Which files, with which options
 
 `bloodmoon fmt [--check] [FILE|DIR|GLOB...]` takes what Prettier's own command would take, those of
-`.ts` and `.tsx`: the current folder when nothing is named, without `node_modules`, `.git` and what
+`.ts`, `.tsx` and `.json`: the current folder when nothing is named, without `node_modules`, `.git` and what
 `.gitignore` and `.prettierignore` of the current folder leave out. Files in other languages, also
 `.mts`, `.cts` and `.js`, are passed over.
 
@@ -62,7 +79,9 @@ Some files that Prettier formats are an error with a place here, and stay as the
   key, then `.prettierrc` (JSON or YAML), `.json`, `.yml`, `.yaml`, `.json5`. Its `overrides` that fit
   come on top. `.editorconfig` stands behind all of it.
 - Refused, with the name of the file, and then nothing at all is written: config files that are code
-  or TOML, a config from a package, `plugins`, a `parser` other than `typescript`, a wrong value. An
+  or TOML, a config from a package, `plugins`, a `parser` other than `typescript`, a wrong value. For
+  a `.json`, `plugins` and an unknown `parser` are only a warning. A config file that
+  cannot be used and counts for `.json` files alone is a warning too, and those files stay as they are. An
   unknown option is only a warning, and one for another language says nothing.
 - `yaml.blood` reads what config files hold: maps, lists, both also in brackets, texts on one line,
   comments. Anchors, tags, texts over several lines and the like are an error with a place. So are
@@ -102,6 +121,8 @@ blood test -k format
 
 Without a path both take the fixtures of `tests/fixtures/` and the benchmark game. Prettier's own tests are in
 `tests/reference/prettier/prettier/tests/format/`. `BLOODMOON` names another program than `./bloodmoon.exe`.
+
+For a `.json` Prettier chooses its parser by the name of the file.
 
 `tests/fixtures/format/NAME.ts` with `NAME.ts.txt` is what `blood test` compares; a first line
 `// with: semi=false,tabWidth=4` gives options. After a refresh, read the diff.

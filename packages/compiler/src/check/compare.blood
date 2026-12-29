@@ -312,6 +312,9 @@ priv fn Checker.object_place(c: Checker, a: syntax.Ast, id: u32) -> Option<(u64,
         .Mapped { node, .. } => c.place_of(a, node)
         .Object(at) => {
             let s: view Shape = c.t.shapes[at]
+            // `getInstantiationExpressionType` gives what `f<T>` makes of a member the declarations of that member, wherever its signatures
+            // are from, and `CompareTypes` goes by those before it asks where `f<T>` is written.
+            if s.decl == 0 && c.ops.applied_at.lookup(id) is .Some(from) { return c.object_place(a, from.1) }
             let node = if s.decl != 0 { s.decl } else if s.calls.len() > 0 { c.t.sigs[s.calls[0]].node } else if s.news.len() > 0 { c.t.sigs[s.news[0]].node } else { 0 }
             if node == 0 { .None } else { c.place_of(a, node) }
         }
@@ -492,8 +495,11 @@ priv fn Checker.compare_objects(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o
         if by != .Equal { return by }
     }
     if one is .Object(at) && other is .Object(from) && c.t.shapes[at].decl == 0 && c.t.shapes[from].decl == 0 {
-        // `f<string>` without a call goes by where it is written.
-        if c.ops.applied_at.lookup(x) is .Some(p) && c.ops.applied_at.lookup(y) is .Some(q) { return o.compare_places(c.place_of(a, p), c.place_of(a, q)) }
+        // Two that `f<T>` made of members with one declaration: by where it is written, then by what was put in around it.
+        if c.ops.applied_at.lookup(x) is .Some(p) && c.ops.applied_at.lookup(y) is .Some(q) {
+            let by = o.compare_places(c.place_of(a, p.0), c.place_of(a, q.0))
+            return if by == .Equal { c.sort_puts(a, p.0, c.put_into(x), c.put_into(y), mut o) } else { by }
+        }
         let left = if c.t.shapes[at].calls.len() > 0 { c.t.shapes[at].calls.clone() } else { c.t.shapes[at].news.clone() }
         let right = if c.t.shapes[from].calls.len() > 0 { c.t.shapes[from].calls.clone() } else { c.t.shapes[from].news.clone() }
         if left.len() > 0 && right.len() > 0 {
@@ -630,19 +636,10 @@ priv fn Checker.outermost_first(c: Checker, a: syntax.Ast, node: u32, args: Vec<
     [args[i] for i in in_places(keys)]
 }
 
-/// The delayed reference that `id` is, or that turned out to be `id`.
+/// The delayed reference that `id` is.
 priv fn Checker.delayed_as(c: Checker, a: syntax.Ast, id: u32) -> Option<(u32, Vec<u32>)> {
-    if c.t.delayed.lookup(id) is .Some(held) { return .Some((held.0, c.outermost_first(a, held.0, held.1))) }
-    let .Some(held) = c.ops.came_from.lookup(id) else { return .None }
+    let .Some(held) = c.t.delayed.lookup(id) else { return .None }
     .Some((held.0, c.outermost_first(a, held.0, held.1)))
-}
-
-/// Notes that `made` is `id` with `args` for `params`: what a delayed reference turned out to be stays that.
-pub fn Checker.came_along(mut c: Checker, a: syntax.Ast, id: u32, made: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
-    let .Some(held) = c.ops.came_from.lookup(id) else { return made }
-    if made == id || c.t.delayed.contains(made) || c.ops.came_from.contains(made) { return made }
-    c.ops.came_from.insert(made, (held.0, c.subst_all(a, held.1, params, args)))
-    made
 }
 
 /// Arrays and tuples written in an alias that leads back to itself go by where they are written, before all others.

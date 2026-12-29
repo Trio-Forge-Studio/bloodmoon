@@ -55,7 +55,7 @@ export type Behavior = {
 }
 
 -- parts: classes, members(class, name), clock, is_deferred(), warn(text), tagged(object, tag, is_in, is_quiet?),
--- text_at(source) and find_id(id) for what the values of a tree point at
+-- text_at(source) and find_id(id) for what the values of a tree point at, is_empty(class), by_side(text)
 return function(parts: any)
 	local classes, members, clock = parts.classes, parts.members, parts.clock
 	local instances = {}
@@ -359,10 +359,7 @@ return function(parts: any)
 	end
 
 	local function changed(object: any, name: string)
-		local signals = state_of(object).property_signals
-		if signals[name] then
-			signal.fire(signals[name])
-		end
+		-- `Changed` comes first, whoever was connected first: seen in Studio 0.751, at once and deferred.
 		if is_value(state_of(object)) then
 			-- The values tell what they are now, and only that.
 			if name == "Value" then
@@ -370,6 +367,10 @@ return function(parts: any)
 			end
 		else
 			fire(object, "Changed", name)
+		end
+		local own_signal = state_of(object).property_signals[name]
+		if own_signal then
+			signal.fire(own_signal)
 		end
 	end
 
@@ -379,6 +380,8 @@ return function(parts: any)
 		if not classes.class(state.class) then
 			-- Do not say that Roblox lacks it when we only do not know.
 			text ..= `\nbloodmoon test does not know the class {state.class}. Mock it, or run this spec in Roblox.`
+		elseif parts.is_empty(state.class) then
+			text = parts.by_side(text)
 		end
 		-- No place in front, as in all that Roblox's engine throws and not Luau.
 		error(text, 0)
@@ -809,7 +812,11 @@ return function(parts: any)
 		end
 		state.waiters = state.waiters or {}
 		table.insert(state.waiters, waiter)
-		clock.sleeps(label)
+		clock.sleeps(
+			if parts.is_empty(state.class)
+				then `{label} (empty, as this spec runs as a player: \`// @test-side both\` brings its content back)`
+				else label
+		)
 		return coroutine.yield()
 	end
 
@@ -1240,9 +1247,15 @@ return function(parts: any)
 		own(state_of(object), "values")[name] = value
 	end
 
-	function instances.listeners(found: any): number
-		local functions, threads = signal.count(found)
+	-- `hears` says of an owner whether it counts.
+	function instances.listeners(found: any, hears: ((any) -> boolean)?): number
+		local functions, threads = signal.count(found, hears)
 		return functions + threads
+	end
+
+	-- Fires only for the owners that `hears` takes.
+	function instances.fire_for(found: any, hears: (any) -> boolean, ...: any)
+		signal.fire_for(found, hears, ...)
 	end
 
 	instances.changed = changed

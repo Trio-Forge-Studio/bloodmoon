@@ -261,4 +261,101 @@ function TS.generator(callback)
 	}
 end
 
+-- How many entries are put in order one by one, before they are merged.
+local SORT_RUN = 8
+
+-- Sorts `list` by `less(a, b)`, which says whether `a` comes before `b`, and gives it back. Entries of which neither
+-- comes before the other keep their order, as in JavaScript: it is only asked whether the right one comes before the
+-- left one. The list is written at the end, so an error in `less` leaves it as it was.
+function TS.sort(list, less)
+	if less == nil then
+		table.sort(list)
+		return list
+	end
+
+	local count = #list
+	if count < 2 then
+		return list
+	elseif count == 2 then
+		local first, second = list[1], list[2]
+		if less(second, first) then
+			first, second = second, first
+		end
+		list[1], list[2] = first, second
+		return list
+	elseif count == 3 then
+		local first, second, third = list[1], list[2], list[3]
+		if less(second, first) then
+			first, second = second, first
+		end
+		if less(third, second) then
+			if less(third, first) then
+				first, second, third = third, first, second
+			else
+				second, third = third, second
+			end
+		end
+		list[1], list[2], list[3] = first, second, third
+		return list
+	end
+
+	local from = table.move(list, 1, count, 1, table.create(count))
+	for low = 1, count, SORT_RUN do
+		for i = low + 1, math.min(low + SORT_RUN - 1, count) do
+			local value = from[i]
+			local at = i - 1
+			while at >= low and less(value, from[at]) do
+				from[at + 1] = from[at]
+				at -= 1
+			end
+			from[at + 1] = value
+		end
+	end
+
+	local to = if count > SORT_RUN then table.create(count) else from
+	local width = SORT_RUN
+	while width < count do
+		for low = 1, count, width * 2 do
+			local left = low
+			local mid = low + width
+			local right = mid
+			local high = math.min(mid + width - 1, count)
+
+			-- Nothing is on the right, or the halves are in order already.
+			if mid > count or not less(from[mid], from[mid - 1]) then
+				table.move(from, low, high, low, to)
+				continue
+			end
+
+			local at = low
+			local x, y = from[left], from[right]
+			while true do
+				if less(y, x) then
+					to[at] = y
+					at += 1
+					right += 1
+					if right > high then
+						table.move(from, left, mid - 1, at, to)
+						break
+					end
+					y = from[right]
+				else
+					to[at] = x
+					at += 1
+					left += 1
+					if left >= mid then
+						table.move(from, right, high, at, to)
+						break
+					end
+					x = from[left]
+				end
+			end
+		end
+		from, to = to, from
+		width *= 2
+	end
+
+	return table.move(from, 1, count, 1, list)
+end
+
 return TS

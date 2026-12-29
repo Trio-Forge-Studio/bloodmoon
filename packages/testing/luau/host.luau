@@ -5,7 +5,8 @@
 --
 -- The job: { tree = the file with the instances of the game, as `packages/testing/src/tree.blood` writes it, specs = { Luau files },
 -- name = text a test's name must have?, seconds = how long a test may take?, pause = how many real seconds may pass
--- without a wait?, coverage = { the Luau files whose lines are counted }? }. For each spec it tells lines of JSON: one per
+-- without a wait?, sides = { [a Luau file] = { side = "server" or "client", service = where its file is in the game, is_asked =
+-- whether its first lines say so } } for the specs that do not run as both, coverage = { the Luau files whose lines are counted }? }. For each spec it tells lines of JSON: one per
 -- test, then one for the file. At the end comes one for each file of `coverage`, with how often its lines ran. The Luau of
 -- the program under test is only loaded here, never changed.
 local failure = require("./failure")
@@ -85,12 +86,22 @@ end
 -- What the spec that runs has loaded of them: Luau keeps the counts with the function.
 local counted: { { run: any, source: Source } } = {}
 
+-- Why a spec runs as one side, and what to do when it should not.
+local function note_of(given: any): string
+	local who = if given.side == "client" then "a player" else "the server"
+	return if given.is_asked
+		then `This spec runs as {who}, as \`// @test-side {given.side}\` in its first lines asks. For a test of both sides, write \`both\` there.`
+		else `This spec runs as {who}, as its file ends up in {given.service}. If it tests both sides, write \`// @test-side both\` in its first line.`
+end
+
 local function place_of(path: string): spec.Place
 	local output: { any } = {}
+	local given = job.sides and job.sides[path]
 	local world = make_world({
-		-- As a place that is open in Studio and does not play, which is where most specs run: both sides at once.
-		is_server = true,
-		is_client = true,
+		-- Both sides at once is as a place that is open in Studio and does not play.
+		is_server = not given or given.side == "server",
+		is_client = not given or given.side == "client",
+		spec = given and { note = note_of(given), stands_in = given.service },
 		now = os.time,
 		print = function(kind: string, text: string)
 			table.insert(output, { kind = kind, text = text })
@@ -142,6 +153,7 @@ local function place_of(path: string): spec.Place
 			return how
 		end,
 		waiting = world.waiting,
+		visits = world.visits,
 		say = function(event: any)
 			machine.tell(json.encode(event) .. "\n")
 		end,

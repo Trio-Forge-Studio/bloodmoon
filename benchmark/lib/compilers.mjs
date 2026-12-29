@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { BENCH, addStack, stackDir } from "./assemble.mjs";
+import { ownFiles } from "./own.mjs";
 
 export const TOOLS = path.join(BENCH, "tools");
 const REPO = path.resolve(BENCH, "..");
@@ -67,6 +68,13 @@ function inOrderOfSeven(stock) {
 export const BLOODMOON_EXE = path.join(TOOLS, "bloodmoon");
 const BLOODMOON_STAMP = path.join(TOOLS, "bloodmoon.json");
 
+const stampOf = file => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {});
+/** What a program with this stamp writes otherwise than roblox-ts on purpose: that of its commit, or of this checkout when nothing says which. */
+const ownBy = stamp => variant => {
+	const { commit = "", dirty } = stamp();
+	return ownFiles(variant, /^[0-9a-f]{7,40}$/.test(commit) && !dirty ? commit : undefined);
+};
+
 const DEV = stockRobloxTs({ id: "roblox-ts-dev", label: "roblox-ts 3.0.0-dev-d850993", stack: "ts5-dev", variants: ["plain", "flamework-v1"] });
 
 export const COMPILERS = [
@@ -83,6 +91,7 @@ export const COMPILERS = [
 		stack: "ts5-dev",
 		variants: ["plain", "flamework-v1"],
 		reference: "roblox-ts-seven",
+		own: ownBy(() => stampOf(BLOODMOON_STAMP)),
 		// Builds this checkout, and writes down what it was built from next to the binary.
 		install() {
 			if (fs.existsSync(BLOODMOON_STAMP) && !process.env.BENCH_REBUILD_BLOODMOON) return;
@@ -136,6 +145,7 @@ export const COMPILERS = [
 			...bloodmoon,
 			id: "bloodmoon-alt",
 			label: process.env.BLOODMOON_ALT_LABEL ?? "Bloodmoon (BLOODMOON_ALT)",
+			own: ownBy(() => stampOf(`${alt}.json`)),
 			install() {
 				if (!fs.existsSync(alt)) throw new Error(`BLOODMOON_ALT: no file ${alt}`);
 			},
@@ -144,16 +154,18 @@ export const COMPILERS = [
 			watch: dir => ({ file: alt, args: ["-w", "-p", dir] }),
 		});
 	}
-	// BLOODMOON_ALSO: any number of Bloodmoon binaries in the same turns (against.mjs), as JSON: [{ "id", "label", "file", "args", "reference" }]. `args` are
+	// BLOODMOON_ALSO: any number of Bloodmoon binaries in the same turns (against.mjs), as JSON: [{ "id", "label", "file", "args", "reference", "commit" }]. `args` are
 	// further options, such as ["--cores", "1"]. The same file may be there twice, which shows what the machine makes up.
 	// `reference` is "roblox-ts-dev" for one from before 0.1.0-alpha.10, which had the order of types of 5.9.3.
-	for (const { id, label, file, args = [], reference = bloodmoon.reference } of JSON.parse(process.env.BLOODMOON_ALSO ?? "[]")) {
+	// `commit` is what it was built from, when FILE.json beside it does not say so and it is not this checkout.
+	for (const { id, label, file, args = [], reference = bloodmoon.reference, commit } of JSON.parse(process.env.BLOODMOON_ALSO ?? "[]")) {
 		if (COMPILERS.some(c => c.id === id)) throw new Error(`BLOODMOON_ALSO: ${id} is there already`);
 		COMPILERS.push({
 			...bloodmoon,
 			id,
 			label,
 			reference,
+			own: ownBy(() => (commit ? { commit } : stampOf(`${file}.json`))),
 			install() {},
 			version: () => ({ label, ...(args.length > 0 && { args: args.join(" ") }) }),
 			build: dir => ({ file, args: [...args, "-p", dir] }),
@@ -166,18 +178,18 @@ export const byId = id => COMPILERS.find(c => c.id === id);
 
 /**
  * Adds the compilers of a file. It is a JavaScript module whose default export is a function: it is given
- * `{ stockRobloxTs, run }` of this file and returns
+ * `{ stockRobloxTs, run, ownFiles }` of this file and returns
  *
  * - `compilers`: entries as those of `COMPILERS`. `id` and `label`; `stack`, the packages it compiles against; `variants`, those it can
  *   build; `reference`, the id of the compiler whose Luau it must match; `divergences`, how that Luau may differ (lib/divergences.mjs);
  *   `install()`; `version()`, an object for the report; `build(dir)` and, when it has a watch mode, `watch(dir)`: `{ file, args }`.
- *   `scenarios` when it is timed in some only.
+ *   `scenarios` when it is timed in some only; `own(variant)`, the files that it writes otherwise on purpose (lib/own.mjs).
  * - `stacks`, when it needs others than those of `stacks/`: by name, `{ dir, tsconfig }`. `dir` holds a package.json and its lockfile, and
  *   `tsconfig` the compiler options that differ.
  * - `beside`: `{ plain: ID, flamework: ID }`, what against.mjs builds in turns with the programs it is given.
  */
 export async function addCompilers(file) {
-	const made = (await import(pathToFileURL(path.resolve(file)).href)).default({ stockRobloxTs, run });
+	const made = (await import(pathToFileURL(path.resolve(file)).href)).default({ stockRobloxTs, run, ownFiles });
 	for (const [name, stack] of Object.entries(made.stacks ?? {})) addStack(name, stack);
 	for (const c of made.compilers) {
 		if (byId(c.id)) throw new Error(`${file}: ${c.id} is there already`);

@@ -9,13 +9,14 @@ pub fn ends_final(body: Vec<luau.Stmt>) -> bool { body.any { s => is_final(s) } 
 /// Lowers the statements of `parent`, with the comments around them.
 pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>) -> Vec<luau.Stmt> {
     let out: Vec<luau.Stmt> = Vec.with_capacity(ids.len())
-    let file = a.file_of(parent)
-    for id in ids {
+    let ordered = l.with_functions_first(a, parent, ids)
+    // How many comments of the first statement stay at the top of the file.
+    let on_top = l.directives_first(a, parent, ids, ordered)
+    if on_top > 0 { l.push_comments(a, mut out, ids[0], 0, on_top) }
+    for id in ordered {
         let before: Vec<luau.Stmt> = []
         let done = l.statement(a, mut before, id)
-        if !l.place.no_comments && !(l.place.cuts_exports && a.loses_comments(id, l.place.strips)) {
-            for text in syntax.leading_comments(a.files[file].text, a.nodes[id].full) { out.push(.Comment(comment_text(if l.place.is_printed { printed_comment(a, id, false, text) } else { text }))) }
-        }
+        l.push_comments(a, mut out, id, if id == ids[0] { on_top } else { 0 }, std.u64.MAX)
         if !l.place.marks.is_empty() { out.push(l.line_mark(a, id)) }
         l.push_hoists(mut out, id)
         out.append_move(move before)
@@ -30,6 +31,16 @@ pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>)
         last_comments(a, parent, l.place, mut out)
     }
     out
+}
+
+/// Adds the comments before the statement `id`, from number `from` up to `to`.
+priv fn Lower.push_comments(l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, from: u64, to: u64) {
+    if l.place.no_comments || (l.place.cuts_exports && a.loses_comments(id, l.place.strips)) { return }
+    let i: u64 = 0
+    for text in syntax.leading_comments(a.files[a.file_of(id)].text, a.nodes[id].full) {
+        if i >= from && i < to { out.push(.Comment(comment_text(if l.place.is_printed { printed_comment(a, id, false, text) } else { text }))) }
+        i += 1
+    }
 }
 
 /// Adds the comments before the last token of `id`. Flamework makes a new list of the statements of a
@@ -86,10 +97,11 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
             l.check_name(a, name)
             let code: Vec<luau.Stmt> = []
             let head = l.params(a, id, mut code)
+            let opening = code.len()
             if a.nodes[body].data is .Block(stmts) { code.append_move(l.statements(a, body, stmts)) }
             let is_local = !l.hoisted.contains(l.c.b.of[name])
             if mods.is_async || mods.is_gen {
-                done.push(l.wrapped_statement(a, id, l.declared(a, name), is_local, move head, move code))
+                done.push(l.wrapped_statement(a, id, l.declared(a, name), is_local, move head, opening, move code))
                 return done
             }
             l.calls_of_sym.insert(l.c.b.of[name], l.calls_body(head.0, code))
@@ -99,9 +111,10 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
         .Func { name: .None, kind: .Decl, body: .Some(body), mods, .. } => {
             let code: Vec<luau.Stmt> = []
             let head = l.params(a, id, mut code)
+            let opening = code.len()
             if a.nodes[body].data is .Block(stmts) { code.append_move(l.statements(a, body, stmts)) }
             if mods.is_async || mods.is_gen {
-                done.push(l.wrapped_statement(a, id, luau.name("default"), true, move head, move code))
+                done.push(l.wrapped_statement(a, id, luau.name("default"), true, move head, opening, move code))
                 return done
             }
             done.push(.Func { name: luau.name("default"), method: .None, is_local: true, params: head.0.clone(), varargs: head.1, body: move code })
@@ -202,7 +215,7 @@ pub fn Lower.hoist_head(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
 /// Has `push_hoists` declare `sym` for the node `at`.
 pub fn Lower.hoist_at(mut l: Lower, at: u32, sym: u32) {
     let names = l.hoists.lookup(at) ?? []
-    names.push(l.c.b.syms[sym].name.clone())
+    names.push(l.apart.lookup(sym) ?? l.c.b.syms[sym].name.clone())
     l.hoists.insert(at, move names)
 }
 

@@ -115,9 +115,11 @@ instances it makes, names and nests. Two things came of it:
 
 ## One side or both
 
-A world is a server, a client, or both (`is_server`, `is_client`). Both is what a place open in Studio without playing is, where
-the specs of the public projects run: `IsServer()` and `IsClient()` are both true, `IsRunning()` false, and a remote reaches its own
-computer. **It should be the default for specs.** On one side alone the other half of a remote raises in Roblox's words, `FireServer`
+A world is a server, a client, or both (`is_server`, `is_client`). A spec of one side has a world with `spec` as well: remotes go both
+ways, it runs in Studio, a client's `ServerStorage` and `ServerScriptService` are empty, and errors that come from the side say why.
+
+Both is what a place open in Studio without playing is, where the specs of the public projects run: `IsServer()` and `IsClient()` are both true, `IsRunning()` false, and a remote reaches its own
+computer. It is the default for a spec that everybody can load. In a world of one side without `spec`, the other half of a remote raises in Roblox's words, `FireServer`
 goes nowhere, and `InvokeServer` waits for ever, which the runner names. What a remote brings before anybody listens is kept for the first.
 
 Where the world is both, its client is the first player in `Players`. `FireServer` and `InvokeServer` bring `Player1` when nobody is there, as a server
@@ -194,6 +196,12 @@ With all of the database (505 KB) the last two do not change, and loading takes 
 - A humanoid dies in the physics after its health is 0, once, if its model is in Workspace and has a `HumanoidRootPart`. That was
   asked in Play mode. In an open place that does not play there are no physics, so there it most likely lives on (not asked); here it dies.
 - One who leaves loses the character first; then `PlayerRemoving` fires, and `Character` is nil already.
+- `roblox/visits.luau` lets a test add players, `roblox/character.luau` makes what they get. Each thread and each connection knows the
+  player at whose computer it runs (`clock.player()`), beside the test that has started it: `asPlayer` sets it, what is started
+  inside takes it over, and a callback of a remote runs where it was set. Once the player has left, none of it runs again.
+- What the world's own side listens to of a client's is what comes to the first player, as before.
+- Not compared with Studio yet: when the character comes, the size of its parts, that it stands 3 studs above the first
+  `SpawnLocation`, and that it comes back `RespawnTime` after a death.
 
 **Cannot be done:** `-0` in a Vector3, see "Vector3"; `Vector2.zero < 1` says "table < number", as Luau looks at the types first.
 

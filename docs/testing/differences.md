@@ -24,6 +24,19 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
 - `FireServer` and `InvokeServer` come from a player, as in a game: the first in `Players`, or `Player1`, who then joins.
   `Players.LocalPlayer` stays `nil`. In Studio, a place that is not playing has no player to give.
 
+- A spec runs as the server, as a player or as both, by its place in the game or by `// @test-side` (`packages/rojo/src/paths/sides.blood`).
+  Both is a state that no running game has: shared code finds data stores and `RenderStepped` in one spec.
+- Remotes go both ways for a spec of one side too, as its test plays the other: `FireServer` does not raise on the server.
+- A player finds `ServerStorage` and `ServerScriptService` empty, as in a game, but for the one that the spec itself stands in.
+  Then it sees all that is in there, or it could not be loaded.
+- A spec of one side sees `IsStudio()` and `IsRunning()` true, as in Play mode. As both, `IsRunning()` is false.
+
+- `addPlayer` gives the character at once, after `PlayerAdded`. In a game it takes a while, so code that connects
+  `CharacterAdded` too late is not found out. The character has the names of the parts of R15, but no joints, no looks and no `ForceField`.
+- All players of a test share one tree with the server. Nothing has to be sent to them first, no part streams in or out, and a
+  player's code finds what is in `ServerStorage`. In a spec that itself runs as a player, that is empty.
+- A module is loaded once for all players, by whom asks first.
+
 ## Fails here, can pass on Roblox
 
 - An error in a thread that nobody waits for (`task.spawn`, a connection to a signal) fails the test that runs at that
@@ -72,7 +85,8 @@ on Roblox. Its test fails with the line, and the others go on.
 ## In Roblox Studio
 
 - Time is real, and so is physics: on a busy computer it can lag behind. Wait for what should happen, not for a number of seconds.
-- `RunService:IsClient()` is false: a spec runs on the server, also in Play mode.
+- `RunService:IsClient()` is false: a spec runs on the server, also in Play mode, and also one that is a player's here. The
+  command says so for each.
 - A test that nothing can wake any more fails at its timeout, as nobody can know it before.
 - Modules run through `loadstring`, so `--!native` has no effect.
 - The place is what `bloodmoon pack` makes of the project: a property that only `serve` sets, such as the `CameraOffset` of a `Humanoid`, is not set. One that

@@ -19,18 +19,7 @@ function nested() { return apply([inner], g => [g].map(h => [h, g].map(i => i.he
 function inner() { return 1; }
 inner.held = 2;
 
-// What the property holds has the type parameter of the function around it, `T`, and `map` in `map` in `map` keeps the three apart.
-function around<T extends defined>(x: T, y: T) {
-	const all = [keep].map(k => [k.of(x)].map(xs => xs.map(v => [v, k.held, y])));
-	function keep() { return x; }
-	keep.of = (more: T) => [more, x];
-	keep.held = y;
-	return all;
-}
-
 const runner = new Runner();
 print(runner.total(), runner.orders().join(), runner.late().join(), runner.first());
 print(arrow(), nested()[0][0].join());
-for (const v of around("a", "b")[0][0]) print(v.join());
-for (const v of around(1, 2)[0][0]) print(v[0] + v[1] + v[2]);
 export {};

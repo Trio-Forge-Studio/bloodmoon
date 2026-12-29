@@ -1,0 +1,55 @@
+namespace lower
+
+// Where `list.indexOf(value, start)` and `list.includes(value, start)` begin. `table.find` stops the game at a place before the
+// first, so what JavaScript makes of such a start is worked out here: one below 0 counts from the end, and `NaN` and nothing are 0.
+
+/// More elements than a list can have. `table.find` takes a larger number for another one.
+const ENDLESS: f64 = 2147483647.0
+
+/// The place in `list` at which a search with these `args` begins, or nothing when that is the first.
+pub fn Lower.search_from(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, list: luau.Expr, args: Vec<luau.Expr>) -> Option<luau.Expr> {
+    if args.len() < 2 || args[1] is .Nil { return .None }
+    let count = luau.unary("#", list.clone())
+    let node = start_of(a, id)
+    let written = luau.literal_value(args[1])
+    if node is .Some(at) && written is .None { written = number_in(a, at) }
+    if written is .Some(n) {
+        if n >= ENDLESS { return .Some(luau.offset(count, 1)) }
+        if n >= 0.0 { return .Some(luau.offset(args[1], 1)) }
+        if n > -1.0 || n <= 0.0 - ENDLESS { return .None }
+        return .Some(luau.lib_call("math", "max", [luau.number(1), luau.offset(count, n.to_i64() + 1)]))
+    }
+    let start = args[1].clone()
+    let worked_out = true
+    if node is .Some(at) { worked_out = a.nodes[a.skip_down(at)].data is .Unary { .. } | .Binary { .. } | .Cond { .. } }
+    if !(node is .Some(at) && !l.maybe(l.type_of(a, at), .Undefined)) {
+        worked_out = true
+        start = luau.binary(move start, "or", luau.number(0))
+    }
+    if worked_out { start = l.keep(mut out, move start, "start") }
+    // `math.max` last, and 0 first in it: so it gives 0 for `NaN`.
+    let from_end = luau.binary(count.clone(), "+", luau.lib_call("math", "ceil", [start.clone()]))
+    let from_start = luau.lib_call("math", "min", [start.clone(), move count])
+    let is_from_end = luau.binary(move start, "<=", luau.number(-1))
+    let from: luau.Expr = .If { cond: Box.new(move is_from_end), yes: Box.new(move from_end), no: Box.new(move from_start) }
+    .Some(luau.offset(luau.lib_call("math", "max", [luau.number(0), move from]), 1))
+}
+
+/// The second argument of the call `id`, when it is written as one.
+priv fn start_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Call { args, .. } = a.nodes[id].data else { return .None }
+    if args.len() < 2 || a.nodes[args[0]].data is .Spread(_) || a.nodes[args[1]].data is .Spread(_) { return .None }
+    .Some(args[1])
+}
+
+/// The number that is written at `id`, such as `-1`.
+priv fn number_in(a: syntax.Ast, id: u32) -> Option<f64> {
+    match a.nodes[a.skip_down(id)].data {
+        .Num(text) => syntax.number_value(text)
+        .Unary { op: .Minus, expr } => {
+            let .Some(n) = number_in(a, expr) else { return .None }
+            .Some(0.0 - n)
+        }
+        _ => .None
+    }
+}

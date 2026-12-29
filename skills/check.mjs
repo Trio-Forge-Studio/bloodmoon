@@ -10,6 +10,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 const program = path.resolve(process.argv[2] ?? "bloodmoon");
+const repo = path.join(import.meta.dirname, "..");
 const skill = fs.readFileSync(path.join(import.meta.dirname, "bloodmoon/SKILL.md"), "utf8");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-skill-"));
 
@@ -90,6 +91,11 @@ try {
 	write("error.txt", "ReplicatedStorage.TS.moon:4: attempt to index nil with 'Anchored'\n");
 	const npm = shell("npm install --silent --no-audit --no-fund --ignore-scripts");
 	assert.equal(npm.status, 0, npm.said);
+	// `bloodmoon` itself, whose version need not be on npm yet: its declarations, as release/npm/pack.mjs packs them.
+	const version = /^ {4}version: "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo, "apps/bloodmoon/package.blood"), "utf8"))[1];
+	write("node_modules/bloodmoon/package.json", JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(repo, "release/npm/bloodmoon/package.json"), "utf8")), version }));
+	const library = path.join(repo, "packages/library/modules");
+	for (const f of fs.readdirSync(library, { recursive: true })) if (f.endsWith(".d.ts")) write(path.join("node_modules/bloodmoon", f), fs.readFileSync(path.join(library, f)));
 
 	// The examples.
 	let examples = 0;

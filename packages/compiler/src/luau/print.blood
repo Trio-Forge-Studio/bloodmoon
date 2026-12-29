@@ -398,10 +398,11 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
                 match part {
                     .Text(text) => p.interp_text(text)
                     .Value(expr) => {
-                        let table = expr is .Array(_) | .Table(_) | .Set(_)
-                        p.out.push(if table { "{(" } else { "{" })
+                        // Luau reads no two braces in a row.
+                        let apart = begins_with_brace(expr)
+                        p.out.push(if apart { "{(" } else { "{" })
                         p.expr(expr)
-                        p.out.push(if table { ")}" } else { "}" })
+                        p.out.push(if apart { ")}" } else { "}" })
                     }
                 }
             }
@@ -545,6 +546,15 @@ priv fn Printer.escaped(mut p: Printer, text: str, quote: str) {
     p.out.push(quote)
 }
 
+/// Whether the first thing in `e` is a table. What is called or indexed has parentheses then.
+priv fn begins_with_brace(e: Expr) -> bool {
+    match e {
+        .Array(_) | .Table(_) | .Set(_) => true
+        .Bin { left, .. } => begins_with_brace(left.view())
+        _ => false
+    }
+}
+
 /// Escapes braces and line breaks. What is escaped already stays, as do the braces of `\u{...}`.
 priv fn Printer.interp_text(mut p: Printer, text: str) {
     let i: u64 = 0
@@ -591,6 +601,13 @@ test "temporaries avoid the names around them" {
         .Local { names: [.Temp { id: 3, name: "" }], values: [] }
     ]
     assert print(body) == "local _v_1 = 1\nlocal _v\ndo\n\tlocal _v_2 = _v_1\nend\nlocal _\n"
+}
+
+test "a value in a text does not begin with a brace" {
+    let made: Expr = .Array([])
+    assert one(.Interp([.Value(made.clone())])) == "return `{({})}`\n"
+    assert one(.Interp([.Value(binary(move made, "~=", .Nil))])) == "return `{({} ~= nil)}`\n"
+    assert one(.Interp([.Value(binary(name("a"), "~=", .Nil))])) == "return `{a ~= nil}`\n"
 }
 
 test "strings choose their quotes" {

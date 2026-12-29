@@ -1,0 +1,32 @@
+namespace check
+
+/// What `needs_some` says of `Asked` in `text`, and whether that is what the whole list says.
+priv fn glance(text: str) -> (Option<bool>, bool) fails { syntax.Syntax } {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", "$text\ndeclare let it: Asked;\n")?
+    let c = start(a)
+    let ty = c.symbol_type(a, c.b.files[0].values.lookup("it") ?? NO_SYM)
+    let out = c.needs_some(a, ty)
+    let names = c.prop_names(a, ty)
+    let whole: Option<bool> = if names.len() == 0 { .None } else { .Some(names.any({ p => !p.opt })) }
+    // And once more, where the list is there already.
+    (out, out == whole && c.needs_some(a, ty) == whole)
+}
+
+test "whether a type has a property, and one that must be there, is what its whole list says" {
+    assert glance("type Asked = { a?: 1; b?: 2 };")? == (.Some(false), true)
+    assert glance("type Asked = { a?: 1; b: 2 };")? == (.Some(true), true)
+    assert glance("type Asked = {};")? == (.None, true)
+    assert glance("type Asked = { (): 1 };")? == (.None, true)
+    assert glance("type Asked = () => 1;")? == (.None, true)
+    assert glance("type Asked = { [key: string]: 1 };")? == (.None, true)
+    assert glance("type Of<T> = { a?: T }; type Asked = Of<1>;")? == (.Some(false), true)
+    assert glance("interface Asked { a?: 1 }")? == (.Some(false), true)
+    assert glance("interface Base { b: 2 } interface Asked extends Base { a?: 1 }")? == (.Some(true), true)
+    assert glance("interface Base { b?: 2 } interface Asked extends Base {}")? == (.Some(false), true)
+    assert glance("interface Asked { a?: 1 } interface Asked { b: 1 }")? == (.Some(true), true)
+    assert glance("class Asked { a?: 1 }")? == (.Some(false), true)
+    assert glance("class Base { b = 1 } class Asked extends Base { a?: 1 }")? == (.Some(true), true)
+    assert glance("type Asked = { [K in 'a' | 'b']?: K };")? == (.Some(false), true)
+    assert glance("type Asked = { [K in 'a' | 'b']: K };")? == (.Some(true), true)
+    assert glance("type Asked = { a?: 1 } & { b: 2 };")? == (.Some(true), true)
+}

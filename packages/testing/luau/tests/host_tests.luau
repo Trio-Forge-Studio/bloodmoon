@@ -525,4 +525,82 @@ tests["what is printed can be no text"] = function()
 	help.same(done.a.tests[1].output[1].text, "???\0")
 end
 
+tests["each spec runs as its own side"] = function()
+	local files = {}
+	for _, name in { "both", "server", "client", "asked" } do
+		files[`out/{name}.spec.luau`] = [[return function()
+			it("side", function()
+				local run = game:GetService("RunService")
+				print(run:IsServer(), run:IsClient())
+				game:GetService("DataStoreService"):GetDataStore("a")
+			end)
+		end]]
+	end
+	local done = run(files, { "out/both.spec.luau", "out/server.spec.luau", "out/client.spec.luau", "out/asked.spec.luau" }, {
+		sides = {
+			["/game/out/server.spec.luau"] = { side = "server", service = "ServerStorage", is_asked = false },
+			["/game/out/client.spec.luau"] = { side = "client", service = "StarterPlayer", is_asked = false },
+			["/game/out/asked.spec.luau"] = { side = "client", service = "ReplicatedStorage", is_asked = true },
+		},
+	})
+	for name, sides in { both = "true true", server = "true false", client = "false true", asked = "false true" } do
+		help.same(done[name].tests[1].output[1].text, sides)
+	end
+	help.same(#done.both.tests[1].failures + #done.server.tests[1].failures, 0)
+	local why = "DataStore can't be accessed from client\nThis spec runs as a player, as "
+	help.same(
+		done.client.tests[1].failures[1].message,
+		why .. "its file ends up in StarterPlayer. If it tests both sides, write `// @test-side both` in its first line."
+	)
+	help.same(
+		done.asked.tests[1].failures[1].message,
+		why .. "`// @test-side client` in its first lines asks. For a test of both sides, write `both` there."
+	)
+end
+
+tests["a spec gets players, who leave after each test"] = function()
+	local files = table.clone(JEST)
+	files["include/bloodmoon/testing.luau"] = "error('the file of the game was loaded')"
+	files["out/a.spec.luau"] = TOP
+		.. [[
+local testing = require(game.ReplicatedStorage.include.bloodmoon.testing)
+local Players = game:GetService("Players")
+local function names()
+	local list = {}
+	for _, player in Players:GetPlayers() do
+		table.insert(list, player.Name)
+	end
+	return table.concat(list, " ")
+end
+jest.beforeAll(function()
+	testing.addPlayer("Stays")
+end)
+jest.it("lets one join", function()
+	testing.addPlayer("Anna")
+	print(names())
+end)
+jest.it("begins without them", function()
+	print(names())
+	testing.asPlayer(Players.Stays, function()
+		jest.expect(Players.LocalPlayer.Name).toBe("Somebody")
+	end)
+end)
+jest.it("hears of what goes wrong when they leave", function()
+	Players.PlayerRemoving:Connect(function()
+		task.wait(0.1)
+		error("not saved", 0)
+	end)
+	testing.addPlayer("Bob")
+end)
+return nil]]
+	local done = run(files, { "out/a.spec.luau" }).a
+	help.same(message(done), "none")
+	help.same(done.tests[1].output[1].text, "Stays Anna")
+	help.same(#done.tests[1].failures, 0)
+	help.same(done.tests[2].output[1].text, "Stays")
+	assert(string.find(done.tests[2].failures[1].message, "Somebody", 1, true), done.tests[2].failures[1].message)
+	assert(string.find(done.tests[2].failures[1].trace, "a.spec:%d+"), done.tests[2].failures[1].trace)
+	help.same(done.tests[3].failures[1].message, "not saved")
+end
+
 return tests

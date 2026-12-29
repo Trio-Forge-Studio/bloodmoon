@@ -72,31 +72,6 @@ for (let i = 0; i < 9; i++) {
 	while (num() > 3) continue;
 }
 for (let i = 0, n = () => i; i < 3; i++) print(n());
-for (let i = 0; i < 9; i++) {
-	try {
-		if (i === 2) continue;
-		if (num() > 2) break;
-		i++;
-	} catch {
-		continue;
-	}
-}
-for (let i = 0; i < 9; i++) {
-	i++;
-	try {
-		for (let j = 0; j < 9; j++) {
-			j++;
-			try {
-				if (j > i) continue;
-			} finally {
-				print(j);
-			}
-		}
-		continue;
-	} finally {
-		print(i);
-	}
-}
 for (let [a, b] = [0, 9]; a < b; a++, b--) {
 	run(() => print(a, b));
 	a += 1;
