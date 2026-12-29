@@ -1,7 +1,7 @@
 # The library: design
 
-Status: a design that is being built. `bloodmoon/maths`, `bloodmoon/maths/random`, `is` and the number types work, the rest does
-not yet, and nothing is released. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
+Status: a design that is being built. `bloodmoon/maths`, `bloodmoon/maths/random`, the splines, `is`, the number types and `match` work, the rest does
+not yet. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
 change.
 
 The library comes in the package `bloodmoon`, with the compiler and always of its version. What is useful everywhere comes
@@ -277,7 +277,14 @@ cart.CFrame = spline.cframeAt(track, travelled)
 | `…/spline/hermite` | Yes, with a speed at each | One move from here to there | Next |
 | `…/spline/b-spline` | No, it passes near | Very smooth cameras | Next |
 
-Inside, all of them are the same kind of piece. So a new kind is only a few lines, and all have the same functions:
+Inside, all of them are the same kind of piece. So a new kind is only a few lines, and all have the same functions. The kinds share one Luau
+file, `spline`, which holds only the kinds that a game uses:
+
+```ts
+const drawn = bezier([start, handle, handle, end]);                // 3 more for each further piece
+const block = bezier(sixPoints, { closed: true });                 // the last end is left out, as it is the start
+const road = rounded(corners, { radius: 15 });
+```
 
 | Function | What it gives |
 |---|---|
@@ -285,26 +292,31 @@ Inside, all of them are the same kind of piece. So a new kind is only a few line
 | `cframeAt(studs, roll?)` | Looks ahead and stays level, as `CFrame.lookAt` does |
 | `carriedCFrameAt(studs, roll?)` | Turns with the curve, for loops and vertical stretches, where a level one jumps by up to half a turn |
 | `nearest(point)` | The nearest place on the curve, in studs |
-| `nearestAround(point, studs)` | The same, but only around a known place. For laps: where a track crosses itself, `nearest` jumped to the other branch in 10 of 317 frames, this one never. In very sharp hairpins it lost the car once in 214 |
-| `bank({ speed, most, over })` | How far to lean at each place |
-| `move(points)` | New points in the same curve |
+| `nearestAround(point, studs)` | The same, but only within 20 studs along the curve from a known place. For laps: where a track crosses itself, `nearest` jumped to the other branch in 10 of 317 frames, this one never. In very sharp hairpins it was off in 8 frames of 214, and came back by itself |
+| `bank({ speed, most, over, gravity? })` | How far to lean at each place, with `at(studs)`. It stays as it is when the curve moves |
+| `move(points)` | New points in the same curve, as many as there are |
 
-Past its end an open curve stops, and a closed one goes round. Fewer than two points, or a point that is not a number, is an error at
-the start that names it.
+`roll`, and what `bank` gives, is in radians and leans to the left when above 0, as `CFrame.Angles(0, 0, roll)` does.
+
+Past its end an open curve stops, and a closed one goes round. Too few points, or a point that is not a number, is an error at
+the start that names it: `catmullRom: points[1] is not a place: nan, 0, 4`. Points that repeat the one before are left out, and points that are all
+in one place give a curve of no length, so a rope may hang still.
 
 **How exact:** against a slow and very fine sum, the place was wrong by less than 0.00001 studs on ordinary tracks, and by at most
 0.04 on tracks with hairpins. `nearest` was right for all 600 points we tried on each of three curves, within 0.01 studs.
+On hairpins the lean of `carriedCFrameAt` can be up to 14 degrees off inside a turn, and is right again after it; the direction was at most 0.3
+degrees off there. On ordinary tracks and in a loop the lean was less than 0.1 degrees off.
 
-**What it costs,** in Lune with Luau's own `vector`, which is nearest to Roblox. Making the `CFrame` and setting it on a part come on top, and we could
-not measure them:
+**What it costs,** in Lune with Luau's own `vector`, which is what a `Vector3` is in Roblox. A script in Roblox is interpreted, unless it asks for native
+code. Making the `CFrame` and setting it on a part come on top, and we could not measure them:
 
-| Each frame | Microseconds | Of a frame at 60 a second |
-|---|---|---|
-| 1 follower | 0.8 | 0.005 % |
-| 100 followers | 82 | 0.5 % |
-| 1,000 followers | 837 | 5 % |
-| One `nearest` on 64 pieces | 7 | 0.04 % |
-| A rope of 16 moving points, with lengths and frames | 50 | 0.3 % |
+| Each frame | Microseconds | Of a frame at 60 a second | In native code |
+|---|---|---|---|
+| 1 follower | 1.3 | 0.008 % | 0.35 |
+| 100 followers | 130 | 0.8 % | 35 |
+| 1,000 followers | 1,300 | 8 % | 354 |
+| One `nearest` on 64 pieces | 10 | 0.06 % | 6 |
+| A rope of 16 moving points, with its lengths and 60 places with their direction | 130 | 0.8 % | 30 |
 
 ## `bloodmoon/networking`
 
@@ -475,8 +487,20 @@ local speed = if state == "idle" then 0 elseif state == "walk" then 16 elseif st
 local area = if shape.kind == "circle" then math.pi * shape.r ^ 2 elseif shape.kind == "box" then shape.w * shape.h else error(`match: no case for {shape.kind}`)
 ```
 
-A missing case is a type error, so the editor shows it. `_` gives a default. The `error` at the end stays, for values
-that come from outside.
+A missing case is a type error, so the editor shows it: `Property 'run' is missing`. `_` is for all others, and has to be there when the
+value can be `undefined`, any string or any number. The `error` at the end stays without it, for values that come from outside.
+
+- **Only the case that fits is worked out,** unlike in an object that is made first. So a case can cost something.
+- **A case that is a function is called with the value,** which has the type of that case. Written in place, its body takes the place of the
+  call, also with statements in it. One from elsewhere, or with a `return` in the middle, is really called. To give a function, write `() => f`.
+- **`return` in a case gives its value,** as in any arrow function, and the code after the `match` goes on. `break`, `continue`, `await` and
+  `yield` of the code around it are TypeScript's own errors there. An `async` case gives its promise: `await match(...)`.
+- **Cases are named by strings, numbers, `true` and `false`, and members of an enum,** `[Mode.Fast]: 2`.
+- **The value is worked out once.** With three cases or more, the property that tells objects apart is read once too.
+- **At most 400 cases,** since Luau cannot read an `if` of a thousand. A long list is better looked up in an object.
+- **As a statement,** `match(shape, "kind", { circle: s => { ... }, box: s => { ... } })` becomes an `if` with `elseif`.
+- An error at its place: cases, or the name of the property, that are not written in the call; `match` itself as a value; a case that can be a
+  function or something else; a `LuaTuple` as the result. A value of a type parameter is a type error: give it a type that names the cases.
 
 This comes from the older design of a package named `sugar` (#104), which this one replaces. Its rules now hold for the
 whole library:

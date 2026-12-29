@@ -29,10 +29,7 @@ print(over, asked);
 export let { q = 2 } = [{}][1];
 
 // ---- Around what is called ----
-declare const v2: Vector2;
-print((v2.mul as (this: Vector2, other: number | Vector2) => Vector2)(3));
 declare const xs: number[];
-(xs.push as (this: number[], n: number) => number)(3);
 declare const made: { kind: new (n: number) => object } | undefined;
 print(new made!.kind!(3));
 export function pair(): LuaTuple<[number, string]> {

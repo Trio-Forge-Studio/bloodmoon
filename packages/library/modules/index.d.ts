@@ -1,3 +1,6 @@
+// What comes straight from `bloodmoon`. Only what says `export` is there for a game.
+export {};
+
 // What the types below say to the compiler. No value has it, and to TypeScript two of them are the same: so a
 // `u8` goes where a `number` is asked for, and a `number` where a `u8` is, without a cast.
 declare const kind: unique symbol;
@@ -6,25 +9,25 @@ interface Kind<_Name extends string> {}
 interface Limits<_Low extends number, _High extends number> {}
 interface Most<_Count extends number> {}
 
-/** A whole number from 0 to 255. Packed, it takes 1 byte. Everywhere else it is an ordinary number. */
+/** A whole number from 0 to 255. Everywhere else it is an ordinary number. */
 export type u8 = number & { readonly [kind]?: Kind<"u8"> };
 
-/** A whole number from 0 to 65,535. Packed, it takes 2 bytes. Everywhere else it is an ordinary number. */
+/** A whole number from 0 to 65,535. Everywhere else it is an ordinary number. */
 export type u16 = number & { readonly [kind]?: Kind<"u16"> };
 
-/** A whole number from 0 to 4,294,967,295. Packed, it takes 4 bytes. Everywhere else it is an ordinary number. */
+/** A whole number from 0 to 4,294,967,295. Everywhere else it is an ordinary number. */
 export type u32 = number & { readonly [kind]?: Kind<"u32"> };
 
-/** A whole number from -128 to 127. Packed, it takes 1 byte. Everywhere else it is an ordinary number. */
+/** A whole number from -128 to 127. Everywhere else it is an ordinary number. */
 export type i8 = number & { readonly [kind]?: Kind<"i8"> };
 
-/** A whole number from -32,768 to 32,767. Packed, it takes 2 bytes. Everywhere else it is an ordinary number. */
+/** A whole number from -32,768 to 32,767. Everywhere else it is an ordinary number. */
 export type i16 = number & { readonly [kind]?: Kind<"i16"> };
 
-/** A whole number from -2,147,483,648 to 2,147,483,647. Packed, it takes 4 bytes. Everywhere else it is an ordinary number. */
+/** A whole number from -2,147,483,648 to 2,147,483,647. Everywhere else it is an ordinary number. */
 export type i32 = number & { readonly [kind]?: Kind<"i32"> };
 
-/** A number of about 7 digits, up to 3.4e38. Packed, it takes 4 bytes instead of 8, and is rounded to what fits. */
+/** A number of about 7 digits, up to 3.4e38. */
 export type f32 = number & { readonly [kind]?: Kind<"f32"> };
 
 /** A number that may also be `NaN` or infinite, which checks refuse for a `number`. */
@@ -48,4 +51,52 @@ export type Max<Of extends string | ReadonlyArray<unknown> | ReadonlyMap<unknown
  */
 export declare function is<T = never>(value: unknown): value is T;
 
-export {};
+/**
+ * One value for each kind of object, by the property that tells them apart:
+ * `match(shape, "kind", { circle: s => math.pi * s.r ** 2, box: s => s.w * s.h })`.
+ */
+export declare function match<V extends object, const T extends keyof V, C, R = never>(
+	value: V,
+	tag: T,
+	cases: { [K in keyof C]: MatchCase<MatchObject<V, T, K>, C[K], R> },
+	...complete: MatchComplete<V[T], C>
+): C[keyof C] | R;
+export declare function match<V extends object, const T extends keyof V>(value: V, tag: T, cases: MatchCases<V[T]>): unknown;
+/**
+ * One value for each case: `match(state, { idle: 0, walk: 16, run: 24 })`.
+ *
+ * Only the case that fits is worked out. One that is a function gets the value: `{ idle: state => ..., _: state => ... }`.
+ * Every value needs a case, unless there is one for all others, `_`.
+ */
+export declare function match<V extends MatchTag, C, R = never>(
+	value: V,
+	cases: { [K in keyof C]: MatchCase<MatchValue<V, K>, C[K], R> },
+	...complete: MatchComplete<V, C>
+): C[keyof C] | R;
+export declare function match<V extends MatchTag>(value: V, cases: MatchCases<V>): unknown;
+
+/** What cases can be told apart by. */
+type MatchTag = string | number | boolean | undefined;
+/** What the case for `V` is called. */
+type MatchName<V> = V extends boolean ? `${V}` : V extends string | number ? V : never;
+type IsMatch<K, V> = K extends MatchName<V> | `${MatchName<V>}` ? true : false;
+/** Whether `V` has values that no list of cases can name. */
+type IsOpenMatch<V> = undefined extends V ? true : {} extends { [K in MatchName<V>]: 0 } ? true : false;
+/** What the value is in the case `K`. */
+type MatchValue<V, K> = K extends "_" ? V : V extends unknown ? (IsMatch<K, V> extends true ? V : never) : never;
+type MatchObject<V, T extends keyof V, K> = K extends "_" ? V : V extends unknown ? (IsMatch<K, V[T]> extends true ? V : never) : never;
+/** `R` is what the place of the call asks for. */
+type MatchCase<V, C, R> = C | ((value: V) => C | NoInfer<R>) | NoInfer<R>;
+/** Asks for arguments that nobody gives unless `C` has a case for each value and no other. The next signature then says what is wrong. */
+type MatchComplete<V, C> = unknown extends C
+	? []
+	: [Exclude<keyof C, MatchName<V> | `${MatchName<V>}` | "_">] extends [never]
+		? "_" extends keyof C
+			? []
+			: IsOpenMatch<V> extends true
+				? [never, never]
+				: [Exclude<`${MatchName<V>}`, `${keyof C & (string | number)}`>] extends [never]
+					? []
+					: [never, never]
+		: [never, never];
+type MatchCases<V> = IsOpenMatch<V> extends true ? { [K in MatchName<V>]?: unknown } & { _: unknown } : { [K in MatchName<V>]: unknown } & { _?: unknown };

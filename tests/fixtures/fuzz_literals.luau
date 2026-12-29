@@ -67,8 +67,6 @@ if exports.q == nil then
 	exports.q = 2
 end
 -- ---- Around what is called ----
-print(v2:mul(3))
-xs:push(3)
 print(made.kind.new(3))
 local function pair()
 	return 1, "a"

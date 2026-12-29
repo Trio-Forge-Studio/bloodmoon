@@ -367,11 +367,20 @@ pub fn asserted(a: syntax.Ast, func: u32) -> Option<u64> {
 pub fn Checker.guard_of(mut c: Checker, a: syntax.Ast, sig: u32) -> Option<Guard> {
     if c.t.sigs[sig].guard is .Some(g) { return .Some(c.written_guard(a, sig, g)) }
     if !c.t.sigs[sig].inferred || (!c.t.sigs[sig].pending && c.t.sigs[sig].ret != BOOL) || !c.fl.implied.insert(sig) { return .None }
+    // Not `asked` before it is known: until then a search for types in it must not find it closed.
+    // With other types in the place of its type parameters it says what it says without them.
+    if c.t.sigs[sig].put is .Some(put) {
+        let there: Option<Guard> = .None
+        if c.guard_of(a, put.sig) is .Some(raw) { there = .Some(c.written_guard(a, sig, Guard { param: raw.param, ty: LATE })) }
+        c.t.sigs[sig].asked = true
+        return there
+    }
     let func = c.t.sigs[sig].node
     let before = c.step_aside(a, sig)
     let found = c.implied_guard(a, func)
     c.step_in(a, func, move before)
     c.t.sigs[sig].guard = found
+    c.t.sigs[sig].asked = true
     found
 }
 
