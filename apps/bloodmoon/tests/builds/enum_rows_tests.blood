@@ -1,0 +1,138 @@
+namespace bloodmoon
+
+// Whole builds that read the enums of Roblox as rows (`library/enum_text.blood`), beside the same ones that read them as text: a space
+// at the end of the file is not in the generator's form.
+
+priv fn enums_path() -> str { "$HOME/node_modules/@rbxts/types/include/generated/enums.d.ts" }
+
+/// The declarations of the real packages, by path in a project.
+priv fn real_types() -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<(str, str)> = []
+    for p in ["types", "compiler-types"] {
+        for f in listing("tests/reference/roblox-ts/node_modules/@rbxts/$p")? {
+            if f.0.ends_with(".d.ts") || f.0 == "package.json" { out.push(("$HOME/node_modules/@rbxts/$p/${f.0}", f.1.clone())) }
+        }
+    }
+    out.push(("$HOME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }"))
+    for (path, text) in kit_declarations("")? { out.push(("$HOME/node_modules/bloodmoon/$path", text.clone())) }
+    out
+}
+
+/// A project with those and the files `own`.
+priv fn lay_real(types: Vec<(str, str)>, own: Vec<(str, str)>, is_text: bool) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    lay()?
+    for f in types { put(f.0, f.1)? }
+    if is_text { std.sys.write_text(enums_path(), "${std.sys.Fs.read_text(enums_path())?} ")? }
+    for f in own { put("$HOME/src/${f.0}.ts", f.1)? }
+}
+
+/// One build: whether it read rows, and all that it says and writes.
+priv struct Turn {
+    has_rows: bool
+    said: str
+}
+
+priv fn turn(mut held: project.Held) -> Turn needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, project.Refused } {
+    std.sys.Clock.Test.advance(std.time.millis(5000))
+    let said = try { project.build_with(project.command(["-p", HOME.clone(), "--verbose"], "/work")?, mut held)?.show(.Plain) } catch { why => why.show(.Plain) }
+    let steps = std.mem.replace(mut held.steps, project.Steps {}).among("")
+    for f in listing("$HOME/out")? { said.push("\n== ${f.0}\n${f.1}") }
+    Turn { has_rows: steps.contains("enums of Roblox without parsing them"), said }
+}
+
+priv const USED_ENUMS: [(str, str); 4] = [
+    ("uses", "export function kind(m: Enum.Material) { return m === Enum.Material.Wood ? m.Name : m.Value; }\nexport function pick(m: Enum.HumanoidStateType) { switch (m) { case Enum.HumanoidStateType.Dead: return 1; case Enum.HumanoidStateType.Running: return 2; } return 3; }\nexport const items = Enum.NormalId.GetEnumItems().map((i) => i.Name);\nexport const old: Enum.AccessoryType.TShirt = Enum.AccessoryType.TeeShirt;\nexport const record: Record<Enum.NormalId[\"Name\"], number> = { Top: 1, Back: 2, Bottom: 3, Front: 4, Left: 5, Right: 6 };\nexport function is(i: EnumItem) { if (i.IsA(\"KeyCode\")) { return i === Enum.KeyCode.A; } return i.EnumType === Enum.NormalId; }\nexport const found = Enum.KeyCode.FromName(\"A\") ?? Enum.KeyCode.B;\nexport const part = new Instance(\"Part\"); part.Material = Enum.Material.Neon;\nexport const all = Enum.GetEnums();\nexport const { Wood, Brick } = Enum.Material;\n"),
+    ("aliases", "import Mat = Enum.Material; export const viaAlias: Mat.Wood = Mat.Wood;\nimport Oak = Enum.Material.Wood; export const viaItem: Oak = Oak;\nexport type Every = { [K in Exclude<keyof typeof Enum, \"GetEnums\">]: (typeof Enum)[K] };\nexport declare const every: Every; export const one = () => every.Axis.X.Name;\nexport function widen<T extends Enum.EasingStyle>(t: T) { return t.Value; } widen(Enum.EasingStyle.Quad);\n"),
+    // An item that is a row, several, a whole enum, and items of two.
+    ("is", "import { is } from \"bloodmoon\";\nexport const one = (x: unknown) => is<Enum.Material.Wood>(x);\nexport const two = (x: unknown) => is<Enum.KeyCode.A | Enum.KeyCode.B | Enum.Axis.X>(x);\nexport const all = (x: unknown) => is<Enum.HumanoidStateType>(x) || is<Enum.SortOrder | undefined>(x);\nexport const alone = (x: unknown) => is<Enum.AccessModifierType>(x);\n"),
+    ("own", "export namespace Enum { export const Material = 1; }\nexport const own: number = Enum.Material;\n")
+]
+
+priv const MISUSED_ENUMS: [(str, str); 5] = [
+    // Two enums at once, both of them rows.
+    ("two", "const n: Enum.Material.Wood = Enum.SortOrder.Name;\nconst m: Enum.KeyCode = Enum.Material.Brick;\nconst o: Enum.SortOrder.Name = Enum.KeyCode.FromName(\"A\");\nexport { n, m, o };\n"),
+    ("misspelt", "export const a = Enum.Material.Plastik;\nexport const b: Enum.Material.Plastik = undefined!;\nexport const c = Enum.Materiel.Plastic;\nexport const d: Enum.Materiel = undefined!;\nexport const f = Enum.Model;\nexport const g: Enum.Model = undefined!;\nexport const j = Enum.Material.FromNam(\"x\");\nexport const k = Enum.GetEnum();\n"),
+    ("places", "const p: Enum.Material.Wood = { Name: \"Wood\", Value: 1 } as { Name: \"Wood\"; Value: 1 };\nconst q: typeof Enum.Material = Enum.SortOrder;\nconst r: typeof Enum.Material = {};\nEnum.Material.Wood.Name = \"x\";\nEnum.Material.Wood = Enum.Material.Brick;\nclass Q implements Enum.Material.Wood {}\ninterface W extends Enum.Material.Wood { Name: \"Brick\" }\nEnum.Material.FromName(1);\nEnum.Material.FromValue(1).Name;\nconst x: number = Enum.Material.GetEnumItems();\nconst y: number = Enum.Material.FromName;\nconst aa: number = Enum;\nexport { p, q, r, x, y, aa, Q };\n"),
+    ("order", "export function f(a: Enum.Material.Wood | Enum.NormalId.Top | Enum.Material.Brick | Enum.KeyCode.A | Enum.Axis.X | Enum.NormalId.Back) { const n: number = a; return n; }\nexport function g(a: Enum.SortOrder | Enum.FillDirection) { const n: number = a; return n; }\nexport const names: number = undefined! as keyof typeof Enum.NormalId;\n"),
+    ("shapes", "type Names = { [K in keyof typeof Enum.NormalId]: 0 }; export const a: number = undefined! as Names;\nexport const d: number = undefined! as Enum.NormalId[\"EnumType\"];\nexport const f: number = undefined! as { [K in Enum.NormalId as K[\"Name\"]]: K[\"Value\"] };\nexport const g: number = { ...Enum.NormalId };\nexport function k<T extends Enum.NormalId>(t: T): Enum.Axis { return t; }\n")
+]
+
+/// A file that adds an enum of its own, and items to one that is there.
+priv const ADDED_ENUMS: str = "declare global {\n    namespace Enum {\n        export namespace Mine { export interface One extends globalThis.EnumItem { Name: \"One\"; Value: 1; EnumType: typeof globalThis.Enum.Mine } export const One: One; export function GetEnumItems(this: globalThis.Enum): Array<Mine>; export function FromName(this: globalThis.Enum, name: string): Mine | undefined; export function FromValue(this: globalThis.Enum, value: number): Mine | undefined; }\n        export type Mine = Mine.One;\n    }\n    namespace Enum.NormalId { interface Top { Extra: string } const Middle: Top; }\n}\nexport const mine: Enum.Mine = Enum.Mine.One;\nexport const more: string = Enum.NormalId.Middle.Extra;\nexport const top: string = Enum.NormalId.Top.Extra;\n"
+
+priv fn is_alike(types: Vec<(str, str)>, own: Vec<(str, str)>, has_rows: bool, wanted: str) -> bool needs { std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, project.Refused } {
+    let turns: Vec<Turn> = []
+    for is_text in [true, false] {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test } {
+            lay_real(types, own, is_text)?
+            let held = project.Held {}
+            turns.push(turn(mut held)?)
+        }
+    }
+    !turns[0].has_rows && turns[1].has_rows == has_rows && turns[0].said.contains(wanted) && turns[0].said == turns[1].said
+}
+
+test "a program comes out alike whether the enums of Roblox are read as rows or as text" {
+    let types = provide { std.sys.Host } { real_types()? }
+    provide { std.sys.Random.Fixed, std.tasks.PoolTasks } { assert is_alike(types, [f.clone() for f in USED_ENUMS], true, "Enum.HumanoidStateType.Dead")? }
+}
+
+test "what is wrong with enums of Roblox is said alike whether they are read as rows or as text" {
+    let types = provide { std.sys.Host } { real_types()? }
+    provide { std.sys.Random.Fixed, std.tasks.PoolTasks } { assert is_alike(types, [f.clone() for f in MISUSED_ENUMS], true, "two.ts:2:7: error TS2322")? }
+}
+
+test "a program that adds to the enums of Roblox reads them as text, and says and writes the same" {
+    let types = provide { std.sys.Host } { real_types()? }
+    provide { std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        assert is_alike(types, [("adds", ADDED_ENUMS.clone()), USED_ENUMS[0].clone()], false, "Enum.NormalId.Middle")?
+        let wrong = "export const a: number = Enum.Mine.One;\nexport const b = Enum.Mine.Two;\nexport const c: number = undefined! as Enum.NormalId;\n"
+        assert is_alike(types, [("adds", ADDED_ENUMS.clone()), ("wrong", wrong)], false, "wrong.ts:2:")?
+    }
+}
+
+test "a watch reads the enums of Roblox as text while something adds to them or asks for more than Luau, and as rows again after that" {
+    let types = provide { std.sys.Host } { real_types()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_real(types, [USED_ENUMS[0].clone()], false)?
+        let held = project.Held { is_kept: true, is_partial: true }
+        let first = turn(mut held)?
+        assert first.has_rows && !first.said.contains("error")
+        let options = std.sys.Fs.read_text("$HOME/tsconfig.json")?
+        let package = "$HOME/node_modules/@rbxts/more/index.d.ts"
+        let changes: [(str, str, str); 3] = [
+            ("$HOME/src/adds.ts", ADDED_ENUMS.clone(), ""),
+            (package.clone(), "declare namespace Enum { namespace Ours { const All: number; } }\n", ""),
+            ("$HOME/tsconfig.json", options.replace("\"strict\": true", "\"strict\": true, \"declaration\": true"), options.clone())
+        ]
+        for (path, with, without) in changes {
+            put(path, with)?
+            let there = turn(mut held)?
+            assert !there.has_rows && !there.said.contains("error")
+            // Once more, with an edit beside it.
+            std.sys.write_text("$HOME/src/a.ts", "export const a = 2;\n")?
+            assert !turn(mut held)?.has_rows
+            std.sys.write_text("$HOME/src/a.ts", "export const a = 1;\n")?
+            // A package goes with its folder.
+            if without == "" { std.sys.Fs.remove_tree(if path == package { rojo.parent(path) } else { path.clone() })? } else { put(path, without)? }
+            for f in listing("$HOME/out")? {
+                if f.0.starts_with("adds") || f.0.ends_with(".d.ts") { std.sys.Fs.remove_tree("$HOME/out/${f.0}")? }
+            }
+            let after = turn(mut held)?
+            if !after.has_rows || after.said != first.said { provide { std.sys.Host } { std.sys.Stdio.eprintln("after $path, rows ${after.has_rows}:\n${after.said}\n=== first ===\n${first.said}") } }
+            assert after.has_rows && after.said == first.said
+        }
+    }
+}
+
+test "what an editor or the linter reads has the enums of Roblox as text, with what is deprecated" {
+    let types = provide { std.sys.Host } { real_types()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_real(types, [USED_ENUMS[0].clone()], false)?
+        let around = project.Around.kept(HOME)
+        let ast = around.read(Map.new(), [], .None)?.program.ast
+        assert ast.rows.file is .None
+        let .Some(f) = ast.files.find({ f => f.path == enums_path() }) else { assert false; return }
+        assert f.text.contains("@deprecated")
+    }
+}
