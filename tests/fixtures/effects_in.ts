@@ -42,6 +42,10 @@ if (at === 3 && step("left", "apple") in step("right", fruit)) print("there");
 while (step("turn", `${at}`) in step("numbers", { "3": 1, "4": 1 } as { [name: string]: number })) at++;
 print(at);
 
+// Each call of `math.random` moves on what the next one gives.
+const boxes = [{ 0: "none" }, { 1: "one" }] as { [n: number]: string }[];
+print(math.random(1) in boxes[math.random(1)]);
+
 // Nobody can see the order of these.
 const name = "pear";
 print(name in fruit, `ap${"ple"}` in fruit, name in box.held);
