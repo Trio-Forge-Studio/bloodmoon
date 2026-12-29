@@ -16,6 +16,9 @@ namespace lower
 /// The module with the Luau that programs need.
 const EFFECT: str = "framework/effect"
 
+/// Each `yield*` takes up to two of the 200 locals that Luau allows a function.
+const MOST_YIELDS: u64 = 90
+
 /// What a file has of programs.
 pub struct Programs {
     /// The generators that are the steps of a program.
@@ -108,6 +111,15 @@ priv fn Lower.no_steps(mut l: Lower, id: u32, word: str) -> luau.Expr {
     .None
 }
 
+/// How many `yield*` stand in `id`, those in the functions in it left out.
+priv fn yields_in(a: syntax.Ast, id: u32) -> u64 {
+    let count: u64 = if a.nodes[id].data is .Yield { all: true, .. } { 1 } else { 0 }
+    for kid in a.children(id) {
+        if !(a.nodes[kid].data is .Func { .. }) { count += yields_in(a, kid) }
+    }
+    count
+}
+
 /// The function that runs the steps `func`.
 pub fn Lower.program_body(mut l: Lower, a: syntax.Ast, func: u32) -> luau.Expr {
     let .Func { name, params, body: .Some(body), mods, .. } = a.nodes[func].data else { return .None }
@@ -116,6 +128,7 @@ pub fn Lower.program_body(mut l: Lower, a: syntax.Ast, func: u32) -> luau.Expr {
     if params.len() > 0 && a.nodes[params[0]].data is .Param { name: first, .. } && a.nodes[first].data is .This {
         l.report(params[0], "A program has no `this`")
     }
+    if yields_in(a, func) > MOST_YIELDS { l.report(func, "Bloodmoon does not support more than 90 `yield*` in one program yet: split it into smaller ones") }
     let _ = l.programs.bodies.insert(func)
     let code: Vec<luau.Stmt> = []
     let head = l.params(a, func, mut code)
