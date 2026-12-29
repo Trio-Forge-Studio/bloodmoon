@@ -123,11 +123,11 @@ effect.run(function()
 	if _failure then
 		return _failure
 	end
-	local _failure_1, _value = later.run()
+	local _failure_1, _value = effect.perform(later)
 	if _failure_1 then
 		return _failure_1
 	end
-	local _failure_2, _value_1 = later.run()
+	local _failure_2, _value_1 = effect.perform(later)
 	if _failure_2 then
 		return _failure_2
 	end
@@ -154,8 +154,12 @@ _object[_left] = function(_arg, _arg_1)
 end
 local count = _object
 local counting = count.from(1)
-effect.run(counting.run)
-effect.run(counting.run)
+effect.run(function()
+	return effect.perform(counting)
+end)
+effect.run(function()
+	return effect.perform(counting)
+end)
 assert(heard() == "at 3, at 3")
 -- Any number of values
 local _object_1 = {}
@@ -166,7 +170,10 @@ local function _run_1(...)
 end
 _object_1[_left_1] = effect.fn(_run_1)
 local all = _object_1
-effect.run(all.of("a", "b", "c").run)
+local _program = all.of("a", "b", "c")
+effect.run(function()
+	return effect.perform(_program)
+end)
 assert(heard() == "a+b+c")
 -- A failure ends the program, and the ones that run it, where it happens
 local steps = function(coins, isOpen)
@@ -455,6 +462,52 @@ assert(ran(turned(80, "break")) == "gave end 80")
 assert(ran(turned(200, "on")) == "gave end 50")
 assert(ran(turned(60, "on")) == "NoCoins 40")
 assert(heard() == "closed, paid of 80, closed, paid of 80, closed, closed, paid of 200, paid of 150, paid of 100, paid of 60, closed")
+-- What a variable holds shows when it runs: TypeScript goes by what it was given last, also after a function gave it something else
+local changed = function(isSpoiled)
+	return {
+		run = function()
+			local held = {
+				run = function()
+					return pay(80)
+				end,
+			}
+			local spoil = function()
+				if isSpoiled then
+					held = NoCoins.new({
+						missing = 1,
+					})
+				end
+			end
+			spoil()
+			return effect.perform(held)
+		end,
+	}
+end
+local mended = function(isMended)
+	return {
+		run = function()
+			local held = NoCoins.new({
+				missing = 2,
+			})
+			local mend = function()
+				if isMended then
+					held = {
+						run = function()
+							return pay(90)
+						end,
+					}
+				end
+			end
+			mend()
+			return effect.perform(held)
+		end,
+	}
+end
+assert(ran(changed(false)) == "gave 30")
+assert(ran(changed(true)) == "NoCoins 1")
+assert(ran(mended(true)) == "gave 40")
+assert(ran(mended(false)) == "NoCoins 2")
+assert(heard() == "paid of 80, paid of 90")
 -- A program in a program, and one that gives nothing
 effect.run(function()
 	local _failure, inner = (function()
