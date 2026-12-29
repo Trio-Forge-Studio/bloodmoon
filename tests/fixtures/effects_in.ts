@@ -45,4 +45,6 @@ print(at);
 // Nobody can see the order of these.
 const name = "pear";
 print(name in fruit, `ap${"ple"}` in fruit, name in box.held);
+const wanted = { name: "pear", at: 2 };
+print(wanted.name in box.held, key in box.held, `${wanted.name}` in held, (wanted.at & 2) in { 2: "two" });
 export {};
