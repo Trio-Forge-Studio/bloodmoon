@@ -56,7 +56,7 @@ local function to_milliseconds(seconds: number): number
 	return math.floor(seconds * 1000 + 1e-3)
 end
 
--- parts: instances, clock, cloud, pages, is_server, player_count()
+-- parts: instances, clock, cloud, pages, is_server, by_side(text), player_count()
 return function(parts: any)
 	local instances, clock, cloud = parts.instances, parts.clock, parts.cloud
 
@@ -682,7 +682,7 @@ return function(parts: any)
 
 	local function open(is_ordered: boolean, name: string, scope: string?): any
 		if not parts.is_server then
-			error("Data stores can only be accessed by game servers.", 0)
+			error(parts.by_side("Data stores can only be accessed by game servers."), 0)
 		end
 		local label = table.concat({ tostring(is_ordered), name, scope or "" }, SPLIT)
 		local object = objects[label]

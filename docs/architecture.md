@@ -38,7 +38,7 @@ release/     what builds and publishes a version
 skills/      what an agent reads about Bloodmoon in a game
 ```
 
-Where a text or a comment names a file as `check/relate.blood` or `lower/kit.blood`, it is the one in `packages/compiler/src/`. The first folder is
+Where a text or a comment names a file as `check/relate/relate.blood` or `lower/kit.blood`, it is the one in `packages/compiler/src/`. The first folder is
 also what its functions are called by: `check.`, `lower.`.
 
 | Program | What |
@@ -55,7 +55,7 @@ also what its functions are called by: `check.`, `lower.`.
 | `packages/library/` | Our own library, `bloodmoon/...`: its Luau and its declarations. `docs/library.md` is its design |
 | `packages/rojo/` | What Rojo does. `src/paths`: project files, and where each file ends up in Roblox. `src/place`: places and models, sourcemaps, serving to Studio. `studio`: our plugin. `docs/rojo.md` has the plan and what works |
 | `packages/format/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from the tree of `syntax`; see `docs/format.md` |
-| `packages/lint/` | `bloodmoon lint`; see `docs/lint.md` |
+| `packages/lint/` | `bloodmoon lint`; see `docs/lint.md`. `src/rules/` has the code of each rule, and `src/` what they share, the groups, the settings and the command |
 | `packages/testing/` | `bloodmoon test` and `bloodmoon trace`. `docs/testing.md` and `docs/traces.md` are their designs, `packages/testing/README.md` says how the parts meet |
 | `packages/tree/` | `bloodmoon tree`: the types of the instances in a game, from its Rojo project. `docs/rojo.md` says what is in the file. `keep.blood` keeps the file up to date beside `serve` |
 | `packages/editor/` | `bloodmoon lsp`, the language server; see `docs/editor.md` |
@@ -64,7 +64,7 @@ also what its functions are called by: `check.`, `lower.`.
 | In `packages/compiler/src/` | What |
 |---|---|
 | `library/` | Finds a project's declaration files, the way TypeScript does |
-| `check/` | Symbols, types, flow narrowing and inference |
+| `check/` | Symbols, types, flow narrowing and inference, in folders: see [The folders of `check`](#the-folders-of-check) |
 | `lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
 | `luau/` | The Luau tree, temporary names and the printer |
 | `dts/` | Writes the declarations of a file (`.d.ts`), as TypeScript does |
@@ -83,6 +83,27 @@ also what its functions are called by: `check.`, `lower.`.
 | `reference/typescript/` | TypeScript 7.1.2, and stock roblox-ts on TypeScript 6.0.3 with the order of 7.1.2. `judge.mjs` asks both, and every expected file but those of the linter comes from it; see "TypeScript 7.1" below. `DEFAULTS.md` has what a project does not say |
 | `reference/flamework/`, `transformers/`, `react/` | The same with Flamework 1.3.2, with the other transformers, and with the real `@rbxts/react` |
 | `reference/eslint/`, `prettier/`, `rojo/` | What the linter, the formatter and the part of Rojo are held to |
+
+### The folders of `check`
+
+A new file goes into the folder of what it does. What stays in `check/` itself is only what every part uses, so it stays small. A folder changes no
+name: all of it is the namespace `check`. `lower/` has no folders, as each of its files is named after what it writes.
+
+| Folder | What |
+|---|---|
+| `check/` itself | The types themselves, the entry of the checker, and what every part uses |
+| `check/names/` | What a name is declared as and what it stands for: the binder, scopes, missing and unused names |
+| `check/modules/` | Imports, exports, `declare module` and namespaces |
+| `check/classes/` | Classes, interfaces, what they extend, decorators |
+| `check/functions/` | Signatures, parameters, returns, `async` and generators |
+| `check/calls/` | Which signature a call means, and what its type parameters stand for |
+| `check/flow/` | What is known at a point of the program: the graph, narrowing, guards, code that is never reached |
+| `check/relate/` | Whether one type fits another |
+| `check/unions/` | Unions, intersections, and the common type of several |
+| `check/generics/` | Types that wait for a type parameter: conditional and mapped types, `keyof`, templates, tuples |
+| `check/members/` | What a type has: properties, index signatures, names worked out at run time |
+| `check/values/` | Expressions and statements: literals, operators, enums, patterns, loops, JSX |
+| `check/errors/` | The words of an error: how types are written, why they do not fit, what is not said twice |
 
 ### Our own library
 
@@ -137,6 +158,19 @@ option that nothing else uses and `--help` does not name. What it prints of a di
 number that brings it back. GitHub deals in the same few ways for every pull request; before a release, run it
 with `--seed new`.
 
+A checker can only remember what it was asked, so what shows is which files it had, and in which order. For a few files
+all of that can be tried: `--deal 0/2,1` says which files each core gets, by their places in the order of one core, and
+`tests/fuzz/every_deal.mjs` makes a list of such deals in which every row of files is once that of a checker. A group lowers
+after it has checked all its files, so those behind a file count as well. `turned:` before a deal or a seed keeps the parts of
+unions the other way around. The script does this with:
+
+- the folders of `tests/fixtures/dealt/` that have four files at most; a larger one is dealt from some seeds. A program found to
+  differ goes there, made small, with a line `// known: why` until it is repaired. The script fails when such a program comes out
+  right, so the line cannot be forgotten;
+- `--small N`, programs of two to four files made at random (`tests/fuzz/rings.mjs`), whose files need each other while each member
+  has its answer. Of each kind of difference it makes one program small and prints it. Not on GitHub as long as some
+  kinds are known, since they come up there too. Run some thousands when the checker or the lowering remembers something new.
+
 ### The order of evaluation
 
 roblox-ts keeps a value in a variable only when what runs before its use could change it. To
@@ -159,7 +193,7 @@ variable of the program must come from one of them: `luau.name` is for names of 
 ### How types compare
 
 Whether one type fits another follows TypeScript's `isTypeRelatedTo`: one function,
-`Checker.relate` in `packages/compiler/src/check/relate.blood`, for assignability, comparability, subtypes and
+`Checker.relate` in `packages/compiler/src/check/relate/relate.blood`, for assignability, comparability, subtypes and
 identity. What a class or interface does with each type parameter, unknown properties of
 literals and types whose every property is optional are part of it.
 
@@ -173,12 +207,12 @@ literals and types whose every property is optional are part of it.
 
 ### How calls are worked out
 
-A call follows TypeScript's `resolveCall` and its inference contexts. `packages/compiler/src/check/calls.blood` tries the
+A call follows TypeScript's `resolveCall` and its inference contexts. `packages/compiler/src/check/calls/calls.blood` tries the
 signatures, first for arguments that are subtypes of what they take, then for any that fit.
-`packages/compiler/src/check/union_sigs.blood` makes the signatures that suit every member of a union.
-`packages/compiler/src/check/infer.blood` keeps what is known of the type parameters of the calls being read, and fixes
-one when a function argument takes its own parameters from it. `packages/compiler/src/check/matching.blood` finds the
-candidates by comparing two types, and `packages/compiler/src/check/literals.blood` says what an array or object literal
+`packages/compiler/src/check/calls/union_sigs.blood` makes the signatures that suit every member of a union.
+`packages/compiler/src/check/calls/infer.blood` keeps what is known of the type parameters of the calls being read, and fixes
+one when a function argument takes its own parameters from it. `packages/compiler/src/check/calls/matching.blood` finds the
+candidates by comparing two types, and `packages/compiler/src/check/values/literals.blood` says what an array or object literal
 asks of its parts. While an argument is read, the type asked of it may still name type parameters:
 read it through `c.want_for(a, wanted, as_sig)` or `c.members_wanted(a, wanted, as_sig)`. A call is
 worked out once and kept in `c.i.calls`, unless a loop around it is still being worked out
@@ -310,6 +344,9 @@ A TEXT argument shows the first difference of those whose path has it.
 their exact commits into `tests/reference/roblox-ts/.public/`, about 1.2 GB, and runs both compilers on each. `tests/fixtures/public.txt`
 says which come out the same, and what stops the others, by how many projects. `node tests/scripts/public.mjs NAME`
 shows everything that differs in one.
+`tests/fixtures/ours/public.txt` lists the files whose Luau is our own on purpose, each with the fixture of `tests/fixtures/ours.txt` that shows the
+reason and a hash of the Luau, since none of their code is in this repository. They count as "changed on purpose". Add a line without
+a hash, and `node tests/scripts/public.mjs --keep NAME` writes it. Any other difference fails, and so does a line that is not needed any more.
 
 `node tests/scripts/typescript.mjs` does it for TypeScript's own tests, those of one file: it fetches them into
 `tests/reference/roblox-ts/typescript/`, asks the judge once what it makes of each, and counts what differs in

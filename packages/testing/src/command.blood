@@ -185,21 +185,34 @@ priv fn shown_for(f: FileDone, home: str, name: str, style: report.Style) -> str
 /// Runs the specs, compiled already, and says how each went. `covered` gets the lines that ran, when they are asked for.
 pub fn run_specs(d: Derived, specs: Vec<str>, wish: Wish, style: report.Style, mut covered: Vec<Covered>) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } fails { project.Refused, std.sys.IoError } {
     let here: Vec<str> = []
+    let sides: Vec<Sided> = []
     let there = ForStudio {}
+    let done: Vec<FileDone> = []
+    let places = places_of(d)
     for luau in specs {
-        match environment_of(text_at(source_of(luau)) ?? "") {
-            "" => here.push(luau.clone())
-            "roblox-player" => there.play.push(luau.clone())
-            _ => there.run.push(luau.clone())
+        let source = source_of(luau)
+        let text = text_at(source) ?? ""
+        let side = side_of_spec(text, places.place(luau) ?? []) catch {
+            UnknownSide { word } => {
+                done.push(FileDone { path: move source, luau: luau.clone(), failures: [Failure { message: no_such_side(word), stack: [] }] })
+                continue
+            }
         }
+        let environment = environment_of(text)
+        if environment == "" {
+            here.push(luau.clone())
+            if side is .Some(s) { sides.push(Sided { luau: luau.clone(), is_client: s.is_client, service: s.service.clone(), is_asked: s.is_asked }) }
+            continue
+        }
+        if environment == "roblox-player" { there.play.push(luau.clone()) } else { there.run.push(luau.clone()) }
+        if wish.is_roblox && side is .Some(s) && s.is_client { std.sys.Stdio.eprintln("note bloodmoon: ${rojo.relative(d.home, source)} is a player's spec, and Roblox Studio runs it as the server") }
     }
     let studio = studio_for(there, wish)?
     let stray = ""
-    let done: Vec<FileDone> = []
     if studio is .None {
         for luau in there.all() { done.push(FileDone { path: source_of(luau), luau: luau.clone(), is_for_roblox: true }) }
     }
-    if here.len() > 0 { done.append_move(run_here(d, here, wish, mut stray, mut covered)?) }
+    if here.len() > 0 { done.append_move(run_here(d, here, sides, wish, mut stray, mut covered)?) }
     for f in done { show(shown_for(f, d.home, wish.name, style), style)? }
     if studio is .Some(program) {
         for f in run_in_studio(d, program, there, wish.name, mut stray)? {
@@ -224,10 +237,11 @@ priv fn luau_program() -> str needs { std.sys.Fs, std.sys.Env, std.os.Libc } fai
 }
 
 /// Runs the specs in Roblox's Luau.
-priv fn run_here(d: Derived, specs: Vec<str>, wish: Wish, mut stray: str, mut covered: Vec<Covered>) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { project.Refused, std.sys.IoError } {
+priv fn run_here(d: Derived, specs: Vec<str>, sides: Vec<Sided>, wish: Wish, mut stray: str, mut covered: Vec<Covered>) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { project.Refused, std.sys.IoError } {
     let program = luau_program()?
     let fields: Vec<(str, str)> = [("tree", text(d.tree())), ("specs", texts(specs))]
     if wish.name != "" { fields.push(("name", text(wish.name))) }
+    if sides.len() > 0 { fields.push(("sides", object([(s.luau.clone(), s.show()) for s in sides]))) }
     if wish.is_counted {
         let code: Vec<str> = []
         code_in(rojo.join(d.dir, "out"), mut code)?
