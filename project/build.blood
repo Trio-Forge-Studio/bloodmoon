@@ -139,6 +139,7 @@ priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.F
             _ => ?
         }
     }
+    put_kit(nodes, held)?
     wrong.settle()?
 }
 
@@ -154,7 +155,10 @@ priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs 
         skips.made.append_move(n.site.outputs())
         if n.has_runtime {
             skips.made.push(n.site.include.clone())
-            if !n.site.options.no_include && !n.site.acts_as_package() { runtime.append_move(runtime_files(n.site.include, n.site.ext())) }
+            if !n.site.options.no_include && !n.site.acts_as_package() {
+                runtime.append_move(runtime_files(n.site.include, n.site.ext()))
+                runtime.append_move(kit_files(n.site.include, n.site.ext()))
+            }
         }
         if n.resolver is .Some(r) { skips.files.append_cloned(r.configs) } else if n.site.rojo is .Some(_) { skips.files.append_cloned(read_rojo(n.site)?.configs) }
         for f in n.site.config.sources {
@@ -212,15 +216,20 @@ priv fn tell_moved(site: Site, made: Made, mut notes: Problems) needs { std.sys.
     }
 }
 
-/// Where each source goes.
-pub fn Site.translator(s: Site) -> rojo.Translator {
-    let holders = s.config.root_dirs()
-    if s.config.text("rootDir") == "" {
-        for f in s.config.files {
+/// The folder that the output has the form of. The project has sources, or an option that names their folder.
+pub fn source_root(c: Config) -> str {
+    let holders = c.root_dirs()
+    if c.text("rootDir") == "" {
+        for f in c.files {
             if source_ext(f) != ".d.ts" { holders.push(rojo.parent(f)) }
         }
     }
-    rojo.Translator { root: ancestor(holders), out: s.out.clone(), ext: if s.options.luau { ".luau" } else { ".lua" } }
+    if holders.is_empty() { c.dir.clone() } else { ancestor(holders) }
+}
+
+/// Where each source goes.
+pub fn Site.translator(s: Site) -> rojo.Translator {
+    rojo.Translator { root: source_root(s.config), out: s.out.clone(), ext: if s.options.luau { ".luau" } else { ".lua" } }
 }
 
 /// The declarations of the project's packages, and what reads more.
@@ -403,6 +412,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let router = routes_of(site, translator, take_shown(mut p), std.mem.take(mut o.resolver), mut notes)?
     router.others = behind.luau.clone()
     router.behind = p.behind.clone()
+    if finder.kit != "" { router.find_kit(site, p, finder.kit) }
     // roblox-ts stops at these, and goes on with what is wrong so far.
     let apart = misplaced(router, site, p)
     if apart != "" { fail Refused { text: move apart } }
@@ -445,7 +455,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let turns = [p.ast.files[i].path.clone() for i in p.turns]
     let before = Before {}
     // What the checker of the source made already, and how the files stood there.
-    let early: Map<str, str> = Map.new()
+    let early: Map<str, (str, str)> = Map.new()
     let stood = Stood {}
     let early_pairs: Set<(str, str)> = Set.new()
     // By path: how long those took.
@@ -545,6 +555,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     if site.options.deal > 0 && grouped is .None && !c.declares() { fail stop("--deal needs two files to deal") }
     // What is made again whenever roblox-ts does, though nothing changed for it: it had a warning.
     let unsure: Set<u64> = Set.new()
+    // By file that was lowered: what it uses of Bloodmoon's own library.
+    let takes: Map<u64, str> = Map.new()
     let checker = match move grouped {
         .Some(.Done(all)) => {
             let files = std.mem.take(mut all.files)
@@ -552,6 +564,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             for n in 0..files.len() {
                 let i = files[n].file
                 if told.is_on() && files[n].stays is .None { files[n].text = told.take(p.ast.files[i].path, files[n].text) }
+                if files[n].takes is .Some(uses) { takes.insert(i, uses.clone()) }
                 if files[n].warnings.len() > 0 { let _ = unsure.insert(i) }
                 if files[n].stays is .Some(_) || !onward.beyond.contains(p.ast.files[i].path) { continue }
                 let to = translator.output(p.ast.files[i].path)
@@ -571,6 +584,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
                 if onward.stay.lookup(p.ast.files[i].path) is .Some(was) { digests.push((i, move was)) }
             }
             if told.is_on() { held.put_traces(site, mut p, router, move told, mut now, mut o, mut made) }
+            held.note_kit(c.path, p, takes)
             if now is .Some(known) { held.note_onward(c.path, known, p, onward, digests, unsure, all.pairs) }
             notes.join(wrong)
             return made
@@ -606,6 +620,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.warnings]))
         if done.warnings.len() > 0 { let _ = unsure.insert(i) }
+        takes.insert(i, done.takes.clone())
         let to = translator.output(p.ast.files[i].path)
         let stays = onward.keeps(p.ast.files[i].path, done.code)
         if now is .Some(_) { lowered.push(note_of(i, done.code, stays, done.warnings, onward.is_on)) }
@@ -621,6 +636,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         if onward.stay.lookup(p.ast.files[i].path) is .Some(was) { lowered.push((i, move was)) }
     }
     if told.is_on() { held.put_traces(site, mut p, router, move told, mut now, mut o, mut made) }
+    held.note_kit(c.path, p, takes)
     if now is .Some(known) { held.note_onward(c.path, known, p, onward, lowered, unsure, pairs_of(l.c, p.ast)) }
     if c.declares() {
         wrong.add(p.ast, declared.unwritten)

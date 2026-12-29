@@ -60,7 +60,10 @@ function pack(folder, manifest, files, run = []) {
 	const dir = path.join(out, "packages", folder);
 	fs.mkdirSync(dir, { recursive: true });
 	fs.writeFileSync(path.join(dir, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
-	for (const [to, from] of Object.entries(files)) fs.copyFileSync(from, path.join(dir, to));
+	for (const [to, from] of Object.entries(files)) {
+		fs.mkdirSync(path.dirname(path.join(dir, to)), { recursive: true });
+		fs.copyFileSync(from, path.join(dir, to));
+	}
 	// A program that came through an artifact is not marked as one any more.
 	for (const f of [...Object.values(manifest.bin), ...run]) fs.chmodSync(path.join(dir, f), 0o755);
 	const said = execSync(`npm pack --json --offline --pack-destination "${out}"`, { cwd: dir, encoding: "utf8" });
@@ -91,5 +94,10 @@ for (const [system, program] of programs) {
 	};
 	pack(system, manifest, { [file]: program, [beside]: luau(system), ...notices }, [beside]);
 }
+// The declarations of the library `bloodmoon/...`, whose Luau is inside the program.
+const kit = path.join(repo, "kit");
+const declared = fs.readdirSync(kit, { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".d.ts")).sort();
+const library = Object.fromEntries(declared.map(f => [f, path.join(kit, f)]));
+main.files.push(...declared);
 const optionalDependencies = Object.fromEntries(Object.keys(SYSTEMS).map(s => [name(s), version]));
-pack("bloodmoon", { ...main, version, optionalDependencies }, { "bloodmoon.js": path.join(here, "bloodmoon/bloodmoon.js"), "README.md": path.join(here, "bloodmoon/README.md"), ...notices });
+pack("bloodmoon", { ...main, version, optionalDependencies }, { "bloodmoon.js": path.join(here, "bloodmoon/bloodmoon.js"), "README.md": path.join(here, "bloodmoon/README.md"), ...library, ...notices });

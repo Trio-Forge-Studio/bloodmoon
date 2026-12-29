@@ -40,7 +40,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { listed, marked, places, reasons, stockOf } from "./ours.mjs";
+import { interpreted, listed, marked, places, reasons, stockOf } from "./ours.mjs";
 import { give } from "./run/library.mjs";
 
 const here = import.meta.dirname;
@@ -142,7 +142,7 @@ try {
 	const input = path.join(scratch, "jobs.json");
 	const output = path.join(scratch, "lines.json");
 	fs.writeFileSync(input, JSON.stringify([...jobs, ...extra]));
-	const done = spawnSync(lune(), ["run", path.join(here, "run/lune.luau"), input, output, include], { encoding: "utf8", timeout: 60000, env: { ...process.env, LUNE_LUAU_JIT: "false" } });
+	const done = spawnSync(lune(), ["run", path.join(here, "run/lune.luau"), input, output, include], { encoding: "utf8", timeout: 60000, env: interpreted });
 	if (done.error) throw done.error;
 	if (done.status !== 0) throw new Error(done.stdout + done.stderr);
 	said = JSON.parse(fs.readFileSync(output, "utf8"));
