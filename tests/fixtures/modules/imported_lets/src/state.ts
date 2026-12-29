@@ -7,7 +7,7 @@ export let Weapon = class {
 };
 export const limit = 3;
 let hidden = 10;
-export { hidden as shown, count as "a count" };
+export { hidden as shown };
 
 export function add() {
 	count++;

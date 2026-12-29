@@ -7,7 +7,6 @@
 // NAME/stock/    written: what stock roblox-ts makes of them. It runs too, to say whether ours repairs something
 //
 // With `--write` it writes those first, with ./bloodmoon.exe, or the program that BLOODMOON names, and with stock.
-import "../reference/typescript/on-six.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +22,8 @@ const here = path.join(root, "tests/fixtures/modules");
 const oracle = path.join(root, "tests/reference/roblox-ts/node_modules");
 const ts = createRequire(path.join(oracle, "roblox-ts/package.json"))("typescript");
 const writes = process.argv.includes("--write");
+// Stock has to be on TypeScript 6.0.3, and only writing asks it.
+if (writes) await import("../reference/typescript/on-six.mjs");
 const text = process.argv.slice(2).find(arg => arg !== "--write") ?? "";
 const names = fs.readdirSync(here).filter(name => name.includes(text));
 
