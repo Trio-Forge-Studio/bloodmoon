@@ -190,6 +190,9 @@ you start, and use `blood test -k TEXT` while working.
   `--auto` refuses a pull request in a stack: `gh stack unstack NUMBER`, and give it `main` as its base.
 - When conformance says LOST for something `main` still has right, fix it first. Public projects and
   timings are not in the checks: run them yourself when your change can touch them.
+- **A change is reviewed by somebody who did not write it**, by another model where the change is risky. Only a fault that can be shown stops it:
+  a program, what comes out, what should. Everything else is a remark, that the author may leave. Two rounds at most; what is still open then
+  goes to the lead, who decides.
 - Merge only your own. Never force-push `main`, and never merge with a failing check.
 - On a conflict keep both sides' behavior. If you cannot, ask in the other pull request.
 - Say in the description what is supported, what is still refused, and what you ran.
