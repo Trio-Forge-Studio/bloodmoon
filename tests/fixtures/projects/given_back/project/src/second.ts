@@ -1,17 +1,19 @@
 export const fixed = 4;
-export let count = 1;
-let label = "a";
+export const count = 1;
+let steps = 0;
+const label = "a";
+let tail = "";
 export { label };
 export class Kept {
 	step() {
-		count += 1;
-		return count;
+		steps += 1;
+		return steps;
 	}
 }
 export function reset() {
-	count = 0;
-	label += "b";
-	return [fixed, label];
+	steps = 0;
+	tail += "b";
+	return [fixed, tail];
 }
 export default fixed;
 export * from "./first";

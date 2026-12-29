@@ -125,6 +125,7 @@ node tests/scripts/conformance.mjs         # roblox-ts's own tests, 10 s after t
 node tests/scripts/public.mjs NAME         # a public project, by both compilers; without NAME all of them, half an hour and more
 node tests/scripts/typescript.mjs NAME     # TypeScript's own tests whose path has NAME, by both compilers; the queue runs all, with --check
 node tests/scripts/run.mjs                 # run the fixtures: their Luau must print what JavaScript prints
+node tests/scripts/modules.mjs             # the same for programs of several files, tests/fixtures/modules/; `--write` makes their Luau anew
 node tests/scripts/dealt.mjs EXE           # several cores, with the files dealt to them at random, give what one gives
 node tests/scripts/dealt.mjs EXE --only small --small 500   # small programs at random whose files need each other, a minute or two
 node tests/fuzz/forms.mjs TABLE            # every form of a thing against all it may have, by both; `--only TEXT` shows a case
