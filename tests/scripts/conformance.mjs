@@ -372,7 +372,7 @@ const built = (list, cores) => {
 	const out = path.join(suite, "out");
 	fs.writeFileSync(config, JSON.stringify({ extends: "./tsconfig.json", include: [], files: ["src/services.d.ts", ...list.map(f => `src/${f}`)] }));
 	fs.rmSync(out, { recursive: true, force: true });
-	const done = spawnSync(exe, ["--cores", String(cores), "--allowCommentDirectives", "-p", config], { cwd: suite, encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 28 });
+	const done = spawnSync(exe, ["--cores", String(cores), "-p", config], { cwd: suite, encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 28 });
 	fs.rmSync(config);
 	const files = new Map((fs.existsSync(out) ? walk(out) : []).map(f => [slashes(path.relative(out, f)), fs.readFileSync(f, "latin1")]));
 	return { end: done.error?.code ?? done.signal ?? `exit code ${done.status}`, said: `${done.stdout}\n${done.stderr}`.replace(/\b\d+(\.\d+)? ?m?s\b/g, "<time>").split("\n"), files };

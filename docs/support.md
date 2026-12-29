@@ -362,7 +362,7 @@ project covers that scope: `@rbxts/react` without `@rbxts-js`. In Roblox it woul
 who uses it has the Rojo project.
 
 It takes these options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
-`--type`, `--rojo`, `-i`/`--includePath`, `--verbose` and `--allowCommentDirectives`. The others are refused, with what to do
+`--type`, `--rojo`, `-i`/`--includePath` and `--verbose`. The others are refused, with what to do
 about each (`packages/compiler/src/project/old_settings.blood`). As in roblox-ts, `--verbose` is taken on the command line only. A file that
 would not change is never written again.
 
@@ -435,8 +435,8 @@ It ends with 0 when it found something, 1 when it did not, and 2 for a usage it 
 As in roblox-ts, a project's problems go to stdout; those of a single file go to stderr, since its
 Luau goes to stdout. In a terminal, problems show with the source line, underlined; anywhere else, one per line.
 `--json` prints them as an array instead. As in roblox-ts, type errors come first, and what
-only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-error` and
-`@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.
+only roblox-ts refuses shows once there are none. `@ts-ignore` and `@ts-expect-error` hide the errors of a line, as in
+TypeScript, and the Luau follows the types that stand there. `@ts-nocheck` is refused.
 
 roblox-ts's warnings show as well, and stop nothing: a call of the runtime library from
 `ReplicatedFirst`, and a transformer that is neither installed nor built in. In `--json` each entry has a `category`, `error` or `warning`.

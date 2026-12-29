@@ -114,7 +114,6 @@ if (large) {
 	const warned = i => `\nexport const zw${i} = (a: string | undefined, b: number) => (a ? 1 : b ? 2 : 3);\n`;
 	const silent = i => `\n// @ts-ignore\nexport const zs${i}: string = ${i};\n`;
 	const unused = i => `\n// @ts-expect-error\nexport const ze${i} = ${i};\n`;
-	const words = ["--allowCommentDirectives"];
 	const kinds = {
 		"type errors all over": [[spread(24), type]],
 		"type errors in the last part": [[spread(9, 0.8), type]],
@@ -136,7 +135,7 @@ if (large) {
 				fs.appendFileSync(f, text(i));
 			});
 		}
-		await compare(`the large program: ${name}`, name, dir, words);
+		await compare(`the large program: ${name}`, name, dir);
 		for (const [f, text] of old) fs.writeFileSync(f, text);
 	}
 }

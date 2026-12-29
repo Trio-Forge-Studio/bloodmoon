@@ -166,7 +166,6 @@ async function both(p, settle) {
 	return [p, all];
 }
 
-const SUITE_WORDS = ["--allowCommentDirectives"];
 /** What each name makes: some programs. */
 const makers = {
 	"the fixtures": () => {
@@ -175,7 +174,7 @@ const makers = {
 		return both(p, like_oracle);
 	},
 	"roblox-ts's tests": () => {
-		const p = project("roblox-ts's tests", SUITE_WORDS, like_suite);
+		const p = project("roblox-ts's tests", [], like_suite);
 		fs.cpSync(path.join(suite, "src"), path.join(p.dir, "src"), { recursive: true });
 		// What roblox-ts refuses goes out by name: it stops at the first such file, so a build finds only one.
 		const refused = new Set();
