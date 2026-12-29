@@ -4,7 +4,8 @@ local exports = {}
 local fixed = 4
 local count = 1
 local steps = 0
-exports.named = "a"
+local label = "a"
+local tail = ""
 local Kept
 do
 	Kept = setmetatable({}, {
@@ -26,9 +27,8 @@ do
 end
 local function reset()
 	steps = 0
-	local _exp = exports
-	_exp.named ..= "b"
-	return { fixed, exports.named }
+	tail ..= "b"
+	return { fixed, tail }
 end
 local default = fixed
 for _k, _v in TS.import(script, script.Parent, "first") or {} do
