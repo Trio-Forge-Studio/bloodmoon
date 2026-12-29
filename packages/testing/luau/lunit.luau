@@ -44,13 +44,15 @@ local function line_of(work: any): number
 	return debug.info(work, "l") or 0
 end
 
--- `@Tag("Lune")` is for tests that cannot run in Roblox. What asks for Roblox runs here.
-local function is_left_out(options: any): boolean
+-- `@Tag("Lune")` is for tests that run outside Roblox, as they do here. In Roblox lunit leaves them out.
+local function is_left_out(options: any, in_roblox: boolean): boolean
 	if options.disabled and options.disabled.value then
 		return true
 	end
 	local tags = options.tags or {}
-	return table.find(tags, "Lune") ~= nil and not (table.find(tags, "Roblox") or table.find(tags, "Studio"))
+	return in_roblox
+		and table.find(tags, "Lune") ~= nil
+		and not (table.find(tags, "Roblox") or table.find(tags, "Studio"))
 end
 
 -- The hooks of a class, by the names that `core.luau` has for them, in the order they are written in.
@@ -90,7 +92,7 @@ local function tests_of(class: any, methods: { [string]: Method }): { Method }
 end
 
 -- Declares the tests of `class`. All of them share one instance, as in lunit.
-function lunit.declare(class: any, core: any)
+function lunit.declare(class: any, core: any, in_roblox: boolean)
 	local methods = methods_of(class) :: { [string]: Method }
 	local about = class["lunit:class"] or class["lmunit:classMetadata"] or {}
 	local object = class.new()
@@ -101,7 +103,7 @@ function lunit.declare(class: any, core: any)
 		return if type(answer) == "table" and answer.andThen then answer else nil
 	end
 
-	local describe = if is_left_out(about) then core.jest.describe.skip else core.jest.describe
+	local describe = if is_left_out(about, in_roblox) then core.jest.describe.skip else core.jest.describe
 	describe(about.displayName or tostring(class), function()
 		local tests = tests_of(class, methods)
 		for kind, list in if #tests > 0 then hooks_of(class, methods) else {} do
@@ -117,7 +119,7 @@ function lunit.declare(class: any, core: any)
 				error(`{method.name}: @Retry and @Repeat of @rbxts/lunit are not supported`, 0)
 			end
 			local how = {
-				mode = if is_left_out(options) then "skip" elseif options.only then "only" else "run",
+				mode = if is_left_out(options, in_roblox) then "skip" elseif options.only then "only" else "run",
 				is_failing = options.negated == true,
 			}
 			local name = options.displayName or method.name

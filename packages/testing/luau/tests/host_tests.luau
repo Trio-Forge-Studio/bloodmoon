@@ -232,7 +232,7 @@ method("off", { disabled = { value = true } })
 method("throws", { negated = true })
 method("adds", { cases = { { 1, 2, 3 }, { 2, 2, 5 } } })
 method("apple", { displayName = "has an apple" })
-method("zebra", {})
+method("zebra", { tags = { "Lune" } })
 return C]]
 
 tests["a class of lunit gives its tests, in the order they are written in"] = function()
@@ -326,6 +326,24 @@ tests["TestEZ: an init.spec is around all specs of its folder"] = function()
 		help.same(test.output[1].text, "outer")
 		help.same(test.output[2].text, "inner")
 	end
+end
+
+tests["a module can be required by its path"] = function()
+	local files = table.clone(JEST)
+	files["out/a/init.luau"] = 'local b = require("@self/b")\nreturn { b = b, c = require("./c") }'
+	files["out/a/b.luau"] = 'return "b of a"'
+	files["out/c.luau"] = 'return { twice = require("./a/b") }'
+	files["out/a.spec.luau"] = TOP .. [[
+local a = require(game.ReplicatedStorage.TS.a)
+jest.it("finds them", function()
+	jest.expect(a).toEqual({ b = "b of a", c = { twice = "b of a" } })
+end)
+return nil]]
+	files["out/b.spec.luau"] = 'local a = require("./gone")\nreturn nil'
+	local done = run(files, { "out/a.spec.luau", "out/b.spec.luau" })
+	help.same(#done.a.file.failures, 0)
+	help.same(done.a.tests[1].status, "passed")
+	assert(string.find(message(done.b), 'cannot require "./gone": there is no "gone"', 1, true), message(done.b))
 end
 
 tests["modules, time and globals can be mocked"] = function()

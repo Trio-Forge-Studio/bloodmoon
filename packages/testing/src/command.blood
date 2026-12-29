@@ -176,6 +176,12 @@ pub fn Derived.words(d: Derived) -> Vec<str> { ["-p", d.config.clone(), "--rojo"
 
 pub fn none_found(texts: Vec<str>) -> str { "error bloodmoon: no spec files, whose names end in .spec.ts or .test.ts${if texts.is_empty() { "" } else { ", with that in their path" }}" }
 
+/// What to say of a file. Nothing when `-t NAME` asks for tests of other files.
+priv fn shown_for(f: FileDone, home: str, name: str, style: report.Style) -> str needs { std.sys.Fs } {
+    if name != "" && !f.is_for_roblox && f.is_ok() && !f.tests.any({ t => t.status == Status.Passed }) { return "" }
+    file_text(f, home, style == report.Style.Color)
+}
+
 /// Runs the specs, compiled already, and says how each went. `covered` gets the lines that ran, when they are asked for.
 pub fn run_specs(d: Derived, specs: Vec<str>, wish: Wish, style: report.Style, mut covered: Vec<Covered>) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } fails { project.Refused, std.sys.IoError } {
     let here: Vec<str> = []
@@ -194,10 +200,10 @@ pub fn run_specs(d: Derived, specs: Vec<str>, wish: Wish, style: report.Style, m
         for luau in there.all() { done.push(FileDone { path: source_of(luau), luau: luau.clone(), is_for_roblox: true }) }
     }
     if here.len() > 0 { done.append_move(run_here(d, here, wish, mut stray, mut covered)?) }
-    for f in done { show(file_text(f, d.home, style == report.Style.Color), style)? }
+    for f in done { show(shown_for(f, d.home, wish.name, style), style)? }
     if studio is .Some(program) {
         for f in run_in_studio(d, program, there, wish.name, mut stray)? {
-            show(file_text(f, d.home, style == report.Style.Color), style)?
+            show(shown_for(f, d.home, wish.name, style), style)?
             done.push(f.clone())
         }
     }
@@ -270,4 +276,13 @@ test "a name that no test has is told" {
     assert name_missed("add", done) == ""
     let for_roblox: Vec<FileDone> = [FileDone { path: "c.spec.ts", is_for_roblox: true }]
     assert name_missed("add", for_roblox) == ""
+}
+
+priv fn file_with(status: Status) -> FileDone { FileDone { path: "/p/a.spec.ts", tests: [done_with(status)] } }
+
+test "with a name, files without a test of that name are left out" {
+    provide { std.sys.MemFs } {
+        assert shown_for(file_with(.Skipped), "/p", "waits", .Plain) == "" && shown_for(file_with(.Skipped), "/p", "", .Plain) != ""
+        assert shown_for(file_with(.Passed), "/p", "adds", .Plain).starts_with("PASS a.spec.ts (1 test") && shown_for(file_with(.Failed), "/p", "adds", .Plain).starts_with("FAIL")
+    }
 }

@@ -41,6 +41,8 @@ export type Place = {
 	module_of: (path: string) -> any,
 	file_of: (module: any) -> string?,
 	text_of: (module: any) -> string?,
+	-- Whether it is Roblox itself.
+	in_roblox: boolean?,
 	-- The function that runs a module. `name` is what errors call it. Raises when it cannot be loaded.
 	load: (module: any, name: string) -> (...any) -> ...any,
 	-- roblox-ts's runtime library, when the project has it, and whether any folder has an `init.spec`.
@@ -217,7 +219,7 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 			-- TestEZ: a spec gives a function that declares its tests, `export = () => { ... }`.
 			value()
 		elseif lunit.is_class(value) then
-			lunit.declare(value, core)
+			lunit.declare(value, core, place.in_roblox == true)
 		elseif not uses_jest and core.count() == 0 then
 			if type(value) == "table" and lunit.is_class(value.default) then
 				error("lunit does not find a class behind `export default`. Write `export = NAME;`", 0)

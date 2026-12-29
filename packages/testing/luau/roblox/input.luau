@@ -67,6 +67,8 @@ return function(parts: any)
 			ModalEnabled = or_else("ModalEnabled", false),
 		},
 	})
+	-- Nobody types, so no box has the focus. `CaptureFocus` is absent.
+	instances.define("TextBox", { methods = { IsFocused = always(false), ReleaseFocus = function() end } })
 	instances.define("Camera", { get = { ViewportSize = always(WINDOW) } })
 	-- An input a test makes: nothing yet.
 	instances.define("InputObject", {

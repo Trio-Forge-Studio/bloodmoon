@@ -29,6 +29,7 @@ function failure.raise(...: any): never
 	return error(failure.new(...), 0)
 end
 
+local opening = require("./modules").opening
 local spec = require("./spec")
 
 -- Lines are cut at 100,000 bytes, so a long one is said in pieces: `+` after the mark when more follows.
@@ -207,6 +208,7 @@ local function place_of(own: Script, path: string): spec.Place
 				thrown_aside(thrown, at)
 			end)
 		end,
+		in_roblox = true,
 		module_of = function(file: string): any
 			return by_file[file]
 		end,
@@ -223,7 +225,7 @@ local function place_of(own: Script, path: string): spec.Place
 				end
 			end
 			-- On the first line, so that every line keeps its number.
-			local run, why = loadstring("local script = ...; " .. source, "=" .. name)
+			local run, why = loadstring(opening(source) .. source, "=" .. name)
 			if not run then
 				failure.raise(why, nil, nil, string.match(why, "^(.-:%d+): ") or `{name}:1`)
 			end
