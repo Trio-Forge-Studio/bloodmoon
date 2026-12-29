@@ -5,9 +5,9 @@ local enum = require("./enum")
 local kind = require("./kind")
 local missing = require("./missing")
 
--- parts: instances, on_frame(point, run, count), is_server, is_client
+-- parts: instances, clock, on_frame(point, run, count), is_server()
 return function(parts: any)
-	local instances = parts.instances
+	local instances, clock = parts.instances, parts.clock
 	local service: any = nil
 	local own: any = nil
 	local players = {}
@@ -40,7 +40,7 @@ return function(parts: any)
 	end
 
 	local function local_player(): any
-		return own
+		return clock.player() or own
 	end
 
 	local function by_character(_: any, character: any): any
@@ -89,6 +89,7 @@ return function(parts: any)
 				local reasons = enum.library.PlayerExitReason
 				local reason = if instances.kept(child).is_kicked then reasons.CreatorKick else reasons.Unknown
 				instances.fire(self, "PlayerRemoving", child, reason)
+				clock.leave(child)
 			end
 		end,
 	})
@@ -97,7 +98,7 @@ return function(parts: any)
 		methods = {
 			Kick = function(self: any)
 				kind.itself(self, "Kick")
-				if not parts.is_server then
+				if not parts.is_server() then
 					missing.raise("Player:Kick on the client", "it would end the game", 2)
 				end
 				instances.kept(self).is_kicked = true
@@ -129,6 +130,9 @@ return function(parts: any)
 		},
 	})
 
+	-- The test that ran when a player came. None for one who came before any.
+	local came: { [any]: any } = setmetatable({}, { __mode = "k" }) :: any
+
 	-- Studio gives those who test a place there numbers below zero.
 	local count = 0
 
@@ -144,18 +148,31 @@ return function(parts: any)
 			instances.create("PlayerScripts").Parent = player
 			own = player
 		end
+		came[player] = clock.whose()
 		player.Parent = service
 		return player
 	end
 
-	-- The player at this computer. `LocalPlayer` stays nil where the world is both sides, as in a place open in Studio.
+	players.all = all
+	-- Those who came while `test` ran, the first first.
+	function players.of(test: any): { any }
+		local list = {}
+		for _, player in all() do
+			if came[player] == test then
+				table.insert(list, player)
+			end
+		end
+		return list
+	end
+
+	-- The player at the world's own computer. `LocalPlayer` stays nil where the world is both sides, as in a place open in Studio.
 	function players.client(): any
 		return own or all()[1]
 	end
 
 	-- The same for what a client sends, which always comes from somebody.
 	function players.sender(): any
-		return players.client() or players.add()
+		return clock.player() or players.client() or players.add()
 	end
 
 	-- Humanoid ----------------------------------------------------------------------------------------------------
