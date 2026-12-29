@@ -353,9 +353,6 @@ priv fn Lower.is_read_later(mut l: Lower, a: syntax.Ast, name: u32) -> bool {
 
 /// What the call `call` makes of its argument at `at`.
 priv fn Lower.taken_by_call(mut l: Lower, a: syntax.Ast, call: u32, args: Vec<u32>, at: u64) -> ListUse {
-    for i in 0..at {
-        if a.nodes[args[i]].data is .Spread(_) { return .List }
-    }
     let .Some(sig) = l.c.node_sig.lookup(call) else { return .List }
     if l.c.node_generic.lookup(call) is .Some(made) && l.c.param_at(a, made.sig, at) is .Some(open) {
         let param = l.c.non_null(open)
@@ -405,15 +402,9 @@ priv fn Lower.takes_anything(mut l: Lower, ty: u32) -> bool {
     if ty == check.UNKNOWN || l.c.t.is_any(ty) { return true }
     let solid = l.c.non_null(ty)
     for part in l.c.t.parts(solid) {
-        if part == check.UNKNOWN || l.c.t.is_any(part) || check.is_empty(part) { return true }
-        match l.c.t.kinds[part] {
-            .Param { .. } => { if !l.is_listed_type(part) { return true } }
-            .Object(shape) => {
-                let s = l.c.t.shapes[shape]
-                if s.props.len() == 0 && s.calls.len() == 0 && s.news.len() == 0 && s.num_index is .None && s.str_index is .None && s.more_index.len() == 0 { return true }
-            }
-            _ => {}
-        }
+        // `{}` is hollow under a name too, as `defined` is.
+        if part == check.UNKNOWN || l.c.t.is_any(part) || check.is_empty(part) || l.c.t.is_hollow(part) { return true }
+        if l.c.t.kinds[part] is .Param { .. } && !l.is_listed_type(part) { return true }
     }
     false
 }

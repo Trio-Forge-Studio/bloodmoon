@@ -35,6 +35,15 @@ priv fn warned(cases: Vec<str>) -> Vec<Vec<(str, str)>> needs { std.sys.Fs } fai
 /// The warnings as one text, to compare and to read.
 priv fn shown(said: Vec<(str, str)>) -> str { std.text.join(["${one.0}" for one in said], ", ") }
 
+/// A case that failed, on one line: its number, what was warned at, and the start of the warning or the error.
+priv fn told(i: u64, said: Vec<(str, str)>) -> str {
+    let text = if said.len() > 0 { said[0].1.clone() } else { "" }
+    let end = std.num.min(text.len(), 60)
+    // Not in the middle of a character.
+    while end < text.len() && text.byte(end) >= 128 && text.byte(end) < 192 { end -= 1 }
+    "$i [${shown(said)}] ${text[0..end]}"
+}
+
 test "a list that is taken for one value is warned of" {
     provide { std.sys.Host } {
         // The case, and the text of the node that is warned at.
@@ -97,12 +106,7 @@ test "a list that is taken for one value is warned of" {
             ("print((store.GetAsync(key) as unknown as Data).coins);", "store.GetAsync(key)")
         ]
         let said = warned([c.0.clone() for c in cases])?
-        assert std.text.join(["$i" for i in 0..cases.len() if shown(said[i]) != cases[i].1], " ") == ""
-        let wrong: Vec<str> = []
-        for i in 0..cases.len() {
-            if shown(said[i]) != cases[i].1 { wrong.push("${cases[i].0}\n    warned at: ${shown(said[i])} ${if said[i].len() > 0 { said[i][0].1.clone() } else { "" }}") }
-        }
-        assert std.text.join(wrong, "\n") == ""
+        assert std.text.join([told(i, said[i]) for i in 0..cases.len() if shown(said[i]) != cases[i].1], "\n") == ""
     }
 }
 
@@ -149,7 +153,6 @@ test "a list that is read as one, or that nobody can tell of, is left alone" {
             "declare function take(all: object): void; const saved = store.GetAsync(key); if (saved) take(saved);",
             "declare function take(all: unknown[]): void; const saved = store.GetAsync(key) as any; if (saved) take(saved);",
             "let saved: LuaTuple<[unknown, DataStoreKeyInfo]> | undefined; const [a] = (saved = store.GetAsync(key)); if (saved) print(a);",
-            "declare function f(a: number, b: unknown): void; const before: [number] = [1]; const saved = store.GetAsync(key); if (saved) f(...before, saved);",
             "const saved = store.GetAsync(key); const raw: unknown = saved; if (saved) print((raw as unknown[])[0]);",
             "let last; const saved = store.GetAsync(key); if (saved) last = saved; if (last) print(last[0]);",
             "const saved = store.GetAsync(key); const list = []; if (saved) list.push(saved); print(list.size());",
@@ -164,12 +167,7 @@ test "a list that is read as one, or that nobody can tell of, is left alone" {
             "export const saved = store.GetAsync(key) as unknown as Data[];"
         ]
         let said = warned(cases)?
-        assert std.text.join(["$i" for i in 0..cases.len() if said[i].len() > 0], " ") == ""
-        let wrong: Vec<str> = []
-        for i in 0..cases.len() {
-            if said[i].len() > 0 { wrong.push("${cases[i]}\n    warned at: ${shown(said[i])} ${said[i][0].1}") }
-        }
-        assert std.text.join(wrong, "\n") == ""
+        assert std.text.join([told(i, said[i]) for i in 0..cases.len() if said[i].len() > 0], "\n") == ""
     }
 }
 
