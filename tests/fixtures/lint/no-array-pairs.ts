@@ -111,7 +111,3 @@ export function dead() {
 	return 0;
 	pairs(list);
 }
-
-export function shadow(pairs: (list: Array<number>) => void) {
-	pairs(list);
-}

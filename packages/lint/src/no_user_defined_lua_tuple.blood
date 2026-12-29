@@ -3,27 +3,42 @@ namespace lint
 const NO_LUA_TUPLE: str = "Disallow usage of the LuaTuple type keyword"
 
 /// `roblox-ts/no-user-defined-lua-tuple`: `LuaTuple<[a, b]>` in types that are not declarations, and
-/// calls of `$tuple`.
+/// calls of `$tuple`. The plugin goes by the names. Here nothing is said of a `LuaTuple` or a `$tuple` of the program's own,
+/// unless the compiler takes it for that of Roblox: it goes by the type.
 priv fn no_user_defined_lua_tuple(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
     match a.nodes[id].data {
         .Call { callee, .. } => {
             let at = bare(a, callee)
-            if !is_named(a, at, "$$tuple") || l.flag("allowTupleMacro", false) { return }
+            if !is_named(a, at, "$$tuple") || (is_programs(c, at) && !is_tuple_macro(c, a, at)) || l.flag("allowTupleMacro", false) { return }
             l.learn_names(a)
             let fix: Option<Edit> = if is_librarys(c, at) && gives_array(l, a, mut c, id) { instead(a, id, "[${items_of(a, id)}]") } else { .None }
             l.report(a, at, "Disallow usage of the $$tuple(...) call", fix)
         }
-        .Interface { name, .. } | .Alias { name, .. } => {
-            if is_named(a, name, "LuaTuple") { l.report(a, name, NO_LUA_TUPLE, .None) }
+        .Alias { name, ty, .. } => {
+            if is_named(a, name, "LuaTuple") && l.stands_for_tuple(a, mut c, ty) { l.report(a, name, NO_LUA_TUPLE, .None) }
         }
         .TName { name, .. } => {
-            if name != "LuaTuple" || is_heritage(a, id) || is_declared(a, id) { return }
+            if name != "LuaTuple" || is_heritage(a, id) || is_declared(a, id) || (is_programs(c, id) && !l.stands_for_tuple(a, mut c, id)) { return }
             l.learn_names(a)
             let start = a.nodes[id].start
             l.report_at(start, start + name.len().to_u32(), NO_LUA_TUPLE, l.without_tuple(a, mut c, id))
         }
         _ => {}
     }
+}
+
+/// Whether the compiler writes the type `ty` as several values. Without types nobody knows, and the rule is asked again with them.
+priv fn Look.stands_for_tuple(l: Look, a: syntax.Ast, mut c: check.Checker, ty: u32) -> bool {
+    if !l.checked { return false }
+    let whole = written(mut c, a, ty)
+    c.is_lua_tuple(whole)
+}
+
+/// Whether the expression `id` is the library's `$tuple` by its type, as the compiler asks: `const { $tuple } = held` may be that.
+priv fn is_tuple_macro(c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Some(sym) = c.b.globals.values.lookup("$$tuple") else { return false }
+    let .Some(ty) = c.sym_ty.lookup(sym) else { return false }
+    c.b.syms[sym].lib && type_at(c, a, id) == Option<u32>.Some(ty)
 }
 
 /// Whether the name `id` is one of the library, and not of the program.

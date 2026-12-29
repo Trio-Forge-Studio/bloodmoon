@@ -1,7 +1,7 @@
 namespace lint
 
 /// `roblox-ts/prefer-get-players`: `Players.GetChildren()`. The plugin goes by the name `Players`, or
-/// with `validateType` by the type.
+/// with `validateType` by the type. Here nothing is said by the name of what is surely something else.
 priv fn prefer_get_players(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
     let .Call { callee, .. } = a.nodes[id].data else { return }
     let at = bare(a, callee)
@@ -26,12 +26,33 @@ priv fn prefer_get_players(mut l: Look, a: syntax.Ast, mut c: check.Checker, id:
         if !is_builtin(mut c, a, ty, ["Players"]) || c.prop(a, ty, "GetPlayers") is .None { return }
     } else {
         let .Ident(name) = a.nodes[bare(a, object)].data else { return }
-        if name != "Players" { return }
+        if name != "Players" || is_other_players(a, mut c, bare(a, object)) { return }
     }
     // By the name it may be anything.
     let has_fix = loose_type_of(mut c, a, object) is .Some(ty) && all_have(mut c, a, ty, "GetPlayers")
     let fix: Option<Edit> = if has_fix { .Some(Edit { start: place.0, end: place.1, text: "GetPlayers" }) } else { .None }
     l.report(a, id, "Use Players.GetPlayers() instead of Players.GetChildren() for more accurate types.", fix)
+}
+
+/// Whether the name `id` surely stands for something else than Roblox's `Players`: for an object, a class or a namespace of the program's own, or
+/// for what has a type that has nothing to do with `Players`, such as a `Folder`. An `Instance` may be `Players`, and `Players & { map: Folder }` is.
+priv fn is_other_players(a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+    let sym = c.b.of[id]
+    if sym != check.NO_SYM && c.b.syms[sym].decls.len() > 0 {
+        let named = c.b.syms[sym].decls[0]
+        let decl = if a.nodes[named].data is .Ident(_) { a.parent(named) } else { named }
+        if a.nodes[decl].data is .Decl { init: .Some(init), .. } && a.nodes[bare(a, init)].data is .Object(_) { return true }
+    }
+    let robloxs = c.b.lib_type("Players")
+    let .Some(given) = loose_type_of(mut c, a, id) else { return false }
+    if robloxs == check.NO_SYM { return false }
+    let whole = c.t.reference(robloxs, "Players", [])
+    let parts = c.t.parts(c.non_null(given))
+    for part in parts {
+        if c.t.kinds[part] is .Ref { sym: made, .. } && c.b.syms[made].kind is .Class && !is_the_librarys(c, made) { continue }
+        if c.assignable(a, whole, part) || c.assignable(a, part, whole) { return false }
+    }
+    parts.len() > 0
 }
 
 /// Whether every value of `ty` has a property `name`, apart from a missing one.
