@@ -381,7 +381,9 @@ if (!flag("--one-core")) {
 	// A type error keeps roblox-ts's own refusals back, and either keeps the files back. The test of project
 	// references would need those projects built first.
 	const typed = everything.filter(f => !f.includes("projectReferences") && (answers.get(f).ok || (answers.get(f).text && problems(answers.get(f).text).every(p => !p.code))));
-	const parts = { "all files": everything, "those without type errors": typed, "those that compile": typed.filter(f => answers.get(f).ok) };
+	// A build refuses `@ts-nocheck`, which only `--each` lets be.
+	const compiling = typed.filter(f => answers.get(f).ok && !fs.readFileSync(path.join(suite, "src", f), "utf8").includes("@ts-nocheck"));
+	const parts = { "all files": everything, "those without type errors": typed, "those that compile": compiling };
 	for (const [name, list] of Object.entries(parts)) {
 		const [one, four] = [1, 4].map(cores => built(list, cores));
 		const found = [];
