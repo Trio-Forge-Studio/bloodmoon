@@ -42,3 +42,28 @@ test "a pair inside one that was given up is compared again" {
 test "a pair around one that was given up in another is given up as a whole" {
     assert given_up("hh", 80000)? == "$HELD\n$HELD\n$HELD"
 }
+
+/// How many errors a guard gives that compares `count` types with each other, where a relation may remember `most` pairs.
+priv fn told_of(count: u64, most: i64) -> u64 fails { syntax.Syntax } {
+    let one = std.text.join(["{ a: { b$i: 1 } }" for i in 0..count], " | ")
+    let two = std.text.join(["{ a: { b$i: 1 }; c: 1 }" for i in 0..count], " | ")
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", "declare function is(x: unknown): x is $two;\nexport function f(x: $one) { const y = is(x) ? x : 1; const z: typeof y = y; }\n")?
+    let c = start(a)
+    c.r.most = most
+    c.check_file(a, 0)
+    c.complete(a, [0])
+    assert c.diags.all { d => d.code == 2859 }
+    c.diags.len()
+}
+
+// Each of 60 is compared with each, and what is in it too: 17,940 pairs for one relation, 10,620 for another.
+test "what one relation remembers leaves the others all of theirs" {
+    assert told_of(60, 20000)? == 0
+    assert told_of(60, 16000)? > 0
+}
+
+// All of them are for one condition.
+test "a check that gives up thousands of comparisons tells of the first at each place" {
+    let told = told_of(60, 100)?
+    assert told > 0 && told < 10
+}

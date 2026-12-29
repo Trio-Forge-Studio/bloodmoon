@@ -67,6 +67,8 @@
   whole one there. The value can be another by then: see `not-its-type` in `docs/differences.md`.
 - `const known = level !== undefined` no longer tells what `level` is where it is a `var`, or declared in a `.d.ts` file without an import or export:
   TypeScript refuses `known ? level + 1 : 0` there, and so does Bloodmoon.
+- **"Excessive complexity comparing types" (TS2859) no longer comes too early.** Comparisons of another kind counted towards the limit too, which
+  TypeScript counts apart. Where the error does come, it is told once at each place, not once for each pair of types.
 
 #### Builds, `--watch` and the command line
 
