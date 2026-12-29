@@ -31,3 +31,39 @@ test "what one statement makes is not held against the next one" {
     for i in 0..50 { text.push("const a$i = 0 as unknown as [Tag<$i>, Tag<\"$i\">];\n") }
     assert said_of(text, 100)? == ""
 }
+
+// Nested references, aliases and interfaces that hold themselves, and generics handed to generics.
+const WOVEN: str = r#"
+type List<T> = { head: T, tail?: List<T> };
+type Json = string | number | Json[] | { [k: string]: Json };
+interface Chain<T> { next: Chain<[T]>; value: T; map<U>(f: (x: T) => U): Chain<U>; }
+declare const n: Chain<number>;
+const a = n.next.next.next.value;
+const b = n.map(x => [x, x] as const).map(y => ({ y })).next.value;
+function id<T extends List<T>>(x: T) { return x; }
+const c: List<List<number>> = { head: { head: 1 }, tail: { head: { head: 2 } } };
+type Twice<A> = [A, [A, A]];
+declare function wrap<A extends { [k: string]: unknown }, B = Twice<A>>(a: A): B;
+const d = wrap({ k: 1 });
+const e: Json = [1, ["a", { k: [2] }]];
+declare function pipe<A, B>(f: (a: A) => B): <C>(g: (b: B) => C) => (a: A) => C;
+declare function box<T extends Chain<T>>(x: T): [T];
+const f = pipe(box);
+class Held<T = Held> { one!: Held<[T]>; two<U extends T>(u: U): Held<U> { return this.one as any; } }
+const g = new Held<number>().one.one.two;
+"#
+
+test "wherever a statement is stopped, it ends in the one error for good" {
+    let whole = said_of(WOVEN, MOST_TYPES)?
+    let stopped: u64 = 0
+    for most in 0..300 {
+        let said = said_of(WOVEN, most)?
+        if said == whole { continue }
+        let once = said.ends_with("2589 for good") && said.find(" for good") == .Some(said.len() - 9)
+        // Held beside the whole, so that a failure shows what was said.
+        if !once { assert "$most: $said" == whole }
+        stopped += 1
+    }
+    assert stopped > 0
+}
+
