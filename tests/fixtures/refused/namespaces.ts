@@ -11,10 +11,10 @@ declare namespace A9 { const x: number; } declare namespace A9 { const y: number
 declare function A10(): void; declare namespace A10 { const y: number; } A10(); print(A10.y);
 interface A11 { a11: number } namespace A11 { export const x = 1; } const a11: A11 = { a11: A11.x }; print(a11);
 enum E12 { P } namespace E12 { export type T12 = number; } const e12: E12.T12 = E12.P; print(e12);
-namespace local1 { export const x = 1; } namespace and { export const x = 1; } print(and.x);
+namespace local1 { export const x = 1; } namespace and { export const x = 1; } print(and.x); // missed: it goes by another name in Luau
 namespace A15 { export const x = 1; } print(A15);
-namespace A17 { export const nil = 1; } print(A17.nil);
-namespace A18 { const nil = 1; print(nil); }
+namespace A17 { export const nil = 1; } print(A17.nil); // missed: it goes by another name in Luau
+namespace A18 { const nil = 1; print(nil); } // missed: it goes by another name in Luau
 namespace A34 { export function f() {} } A34.f = () => {};
 namespace A32 { export namespace B { export const x = 1; } } namespace A33 { export import Q = A32.B; } A33.Q = A32.B;
 namespace A30 { export namespace B { export const x = 1; } } A30.B = A30.B; namespace A31 { export enum E { P } export const enum K { P } } A31.E = A31.E;

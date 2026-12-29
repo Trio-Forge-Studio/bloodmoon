@@ -11,14 +11,14 @@ local pairs2 = {
 	p = { 3, 4 },
 }
 local function find(id)
-	for type, next in kinds do
+	for type_1, next_1 in kinds do
 		local _arg0 = function(e)
 			return e.id == id
 		end
 		-- ▼ ReadonlyArray.find ▼
 		local _result
-		for _i, _v in next do
-			if _arg0(_v, _i - 1, next) == true then
+		for _i, _v in next_1 do
+			if _arg0(_v, _i - 1, next_1) == true then
 				_result = _v
 				break
 			end
@@ -26,17 +26,17 @@ local function find(id)
 		-- ▲ ReadonlyArray.find ▲
 		local found = _result
 		if found then
-			return `{type} {found.id}`
+			return `{type_1} {found.id}`
 		end
 	end
 	return "none"
 end
 local function sum()
 	local total = 0
-	for error, _binding in pairs2 do
+	for error_1, _binding in pairs2 do
 		local a = _binding[1]
 		local b = _binding[2]
-		total += #error + a + b
+		total += #error_1 + a + b
 	end
 	return total
 end

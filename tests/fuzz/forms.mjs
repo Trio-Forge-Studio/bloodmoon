@@ -21,6 +21,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { random } from "./gen.mjs";
 import { reasons } from "../scripts/ours.mjs";
+import { isName } from "../scripts/stock-words.mjs";
 import { stepsHidden, writesHidden } from "./forms_hidden.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -91,7 +92,7 @@ const KNOWN = [
 	["everything of a file that is one type, taken whole, which Bloodmoon does not refuse", (c, x, y) => /^imports: export = a type; taken: all( taken and (passed on|given)|, not used)/.test(c.name) && y.code !== undefined],
 	["a name for a value of a namespace, taken as a type in another file", (c, x) => /^imports: import =; /.test(c.name) && x.problems?.every(p => p.code === 2749)],
 	["`await import()` of a file that is one type, which has no type here", (c, x) => /^imports: export = a type; taken: import\(\) awaited/.test(c.name) && x.code !== undefined],
-	["a loop that writes its variable behind a `!`, a cast or a `...`, where the variable has a name that Bloodmoon refuses in every other loop", (c, x, y) => x.code !== undefined && /[Ii]dentifier/.test(y.refused ?? "") && writesHidden(c.text)],
+	["a variable whose name Luau does not take, or the compiler uses, which goes by another one, shown by any_name.ts", (c, x, y) => y.code !== undefined && (/Invalid Luau Identifier: /.test(x.crash ?? "") || (x.problems?.length > 0 && x.problems.every(p => isName(p.text))))],
 	["`[super: string]` in a type, which Bloodmoon takes for an index signature", (c, x, y) => /as super$/.test(c.name) && x.problems?.some(p => p.code === 2466) && y.code !== undefined],
 ];
 /** The forms of `known.txt`, which a name begins with. `wrong` counts the cases that are wrong as it says, `right` those that no longer are. */
@@ -127,6 +128,7 @@ const OWN = [
 	["a counting loop sees a write to its variable behind a `!`, a cast or a `...`", "miscompiled_loops.ts", c => writesHidden(c.text) && /^\s*for \S+ = /m.test(c.theirs)],
 	["a name in brackets is no place of a list", "listed_keys.ts", c => /\["\w+" \+ 1\]/.test(c.theirs)],
 	["the names that the compiler makes are apart from the program's", "temporary_names.ts", (c, x, y) => /\[with \w+ as _\w*\]$/.test(c.name) && x.code !== y.code && unnumbered(x.code) === unnumbered(y.code)],
+	["a variable named as something that the compiler uses goes by another name", "any_name.ts", (c, x, y) => x.code !== y.code && renamed(c.name, y.code) === x.code],
 	["the clauses of a `switch` see what the others declare", "switch_scope.ts", c => /^(functions|classes): statement, in a case and used in another\b/.test(c.name)],
 	["`++` and `--` work out a target in parentheses once", "miscompiled_target_twice.ts", c => stepsHidden(c.text) && /^\s*(?!\s|\w+(\.\w+|\[(\w+|"[^"]*")\])? [-+]= 1$).+ [-+]= 1$/m.test(c.theirs)],
 	["a method that a static field or block calls through `super` gets the class", "static_super.ts", c => /^classes: .*; base: super (in a static block|static in a field)\b/.test(c.name)],
@@ -136,6 +138,11 @@ const OWN = [
 	["the left side of `in` runs before the right one", "effects_in.ts", (c, x, y) => keptKey.test(y.code ?? "") && flat(inPlace(y.code)) === flat(x.code ?? "")],
 	["an imported `let` is read from its module at each use", "modules/imported_lets", (c, x, y) => x.code !== y.code && /^imports: a list of a let; /.test(c.name) && /^local _\w+ = TS\.import\(/m.test(y.code)],
 ];
+/** The Luau of a case in which a variable was given the name that ends `name`, with that name for it. */
+const renamed = (name, luau) => {
+	const given = /\[with \w+ as (\w+)\]$/.exec(name)?.[1];
+	return given && luau?.replaceAll(new RegExp(`\\b${given}_1\\b`, "g"), given);
+};
 /** Without the numbers that keep names of the compiler apart: `_exp_1` is `_exp`, and `_2` is `_`. */
 const unnumbered = luau => luau?.replace(/\b(_[a-zA-Z]\w*?)_\d+\b/g, "$1").replace(/\b_\d+\b/g, "_");
 /** With Luau's own sort, and without the import of the runtime library. */

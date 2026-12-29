@@ -6,8 +6,8 @@ declare const text: string;
 // ---
 { const f = function* g() {}; }
 { const f = function* () {}; }
-{ function* end() {} }
-{ function* f(end: number) {} }
+{ function* end() {} } // missed: it goes by another name in Luau
+{ function* f(end: number) {} } // missed: it goes by another name in Luau
 { function* f() { yield* gen(); } }
 { function* f(): Generator<number> { yield* anything; } }
 { function* f(): Generator<number> { yield anything.x; } }

@@ -34,4 +34,4 @@ declare function f(until: number): void; f(1);
 print(elseif.a);
 print(self);
 const x: typeof end = { until: 1 };
-{ const end = 1; }
+{ const end = 1; } // missed: it goes by another name in Luau

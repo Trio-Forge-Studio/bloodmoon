@@ -242,8 +242,7 @@ such code wrote to, its values can stand one place too low: look at an old save.
 
 - **A counting loop sees every write to its variable**: behind a `!`, as in `for (let i = 0; i < 9; i++) { i! += 2; }`, behind a cast, and behind a
   `...` in a pattern. The loop went on from its own count as if nothing had been written, without an error and as with roblox-ts.
-  `bloodmoon/no-miscompiled` no longer warns of it. In such a loop a variable named like a global of Luau, such as `type`, is refused now, as in
-  every other loop. Give it another name.
+  `bloodmoon/no-miscompiled` no longer warns of it.
 - In `for (let i = 0; …)`, a second `i` inside the body, as in `if (…) { const i = "text"; continue; }`, no longer takes the place of the loop's own
   in the next turn. As with roblox-ts, the loop then stopped with an error or counted on from the wrong number.
   0.1.0-alpha.10 also has this with a `continue` in a `switch`, which was right in 0.1.0-alpha.9.

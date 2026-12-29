@@ -38,9 +38,9 @@ let f = () => 1;
 { const [p] = an4; }
 { const [{ a: p }] = an3; }
 { const { a: { q } } = an3[0]; }
-{ const [self] = xs; }
-{ const { id: next } = o; }
-{ const [and, end] = xs; }
+{ const [self] = xs; } // missed: it goes by another name in Luau
+{ const { id: next } = o; } // missed: it goes by another name in Luau
+{ const [and, end] = xs; } // missed: it goes by another name in Luau
 { [a, b] = [b, a], a = 1; }
 { print([a, b] = [b, a]); }
 { const [[p], q] = [xs, 1]; }
