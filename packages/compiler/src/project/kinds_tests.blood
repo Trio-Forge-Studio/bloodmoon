@@ -1,0 +1,48 @@
+namespace project
+
+/// What a build of `/work/game` says, and whether it wrote the runtime library, which no package gets.
+priv fn built_as(args: Vec<str>) -> (str, bool) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
+    let lib = "/work/game/include/RuntimeLib.luau"
+    if std.sys.Fs.exists(lib)? { std.sys.Fs.remove(lib)? }
+    let held = Held { given: .Some(syntax.Ast.new()) }
+    let said = try { build_with(command(args, "/work/game")?, mut held)?.show(.Plain) } catch { why => why.show(.Plain) }
+    (said, std.sys.Fs.exists(lib)?)
+}
+
+priv fn name_it(about: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.write_text("/work/game/package.json", about)? }
+
+test "a scoped name makes no package any more, and whoever has one is told which line to write" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_game()?
+        let none: Vec<str> = []
+        assert built_as(none)? == ("", true)
+
+        name_it("{ \"name\": \"@me/game\" }")?
+        let warned = built_as(none)?
+        assert warned.0 == "warning bloodmoon: \"@me/game\" is built as a game or a model, as its Rojo project says. Its scoped name made it a package before. If it is one, write \"type\": \"package\" in the section \"build\" of bloodmoon.json, as in { \"build\": { \"type\": \"package\" } }. To end this warning, say \"game\" or \"model\" there."
+        assert warned.1
+
+        // Said in either place, there is nothing more to say.
+        assert built_as(["--type", "game"])? == ("", true)
+        std.sys.write_text("/work/game/bloodmoon.json", "{ \"build\": { \"type\": \"package\" } }")?
+        assert built_as(none)? == ("", false)
+        std.sys.write_text("/work/game/bloodmoon.json", "{ \"build\": { \"type\": \"model\" } }")?
+        assert built_as(none)? == ("", true)
+        std.sys.Fs.remove("/work/game/bloodmoon.json")?
+
+        // What has the marks of a package is not built as anything else unasked.
+        for (name, why) in [("\"types\": \"out/index.d.ts\"", "package.json names its types"), ("\"typings\": \"out/index.d.ts\"", "package.json names its types")] {
+            name_it("{ \"name\": \"@me/thing\", $name }")?
+            let refused = built_as(none)?
+            assert refused.0 == "error: Say what \"@me/thing\" is. Its scoped name made it a package before, and $why. For a package, write \"type\": \"package\" in the section \"build\" of bloodmoon.json, as in { \"build\": { \"type\": \"package\" } }. For a game or a model, say \"game\" or \"model\" there."
+            assert !refused.1
+        }
+        name_it("{ \"name\": \"@me/thing\" }")?
+        let options = std.sys.Fs.read_text("/work/game/tsconfig.json")?
+        std.sys.write_text("/work/game/tsconfig.json", options.replace("\"strict\": true", "\"strict\": true, \"declaration\": true"))?
+        assert built_as(none)?.0.contains("and it writes declarations.")
+        // A name without a scope never said it.
+        name_it("{ \"name\": \"thing\", \"types\": \"out/index.d.ts\" }")?
+        assert built_as(none)? == ("", true)
+    }
+}

@@ -79,9 +79,12 @@ export function lay(dir, own, name, extra, reads = false) {
 	// Stock reads the settings of a build from `rbxts` in `tsconfig.json`, Bloodmoon from `bloodmoon.json`.
 	for (const f of fs.globSync("**/bloodmoon.json", { cwd: dir, exclude: f => path.basename(f) === "node_modules" })) {
 		const { build } = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+		// A scoped name makes a package of it for stock, so that says nothing more.
+		const about = path.join(dir, path.dirname(f), "package.json");
+		if (build?.type === "package" && fs.existsSync(about) && /"name"\s*:\s*"@[^"/]+\//.test(fs.readFileSync(about, "utf8"))) delete build.type;
 		const config = path.join(dir, path.dirname(f), "tsconfig.json");
 		// Before the last brace, so that no line moves.
-		if (build !== undefined && fs.existsSync(config)) put(config, fs.readFileSync(config, "utf8").replace(/\}(?=\s*$)/, `, "rbxts": ${JSON.stringify(build)}}`));
+		if (Object.keys(build ?? {}).length > 0 && fs.existsSync(config)) put(config, fs.readFileSync(config, "utf8").replace(/\}(?=\s*$)/, `, "rbxts": ${JSON.stringify(build)}}`));
 	}
 	const other = [...new Set(configs().match(/rbxts-transform-(?:debug|env)\b/g))];
 	for (const one of other) {

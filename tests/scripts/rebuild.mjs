@@ -196,7 +196,7 @@ function runClean(dir, words) {
 	const settings = all.get("bloodmoon.json") ?? "";
 	// A package gets no runtime library. One from when an edit had made it something else stays.
 	const kind = words.join(" ").match(/--type[ =](\w+)/)?.[1] ?? settings.match(/"build"\s*:\s*\{[^}]*"type"\s*:\s*"(\w+)"/)?.[1];
-	const isPackage = kind ? kind === "package" : /"name"\s*:\s*"@[^"/]+\//.test(all.get("package.json") ?? "");
+	const isPackage = kind === "package";
 	const isRuntime = f => /\/(Promise|RuntimeLib)\.luau?$/.test(f);
 	// Nor does a build write what an edit put beside that library, or to `out` when its output is elsewhere. What is in `src` it reads.
 	const outDir = path.posix.normalize(settings.match(/"outDir"\s*:\s*"([^"]+)"/)?.[1] ?? "out");

@@ -369,7 +369,11 @@ It takes these options of `rbxtsc`, on the command line or in the section `build
 `--type`, `--rojo`, `-i`/`--includePath`, `--verbose` and `--allowCommentDirectives`. The others are refused, with what to do
 about each (`packages/compiler/src/project/old_settings.blood`). As in roblox-ts, `--verbose` is taken on the command line only. A section
 `rbxts` of `tsconfig.json`, or of one that it extends, is an error that says for each setting what to write in `bloodmoon.json`
-(`packages/compiler/src/project/build_settings.blood`). The nearest `bloodmoon.json` counts, and its paths start from its folder. A file that
+(`packages/compiler/src/project/build_settings.blood`). The nearest `bloodmoon.json` counts, and its paths start from its folder.
+
+A project is a package when `bloodmoon.json` or `--type` says so, and else a game or a model, as its Rojo project says. roblox-ts goes
+by the scope in the name of `package.json`. A project with such a name that says nothing is told which line to write, with an error
+where it has declarations or `types` and a warning otherwise (`packages/compiler/src/project/kinds.blood`). A file that
 would not change is never written again.
 
 `--traces`, also with `-w`, adds the folder `traces` to the first output folder that the Rojo project puts into

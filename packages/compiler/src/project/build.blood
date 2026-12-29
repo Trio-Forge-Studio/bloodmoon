@@ -6,7 +6,6 @@ pub struct Site {
     options: Options
     /// The folder the compiler was started in.
     here: str
-    is_package: bool
     modules: str
     include: str
     rojo: Option<str>
@@ -46,9 +45,6 @@ priv fn find_up(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
     }
 }
 
-/// Whether a `package.json` gives its package a scope.
-priv fn is_scoped(name: str) -> bool { name.starts_with("@") && !name.starts_with("@/") && name.contains("/") }
-
 /// What somebody can do who has no `tsconfig.json`.
 const NO_PROJECT: str = "Run this in the folder of your project. If you have none yet, make one: npx bloodmoon init"
 
@@ -66,7 +62,6 @@ priv fn make_site(c: Config, options: Options, here: str, mut notes: Problems) -
     let dir = c.dir.clone()
     let .Some(about) = find_up(dir, "package.json") else { fail stop("Unable to find package.json") }
     let named = try { read_json(about)? } catch { Refused { .. } => std.json.Value.Null }
-    let is_package = named.get_view("name") is .Some(v) && v.as_str() is .Some(name) && is_scoped(name)
     let include = if options.include_path == "" { rojo.join(dir, "include") } else { rojo.join(here, options.include_path) }
     let config: Option<str> = .None
     if options.rojo != "" {
@@ -77,11 +72,12 @@ priv fn make_site(c: Config, options: Options, here: str, mut notes: Problems) -
         if found.1 is .Some(why) { notes.say(why) }
     }
     if !c.is_solution() { check_options(c, dir)? }
-    Site { config: c.clone(), options: options.clone(), here: here.clone(), is_package, modules: rojo.join(rojo.parent(about), "node_modules"), include: move include, rojo: move config, out: c.text("outDir") }
+    if options.kind is .None && (!c.is_solution() || config is .Some(_)) { check_said_kind(c, named, here, mut notes)? }
+    Site { config: c.clone(), options: options.clone(), here: here.clone(), modules: rojo.join(rojo.parent(about), "node_modules"), include: move include, rojo: move config, out: c.text("outDir") }
 }
 
 /// Whether it is built as a package, as far as that is known before its Rojo project is read.
-pub fn Site.acts_as_package(s: Site) -> bool { s.options.kind == .Some(Kind.Package) || (s.options.kind is .None && s.is_package) }
+pub fn Site.acts_as_package(s: Site) -> bool { s.options.kind == .Some(Kind.Package) }
 
 /// The folder that holds all of `dirs`.
 pub fn ancestor(dirs: Vec<str>) -> str {
@@ -734,7 +730,7 @@ priv fn needs_jsx(a: syntax.Ast, at: u64, mut wrong: Problems) {
 priv fn routes_of(site: Site, translator: rojo.Translator, move shown: Map<str, str>, known: Option<rojo.Resolver>, mut notes: Problems) -> Router needs { std.sys.Fs } fails { Refused } {
     let resolver = known.clone() ?? read_rojo(site)?
     for w in resolver.warnings { notes.say(w) }
-    let kind = site.options.kind ?? (if site.is_package { Kind.Package } else if resolver.is_game { Kind.Game } else { Kind.Model })
+    let kind = site.options.kind ?? (if resolver.is_game { Kind.Game } else { Kind.Model })
     let r = Router {
         kind, translator: translator.clone(), resolver: move resolver, shown: move shown, dir: site.config.dir.clone(),
         modules: site.modules.clone(), type_roots: site.config.list("typeRoots"), is_printed: site.config.transformers.len() > 0, cuts_end: site.config.entry(FLAMEWORK) is .Some(_),

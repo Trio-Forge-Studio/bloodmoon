@@ -303,20 +303,23 @@ const empty = (dir, config, top, hides) => {
 };
 
 /// Runs a compiler on a project, and keeps what it writes in `dir/.NAME`.
-/// Bloodmoon reads the settings of a build from `bloodmoon.json`, not from `rbxts` in `tsconfig.json`, so for its builds
-/// they move there. The old name changes, so that every line stays where it was. Gives what puts them back.
+/// Bloodmoon reads the settings of a build from `bloodmoon.json`, not from `rbxts` in `tsconfig.json`, and takes a project
+/// for a package only when that says so. For its builds both are written there. The old name changes, so that every line stays where it was. Gives what puts them back.
 const moveSettings = (command, dir) => {
 	const before = new Map();
 	const configs = command === byStockCli ? [] : fs.globSync("**/tsconfig*.json", { cwd: dir, exclude: f => path.basename(f) === "node_modules" });
 	for (const file of configs.map(f => path.join(dir, f))) {
 		const text = fs.readFileSync(file, "utf8");
 		const old = ts.parseConfigFileTextToJson(file, text).config?.rbxts;
-		if (old === undefined) continue;
+		// A scoped name makes a package of a project for roblox-ts only.
+		const about = path.join(path.dirname(file), "package.json");
+		const scoped = fs.existsSync(about) && /^@[^/]+\//.test(json(about).name ?? "") ? { type: "package" } : {};
+		if (old === undefined && scoped.type === undefined) continue;
 		const settings = path.join(path.dirname(file), "bloodmoon.json");
 		if (!before.has(settings)) before.set(settings, fs.existsSync(settings) ? fs.readFileSync(settings, "utf8") : undefined);
 		const own = fs.existsSync(settings) ? ts.parseConfigFileTextToJson(settings, fs.readFileSync(settings, "utf8")).config : {};
-		const kept = Object.entries(old).filter(([name]) => ["type", "rojo", "includePath", "allowCommentDirectives"].includes(name));
-		fs.writeFileSync(settings, JSON.stringify({ ...own, build: { ...own.build, ...Object.fromEntries(kept) } }));
+		const kept = Object.entries(old ?? {}).filter(([name]) => ["type", "rojo", "includePath", "allowCommentDirectives"].includes(name));
+		fs.writeFileSync(settings, JSON.stringify({ ...own, build: { ...scoped, ...own.build, ...Object.fromEntries(kept) } }));
 		before.set(file, text);
 		fs.writeFileSync(file, text.replace(/"rbxts"(?=\s*:)/, '"rbxts, moved"'));
 	}

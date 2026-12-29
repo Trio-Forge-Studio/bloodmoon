@@ -1,0 +1,26 @@
+namespace project
+
+// What a project is: a game, a model or a package. It is a package when `bloodmoon.json` or `--type` says so, and a game
+// or a model otherwise, as its Rojo project says. A scoped name in `package.json` made it a package once, so whoever has
+// one and says nothing is told which line to write.
+
+/// Whether a `package.json` gives its package a scope.
+priv fn is_scoped(name: str) -> bool { name.starts_with("@") && !name.starts_with("@/") && name.contains("/") }
+
+/// Tells a project with a scoped name in `named`, its `package.json`, how to say what it is: with an error where it has
+/// what a package needs, and with a warning otherwise. Only for a project that says nothing of its type.
+pub fn check_said_kind(c: Config, named: std.json.Value, here: str, mut notes: Problems) fails { Refused } {
+    let name = if named.get_view("name") is .Some(v) && v.as_str() is .Some(n) { n.clone() } else { "" }
+    if !is_scoped(name) { return }
+    let file = rojo.relative(here, if c.build.file != "" { c.build.file.clone() } else { rojo.join(c.dir, settings.FILE) })
+    let line = "\"type\": \"package\" in the section \"build\" of $file, as in { \"build\": { \"type\": \"package\" } }"
+    let has = if c.declares() {
+        "it writes declarations"
+    } else if named.get_view("types") is .Some(_) || named.get_view("typings") is .Some(_) {
+        "package.json names its types"
+    } else {
+        notes.say("warning bloodmoon: \"$name\" is built as a game or a model, as its Rojo project says. Its scoped name made it a package before. If it is one, write $line. To end this warning, say \"game\" or \"model\" there.")
+        return
+    }
+    fail stop("error: Say what \"$name\" is. Its scoped name made it a package before, and $has. For a package, write $line. For a game or a model, say \"game\" or \"model\" there.")
+}
