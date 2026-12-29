@@ -103,6 +103,64 @@ assert(heard() === "paid of 120, paid of 70, 280 -1 false");
 assert(ran(mixed(60)) === "NoCoins 40");
 assert(heard() === "paid of 60");
 
+// In a `try`: what a program returns gets out, with its value. A failure is no error: it passes a `catch` by, and runs a `finally`
+const guarded = Effect.fn(function* (coins: number, how: string) {
+	try {
+		if (how === "throw") throw "broke";
+		if (how === "value") return coins;
+		if (how === "of another") return yield* pay(coins);
+		const left = yield* pay(coins);
+		say(`left ${left}`);
+	} catch (error) {
+		say("caught");
+		return yield* pay(coins);
+	}
+	return "end";
+});
+const cleaned = Effect.fn(function* (coins: number, how: string) {
+	try {
+		try {
+			if (how === "value") return coins;
+			say(`left ${yield* pay(coins)}`);
+		} finally {
+			say("inner");
+		}
+	} catch (error) {
+		yield* pay(coins);
+	} finally {
+		say("outer");
+	}
+	return "end";
+});
+/** One `break` and a failure in the same `try` */
+const looped = Effect.fn(function* (coins: number) {
+	for (const at of $range(1, 3)) {
+		try {
+			if (at === 3) break;
+			coins = yield* pay(coins);
+		} finally {
+			say(`at ${at}`);
+		}
+	}
+	return coins;
+});
+assert(ran(guarded(80, "value")) === "gave 80");
+assert(ran(guarded(80, "of another")) === "gave 30");
+assert(ran(guarded(10, "of another")) === "NoCoins 40");
+assert(ran(guarded(80, "on")) === "gave end");
+assert(ran(guarded(10, "on")) === "NoCoins 40");
+assert(ran(guarded(80, "throw")) === "gave 30");
+assert(ran(guarded(10, "throw")) === "NoCoins 40");
+assert(heard() === "paid of 80, paid of 80, left 30, caught, paid of 80, caught");
+assert(ran(cleaned(80, "value")) === "gave 80");
+assert(ran(cleaned(80, "on")) === "gave end");
+assert(ran(cleaned(10, "on")) === "NoCoins 40");
+assert(heard() === "inner, outer, paid of 80, left 30, inner, outer, inner, outer");
+assert(ran(looped(200)) === "gave 100");
+assert(heard() === "paid of 200, at 1, paid of 150, at 2, at 3");
+assert(ran(looped(60)) === "NoCoins 40");
+assert(heard() === "paid of 60, at 1, at 2");
+
 // A program in a program, and one that gives nothing
 Effect.run(
 	Effect.gen(function* () {

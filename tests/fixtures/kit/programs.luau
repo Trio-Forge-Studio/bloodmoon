@@ -219,6 +219,122 @@ assert(ran({
 assert(heard() == "paid of 120, paid of 70, 280 -1 false")
 assert(ran(mixed(60)) == "NoCoins 40")
 assert(heard() == "paid of 60")
+-- In a `try`: what a program returns gets out, with its value. A failure is no error: it passes a `catch` by, and runs a `finally`
+local guarded = function(coins, how)
+	return {
+		run = function()
+			local _success, _left_2, _value = pcall(function()
+				if how == "throw" then
+					error("broke")
+				end
+				if how == "value" then
+					return true, table.pack(nil, coins)
+				end
+				if how == "of another" then
+					return true, table.pack(pay(coins))
+				end
+				local _failure, left = pay(coins)
+				if _failure then
+					return true, table.pack(_failure)
+				end
+				say(`left {left}`)
+			end)
+			if not _success then
+				say("caught")
+				return pay(coins)
+			elseif _left_2 then
+				return unpack(_value, 1, _value.n)
+			end
+			return nil, "end"
+		end,
+	}
+end
+local cleaned = function(coins, how)
+	return {
+		run = function()
+			local _success, _left_2, _value = pcall(function()
+				local _success_1, _left_3, _value_1 = pcall(function()
+					if how == "value" then
+						return true, table.pack(nil, coins)
+					end
+					local _failure, _value_2 = pay(coins)
+					if _failure then
+						return true, table.pack(_failure)
+					end
+					say(`left {_value_2}`)
+				end)
+				say("inner")
+				if not _success_1 then
+					error(_left_3, 0)
+				elseif _left_3 then
+					return true, _value_1
+				end
+			end)
+			if not _success then
+				_success, _left_2, _value = pcall(function()
+					local _failure = pay(coins)
+					if _failure then
+						return true, table.pack(_failure)
+					end
+				end)
+			end
+			say("outer")
+			if not _success then
+				error(_left_2, 0)
+			elseif _left_2 then
+				return unpack(_value, 1, _value.n)
+			end
+			return nil, "end"
+		end,
+	}
+end
+-- One `break` and a failure in the same `try`
+local function _run_2(coins)
+	for at = 1, 3 do
+		local _success, _left_2, _value = pcall(function()
+			if at == 3 then
+				return "break"
+			end
+			local _failure, _value_1 = pay(coins)
+			if _failure then
+				return "return", table.pack(_failure)
+			end
+			coins = _value_1
+		end)
+		say(`at {at}`)
+		if not _success then
+			error(_left_2, 0)
+		elseif _left_2 == "return" then
+			return unpack(_value, 1, _value.n)
+		elseif _left_2 then
+			break
+		end
+	end
+	return nil, coins
+end
+local looped = function(_arg)
+	return {
+		run = function()
+			return _run_2(_arg)
+		end,
+	}
+end
+assert(ran(guarded(80, "value")) == "gave 80")
+assert(ran(guarded(80, "of another")) == "gave 30")
+assert(ran(guarded(10, "of another")) == "NoCoins 40")
+assert(ran(guarded(80, "on")) == "gave end")
+assert(ran(guarded(10, "on")) == "NoCoins 40")
+assert(ran(guarded(80, "throw")) == "gave 30")
+assert(ran(guarded(10, "throw")) == "NoCoins 40")
+assert(heard() == "paid of 80, paid of 80, left 30, caught, paid of 80, caught")
+assert(ran(cleaned(80, "value")) == "gave 80")
+assert(ran(cleaned(80, "on")) == "gave end")
+assert(ran(cleaned(10, "on")) == "NoCoins 40")
+assert(heard() == "inner, outer, paid of 80, left 30, inner, outer, inner, outer")
+assert(ran(looped(200)) == "gave 100")
+assert(heard() == "paid of 200, at 1, paid of 150, at 2, at 3")
+assert(ran(looped(60)) == "NoCoins 40")
+assert(heard() == "paid of 60, at 1, at 2")
 -- A program in a program, and one that gives nothing
 effect.run(function()
 	local _failure, inner = (function()

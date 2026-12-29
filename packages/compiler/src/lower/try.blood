@@ -155,6 +155,29 @@ priv fn Lower.look_for_ways(mut l: Lower, a: syntax.Ast, id: u32, in_loop: bool,
     for kid in a.children(id) { l.look_for_ways(a, kid, has_loop, has_switch, mut known) }
 }
 
+/// A program returns two values, the failure and the value, so its `try` keeps all that is returned. A `yield*` returns too,
+/// when what it runs fails.
+priv fn Tried.take_program(mut known: Tried, a: syntax.Ast, body: u32, handler: Option<u32>) {
+    if runs_program(a, body) { known.returns = true }
+    if handler is .Some(h) {
+        if runs_program(a, h) { known.returns = true }
+    }
+    if known.returns { known.packs = true }
+}
+
+/// Whether `id` has a `yield*` outside of the functions in it.
+priv fn runs_program(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Yield { all: true, .. } => { return true }
+        .Func { .. } => { return false }
+        _ => {}
+    }
+    for kid in a.children(id) {
+        if runs_program(a, kid) { return true }
+    }
+    false
+}
+
 // ---- The statement ----
 
 priv fn Lower.block_function(mut l: Lower, a: syntax.Ast, block: u32) -> luau.Expr { .Func { params: [], varargs: false, body: l.statements(a, block, a.children(block)) } }
@@ -233,6 +256,7 @@ priv fn Lower.push_try(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, id
     let ways = Tried {}
     l.look_for_ways(a, body, false, false, mut ways)
     if last is .Some(_) && handler is .Some(h) { l.look_for_ways(a, h, false, false, mut ways) }
+    if l.in_program(a, id) { ways.take_program(a, body, if last is .Some(_) { handler } else { .None }) }
     let count: u64 = (if ways.returns { 1 } else { 0 }) + (if ways.breaks { 1 } else { 0 }) + (if ways.continues { 1 } else { 0 })
     l.tries.insert(id, Tried { is_alone: count == 1, packs: ways.packs })
     let success = l.temp("success")
