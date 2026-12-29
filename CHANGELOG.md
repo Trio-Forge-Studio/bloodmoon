@@ -45,6 +45,9 @@
 
 #### Types and errors
 
+- **The error for a name that you cannot use says which name it is, why, and what to do**: "Cannot use the name `next`, which the compiled Luau
+  needs for itself. Give it another name." It was "Cannot use identifier reserved for compiler internal usage.", as with roblox-ts. The errors for
+  Luau's keywords, for names with characters that Luau does not take, and for the members `new` and `__index` of a class do the same.
 - An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
   `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
 
