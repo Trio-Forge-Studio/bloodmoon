@@ -49,15 +49,17 @@ priv fn Lower.new_set(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args
         if !spreads { return .Set(l.in_order(a, mut out, items)) }
     }
     let result = l.keep(mut out, .Set([]), "set")
-    let from = l.expr(a, mut out, args[0])
-    let v = l.temp("v")
-    out.push(.For { names: [l.temp(""), v.clone()], expr: move from, body: [set(luau.index(result.clone(), move v), "=", .True)] })
+    let given = l.given_loop(a, mut out, args[0])
+    out.push(.For { names: given.names.clone(), expr: given.of.clone(), body: [set(luau.index(result.clone(), given.item.clone()), "=", .True)] })
     result
 }
 
 priv fn Lower.new_map(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> luau.Expr {
     if args.len() == 0 { return .Table([]) }
-    let from = l.expr(a, mut out, args[0])
+    // A view of a map or a set is no value in Luau, so it is not asked for as one.
+    let viewed = l.view_of(a, args[0]) is .Some(_) || l.entries_of(a, args[0]) is .Some(_)
+    let from: luau.Expr = .None
+    if !viewed { from = l.expr(a, mut out, args[0]) }
     if from is .Array(entries) {
         let pairs: u64 = 0
         for e in entries {
@@ -71,9 +73,16 @@ priv fn Lower.new_map(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args
             return table.done()
         }
     }
+    let source = if viewed { Source.Array } else { l.given_source(a, args[0]) }
     let result = l.keep(mut out, .Table([]), "map")
-    let v = l.temp("v")
-    let body: Vec<luau.Stmt> = [set(luau.index(result.clone(), luau.index(v.clone(), luau.number(1))), "=", luau.index(v.clone(), luau.number(2)))]
-    out.push(.For { names: [l.temp(""), move v], expr: move from, body: move body })
+    let given = if viewed { l.given_loop(a, mut out, args[0]) } else { l.given_from(a, mut out, args[0], source, move from) }
+    let key = luau.index(given.item.clone(), luau.number(1))
+    let value = luau.index(given.item.clone(), luau.number(2))
+    // A pair that the loop hands on in two names is not made first.
+    if given.item is .Array(pair) && pair.len() == 2 {
+        key = pair[0].clone()
+        value = pair[1].clone()
+    }
+    out.push(.For { names: given.names.clone(), expr: given.of.clone(), body: [set(luau.index(result.clone(), move key), "=", move value)] })
     result
 }

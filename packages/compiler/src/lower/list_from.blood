@@ -20,11 +20,12 @@ pub fn Lower.array_from(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     }
     let source_node = args[0]
     let pairs = l.entries_of(a, source_node)
-    let kind = if pairs is .Some(_) { Source.Array } else { l.source_of(a, source_node) }
+    let viewed = l.view_of(a, source_node)
+    let kind = if pairs is .Some(_) || viewed is .Some(_) { Source.Array } else { l.source_of(a, source_node) }
     // The source is worked out before the function that is given.
     let held: Vec<luau.Stmt> = []
     let from: luau.Expr = .None
-    if pairs is .None { from = l.expr(a, mut held, source_node) }
+    if viewed is .Some(v) { from = l.expr(a, mut held, v.object) } else if pairs is .None { from = l.expr(a, mut held, source_node) }
     let run: Option<luau.Expr> = .None
     if args.len() > 1 {
         let before: Vec<luau.Stmt> = []
@@ -36,7 +37,7 @@ pub fn Lower.array_from(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     } else {
         out.append_move(std.mem.take(mut held))
     }
-    if pairs is .None && kind == Source.Array {
+    if pairs is .None && viewed is .None && kind == Source.Array {
         let .Some(callback) = run else { return luau.lib_call("table", "clone", [move from]) }
         let list = l.keep_unless_id(mut out, move from, "exp")
         let result = l.keep(mut out, luau.lib_call("table", "create", [luau.unary("#", list.clone())]), "result")
@@ -48,6 +49,10 @@ pub fn Lower.array_from(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     }
     let result = l.keep(mut out, .Array([]), "result")
     let length = l.keep(mut out, luau.number(0), "length")
+    if viewed is .Some(v) {
+        l.view_spread(mut out, v.view, move from, result, length, run)
+        return result
+    }
     if pairs is .Some(object) {
         if run is .Some(_) {
             l.report(id, "Bloodmoon does not support `Array.from` of `entries()` with a function yet: call `map` on what `Array.from` gives")

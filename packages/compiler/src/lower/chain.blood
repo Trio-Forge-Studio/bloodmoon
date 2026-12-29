@@ -65,6 +65,10 @@ pub fn Lower.chain(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
         let made = l.array_from(a, mut out, parts.0[0].node)
         return l.steps(a, mut out, parts.0, 1, move made, mut temp)
     }
+    if parts.0.len() > 0 && !parts.0[0].opt && !parts.0[0].call_opt && parts.0[0].access != parts.0[0].node && l.is_group_by(a, parts.0[0].access) {
+        let made = l.group_by(a, mut out, parts.0[0].node)
+        return l.steps(a, mut out, parts.0, 1, move made, mut temp)
+    }
     let base = l.expr(a, mut out, parts.1)
     l.steps(a, mut out, parts.0, 0, move base, mut temp)
 }
@@ -187,7 +191,13 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
         .Member { object, name, .. } => {
             l.not_any(a, object)
             l.check_access(a, item.node)
-            let read = if name == "length" { l.read_length(a, mut out, item.node, l.type_of(a, object), move base) } else { luau.prop(move base, name) }
+            let read = if name == "length" {
+                l.read_length(a, mut out, item.node, l.type_of(a, object), move base)
+            } else if name == "size" {
+                l.read_size(a, mut out, item.node, l.type_of(a, object), move base)
+            } else {
+                luau.prop(move base, name)
+            }
             let whole = l.deleted(a, mut out, item.node, move read)
             l.mark_member(a, item.node, move whole)
         }
@@ -199,6 +209,10 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
             // `list["length"]`.
             if a.nodes[a.skip_down(index)].data is .Str(key) && key == "length" && !(l.length_of(a, of) is .Field) {
                 let count = l.read_length(a, mut out, item.node, of, move base)
+                return l.deleted(a, mut out, item.node, move count)
+            }
+            if a.nodes[a.skip_down(index)].data is .Str(key) && key == "size" && !(l.size_of(a, of) is .Field) {
+                let count = l.read_size(a, mut out, item.node, of, move base)
                 return l.deleted(a, mut out, item.node, move count)
             }
             let before: Vec<luau.Stmt> = []

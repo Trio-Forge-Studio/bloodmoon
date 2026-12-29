@@ -70,7 +70,7 @@ pub fn Lower.source_of(mut l: Lower, a: syntax.Ast, node: u32) -> Source {
 // ---- `for of` ----
 
 /// The variable a loop gives each value to. `first` gets what must open the body for it.
-priv fn Lower.loop_head(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, init: u32) -> luau.Expr {
+pub fn Lower.loop_head(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, init: u32) -> luau.Expr {
     if a.nodes[init].data is .Var { decls, .. } {
         let .Decl { name, .. } = a.nodes[decls[0]].data else { return .None }
         return l.bound_name(a, mut first, name)
@@ -219,6 +219,10 @@ pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: 
         l.entries_loop(a, mut out, init, list, body)
         return
     }
+    if l.view_of(a, expr) is .Some(viewed) {
+        l.view_for(a, mut out, init, viewed, body)
+        return
+    }
     let of = l.expr(a, mut out, expr)
     let code = l.nested(a, body)
     let first: Vec<luau.Stmt> = []
@@ -265,7 +269,7 @@ pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: 
     out.push(.For { names: move names, expr: move of, body: move inside })
 }
 
-priv fn each_char(move of: luau.Expr) -> luau.Expr { luau.lib_call("string", "gmatch", [move of, luau.prop(luau.name("utf8"), "charpattern")]) }
+pub fn each_char(move of: luau.Expr) -> luau.Expr { luau.lib_call("string", "gmatch", [move of, luau.prop(luau.name("utf8"), "charpattern")]) }
 
 /// The arguments when `expr` is a call to `$range`. What is called only has to have its type:
 /// `[$range][0](1, 9)` is one, and `($range as F)(1, 9)` is not.
@@ -372,7 +376,7 @@ pub fn Lower.spread_loop(mut l: Lower, a: syntax.Ast, expr: u32, mut out: Vec<lu
 }
 
 /// `item`, or what `run` gives for it and its index, as `Array.from` has it. `length` counts the item.
-priv fn run_on(run: Option<luau.Expr>, item: luau.Expr, length: luau.Expr) -> luau.Expr {
+pub fn run_on(run: Option<luau.Expr>, item: luau.Expr, length: luau.Expr) -> luau.Expr {
     let .Some(callback) = run else { return item.clone() }
     luau.call(callback.clone(), [item.clone(), luau.offset(length, -1)])
 }
@@ -415,6 +419,13 @@ pub fn Lower.array(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
             l.entries_spread(a, mut out, of, target, length)
             continue
         }
+        if l.view_of(a, expr) is .Some(viewed) {
+            if since > 0 { out.push(set(length, "+=", luau.number(since))) }
+            since = 0
+            let of = l.expr(a, mut out, viewed.object)
+            l.view_spread(mut out, viewed.view, move of, target, length, .None)
+            continue
+        }
         let from = l.expr(a, mut out, expr)
         let source = l.source_of(a, expr)
         if source == Source.Array {
@@ -433,6 +444,13 @@ pub fn Lower.array(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
 /// `...node` as the last argument of a call.
 pub fn Lower.spread_arg(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u32) -> luau.Expr {
     l.not_any(a, node)
+    if l.view_of(a, node) is .Some(viewed) {
+        let of = l.expr(a, mut out, viewed.object)
+        let list = l.keep(mut out, .Array([]), "array")
+        let length = l.keep(mut out, luau.number(0), "length")
+        l.view_spread(mut out, viewed.view, move of, list, length, .None)
+        return luau.call(luau.name("unpack"), [move list])
+    }
     let from = l.expr(a, mut out, node)
     if l.c.is_lua_tuple(l.bound(l.type_of(a, node))) && from.tuple_call() is .Some(call) { return call }
     let source = l.source_of(a, node)

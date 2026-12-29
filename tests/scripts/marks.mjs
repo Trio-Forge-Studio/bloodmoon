@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 
 const root = path.join(import.meta.dirname, "../..");
 const ts = createRequire(path.join(root, "tests/reference/roblox-ts/node_modules/roblox-ts/package.json"))("typescript");
-const files = ["packages/types/language/lists.d.ts", "packages/types/language/texts.d.ts"];
+const files = ["packages/types/language/lists.d.ts", "packages/types/language/texts.d.ts", "packages/types/language/maps.d.ts"];
 const target = path.join(root, "packages/compiler/src/lower/member_marks.blood");
 
 const HOW = ["call", "runtime", "write"];
