@@ -30,12 +30,20 @@ pub fn Lower.choice(mut l: Lower, a: syntax.Ast, access: u32) -> Choice {
             }
         }
         if found.len() > 0 {
-            if (others || names.len() > 1) && found.all({ m => is_in_luau(m) }) { return .Call }
+            if (others || names.len() > 1) && found.all({ m => is_in_luau(m) }) {
+                // Without its `this` a cast one would be called without the text.
+                return if l.takes_self(a, access, l.type_of(a, access)) { .Call } else { .Split }
+            }
             if others || !found.all({ m => is_alike(found[0], m) }) { return .Split }
         }
     }
-    if l.macro_of(a, access) is .Some(m) { .One(m) } else { .Call }
+    let .Some(m) = l.macro_of(a, access) else { return .Call }
+    if l.is_kept_method(a, access, m) && l.takes_self(a, access, l.type_of(a, access)) { .Call } else { .One(m) }
 }
+
+/// Whether `access`, which names `m`, is a function of Luau's that a cast gives a type of the program's: then Luau
+/// calls it as that type says, also with `?.` and a spread.
+pub fn Lower.is_kept_method(l: Lower, a: syntax.Ast, access: u32, m: Macro) -> bool { is_in_luau(m) && !l.seen_as_is(a, access) }
 
 /// The names that `access` may ask for, when all are known.
 priv fn Lower.names_at(mut l: Lower, a: syntax.Ast, access: u32) -> Vec<str> {
