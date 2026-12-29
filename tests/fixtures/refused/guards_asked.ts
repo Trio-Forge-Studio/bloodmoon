@@ -44,7 +44,7 @@ export function f(x: EnumItem) { return x.IsA("Nope"); }
 // ---
 export function f(x: EnumItem) { if (x.IsA("Nope")) { return x.Name; } return x.Value; }
 // ---
-export function f(x: EnumItem) { return x.IsA("NormalId"); }⏎export const one: 0 = f;
+export function h(x: EnumItem) { return x.IsA("NormalId"); }⏎export const one: 0 = h;
 // ---
 export function f(x: Enum.NormalId | Enum.Axis) { if (x.IsA("Axis")) { const one: 0 = x; } else { const two: 0 = x; } }
 // ---
