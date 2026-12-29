@@ -33,6 +33,16 @@ export function importGraph(dir) {
 	return { files: list, imports, importers };
 }
 
+/** The imports of `dir/src` that begin with a dot and lead to no file, as `FILE: IMPORT`. */
+export function lost(dir) {
+	const list = sourceFiles(dir);
+	const files = new Set(list);
+	return list.flatMap(file => {
+		const text = fs.readFileSync(path.join(dir, "src", file), "utf8");
+		return [...text.matchAll(IMPORT)].map(match => match[1] ?? match[2]).filter(spec => spec.startsWith(".") && !resolve(file, spec, files)).map(spec => `${file}: ${spec}`);
+	});
+}
+
 /** All files that import `file`, directly or not. */
 export function dependents(graph, file) {
 	const seen = new Set();

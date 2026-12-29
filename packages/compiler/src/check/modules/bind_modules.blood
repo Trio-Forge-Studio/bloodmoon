@@ -676,20 +676,20 @@ priv fn Bound.extended_interface(b: Bound, a: syntax.Ast, id: u32, space: str) -
     if b.member_of(owner, name, .Type) is .Some(sym) && b.syms[sym].kind is .Interface { .Some("$space.$name") } else { .None }
 }
 
-/// Resolves a statement that imports or exports. Answers whether `id` is one.
-pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
+/// Resolves `id`, a statement that imports or exports, or a call of `import`.
+pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) {
     // Inside a block they are an error of grammar, and TypeScript looks no further.
-    if a.nodes[id].data is .Import { .. } | .ExportList { .. } | .ExportAll { .. } && !a.is_top(a.parent(id)) { return true }
+    if a.nodes[id].data is .Import { .. } | .ExportList { .. } | .ExportAll { .. } && !a.is_top(a.parent(id)) { return }
     match a.nodes[id].data {
         .Import { spec, name, space, items, bare, .. } => {
             if bare {
                 // Nothing tells whether its module is there, unless the project asks for that.
                 if in_namespace(a, id) || (a.files[a.file_of(id)].rules.side_effects && linked(a, spec) == NO_SYM) { let _ = b.has_module(a, spec) }
                 if a.files[a.file_of(id)].rules.rewrites_names && linked(a, spec) != NO_SYM && linked(a, spec).to_u64() < a.files.len() { b.check_extension(a, spec, linked(a, spec)) }
-                return true
+                return
             }
-            if has_wrong_clause(a, id) { return true }
-            if !b.has_module(a, spec) { return true }
+            if has_wrong_clause(a, id) { return }
+            if !b.has_module(a, spec) { return }
             if name is .Some(n) { b.check_remote(a, n, "default", spec) }
             if space is .Some(n) { b.check_remote(a, n, EVERYTHING, spec) }
             for i in items {
@@ -699,7 +699,7 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
         }
         .ImportRequire { spec, .. } => { let _ = b.has_module(a, spec) }
         .ExportAll { spec, name, .. } => {
-            if !b.has_module(a, spec) { return true }
+            if !b.has_module(a, spec) { return }
             let file = b.asked(a, spec)
             if b.exports[file].at(EQUALS) is .Some(_) {
                 b.report(spec, 2498, "Module '\"${a.spec_text(spec)}\"' uses 'export =' and cannot be used with 'export *'.")
@@ -707,15 +707,15 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
             if name is .None { b.check_stars(a, id, file) }
         }
         .ExportList { items, spec, type_only } => {
-            if b.visit_list(a, id) { return true }
+            if b.visit_list(a, id) { return }
             if spec is .Some(at) {
-                if has_wrong_clause(a, id) || !b.has_module(a, at) { return true }
+                if has_wrong_clause(a, id) || !b.has_module(a, at) { return }
                 for i in items {
                     let .Specifier { name: n, from, .. } = a.nodes[i].data else { continue }
                     b.check_remote(a, from ?? n, a.outer_name(from ?? n), at)
                     if !type_only { b.check_isolated_export(a, i, .Some(at)) }
                 }
-                return true
+                return
             }
             for i in items {
                 let .Specifier { name, from, type_only: one } = a.nodes[i].data else { continue }
@@ -731,7 +731,7 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
                 } else {
                     b.report(id, 1319, "A default export can only be used in an ECMAScript-style module.")
                 }
-                return true
+                return
             }
             b.check_isolated_default(a, expr)
             // The name of a type alone exports the type.
@@ -740,12 +740,12 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
                 b.is_hidden_by_type(Export { name: "default", node: id, value: b.find(text, .Value) ?? NO_SYM, ty: b.find(text, .Type) ?? NO_SYM })
             if a.nodes[expr].data is .Ident(text) && (hidden || covered || b.find(text, .Value) is .None) && b.find(text, .Type) is .Some(sym) {
                 let _ = b.follow(a, expr, sym, .Type)
-                return true
+                return
             }
             // And that of a namespace with no value.
             if a.nodes[expr].data is .Ident(text) && (covered || b.find(text, .Value) is .None) && b.find(text, .Space) is .Some(sym) {
                 let _ = b.follow(a, expr, sym, .Space)
-                return true
+                return
             }
             // So does one that was imported as a type.
             if a.nodes[expr].data is .Ident(text) && b.find(text, .Value) is .Some(sym) && b.syms[sym].kind is .Import {
@@ -753,7 +753,7 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
                 if t.type_only != TypeOnly.No {
                     b.uses.insert(expr, sym)
                     b.of[expr] = t.value
-                    return true
+                    return
                 }
             }
             b.visit(a, expr)
@@ -765,9 +765,8 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
             b.visit_all(a, args)
             if args.len() == 1 && a.nodes[args[0]].data is .Str(_) { let _ = b.has_module(a, args[0]) }
         }
-        _ => { return false }
+        _ => {}
     }
-    true
 }
 
 /// Resolves a name in `export { ... }`, which must be the file's own or imported.

@@ -22,7 +22,8 @@ export function only(results, ids) {
 		const each = Object.values(sizes[turn.size].variants).flatMap(vr => Object.keys(vr).filter(kept).map(id => vr[id].scenarios[turn.kind]?.runs)).filter(Boolean);
 		if (each.length === 0) return turn;
 		const others = Math.max(0, ...each.map(builds => during(builds.filter(b => !b.disturbed)) ?? 0));
-		return { ...turn, others, builds: each.flat().length, again: each.flat().filter(b => b.disturbed).length };
+		const folders = turn.folders && pick(Object.fromEntries(Object.entries(turn.folders).map(([variant, of]) => [variant, pick(of, kept)])), (_, of) => Object.keys(of).length > 0);
+		return { ...turn, ...(folders && { folders }), others, builds: each.flat().length, again: each.flat().filter(b => b.disturbed).length };
 	});
 	const others = { limit: LIMIT, during: Math.max(0, ...turns.map(t => t.others ?? 0)), builds: turns.reduce((n, t) => n + t.builds, 0), again: turns.reduce((n, t) => n + t.again, 0) };
 	const machine = { ...results.machine, others };

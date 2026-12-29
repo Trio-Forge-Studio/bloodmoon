@@ -10,14 +10,9 @@ local ages = {
 tell("pairs", function()
 	local _array = {}
 	local _length = #_array
-	local _iterFunc = pairs(ages)
-	while true do
-		local _results = { _iterFunc() }
-		if _results[1] == nil then
-			break
-		end
+	for _element, _element_1 in pairs(ages) do
 		_length += 1
-		_array[_length] = _results
+		_array[_length] = { _element, _element_1 }
 	end
 	return _array
 end)

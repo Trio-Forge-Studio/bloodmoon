@@ -14,12 +14,14 @@ local EVENTS = {
 	"Heartbeat",
 }
 
--- parts: instances, clock, is_server, is_client
+-- parts: instances, clock, is_server, is_client, is_spec, by_side(text)
 return function(parts: any)
 	local instances, clock = parts.instances, parts.clock
 	local is_server: boolean, is_client: boolean = parts.is_server, parts.is_client
 	-- Both at once is a place open in Studio, not playing.
 	local is_edit = is_server and is_client
+	-- A spec of one side is as a place that plays in Studio.
+	local is_studio = is_edit or parts.is_spec
 	local service: any = nil
 
 	local function answer(value: boolean)
@@ -32,7 +34,7 @@ return function(parts: any)
 	local function client_only(name: string)
 		return function()
 			if not is_client then
-				error(`{name} event can only be used from local scripts`, 0)
+				error(parts.by_side(`{name} event can only be used from local scripts`), 0)
 			end
 		end
 	end
@@ -43,7 +45,7 @@ return function(parts: any)
 
 	local function check_client(method: string)
 		if not is_client then
-			error(`RunService:{method} can only be called from the client`, 0)
+			error(parts.by_side(`RunService:{method} can only be called from the client`), 0)
 		end
 	end
 
@@ -87,7 +89,7 @@ return function(parts: any)
 			IsServer = answer(is_server),
 			IsClient = answer(is_client),
 			IsRunning = answer(not is_edit),
-			IsStudio = answer(is_edit),
+			IsStudio = answer(is_studio),
 			IsRunMode = answer(false),
 			IsEdit = answer(is_edit),
 		},

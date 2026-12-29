@@ -296,6 +296,8 @@ Other differences:
     function or method for a type, as in `function UDim() {}` and then `UDim + 1`.
   - `no-user-defined-lua-tuple`: a `LuaTuple` or a `$tuple` of your own, and where you declare them. One that is Roblox's under your name is
     still reported, such as `type LuaTuple<T extends Array<any>> = globalThis.LuaTuple<T>`: the compiler goes by the type.
+  - `misleading-lua-tuple-checks`: a `LuaTuple` of your own that is one value in Luau, such as `type LuaTuple<T> = { first: T }`. There `if (x)`
+    asks what it says. One that the compiler writes as several values is still reported.
 - `no-user-defined-lua-tuple` says nothing where the place asks for a `LuaTuple`, since there is nothing else to write: of
   `store.UpdateAsync(key, (old) => $tuple(next))`, also with `LuaTuple<[Save]>` as the return type of that function, and of a `$tuple` that is given
   to a parameter of that type. The place is a call, a property or a variable whose type wants one back. `function pair() { return $tuple(1, 2); }` is
@@ -601,6 +603,16 @@ What is in `ServerStorage` and `ServerScriptService` never gets to a player: Rob
 [replicate](https://create.roblox.com/docs/reference/engine/classes/ServerStorage) it. A script of the player can ask for the service, but finds nothing in it.
 What both sides need belongs in `ReplicatedStorage`.
 
+```ts
+const store = DataStoreService.GetDataStore("Saves"); // reported: an error
+```
+
+A data store or a memory store is another matter: Roblox says that only the server can use them, and that a script of the player gets an error, on its pages about
+[data stores](https://create.roblox.com/docs/cloud-services/data-stores) and [memory stores](https://create.roblox.com/docs/cloud-services/memory-stores).
+Call it on the server, and send the player what it needs with a remote. The rule reports
+`GetDataStore()`, `GetGlobalDataStore()`, `GetOrderedDataStore()` and `ListDataStoresAsync()` of `DataStoreService`, and `GetHashMap()`, `GetQueue()` and
+`GetSortedMap()` of `MemoryStoreService`. A `pcall` around it changes nothing. To have the service without such a call is fine.
+
 The rule looks at files that only players run, going by your Rojo project:
 
 - those in `StarterPlayerScripts`, `StarterGui` and `ReplicatedFirst`;
@@ -610,8 +622,13 @@ The rule looks at files that only players run, going by your Rojo project:
 
 A `.server.ts` runs on the server wherever it is, so nothing is said of it or of what it imports. An import that only takes types does not count.
 
-It reports each `game.GetService("ServerStorage")`, `game.ServerStorage` and import from `@rbxts/services` once, and not each use. It is quiet where the
+A spec, `*.spec.ts` or `*.test.ts`, is no part of the game: nothing is said of it, and what it imports does not count. When a test uses what its side does
+not have, [`bloodmoon test`](https://bloodmoon-rbx.dev/docs/integrations/tests/#server-or-player) says so.
+
+It reports each `game.GetService("ServerStorage")`, `game.ServerStorage` and import from `@rbxts/services` once, and not each use. Of a store it
+reports each call. It is quiet where the
 code asks for the side first: inside `if (RunService.IsServer())`, after `if (!RunService.IsServer()) return;` or after an `assert` of it.
+It does not follow calls: a function that opens a store is reported, also when it is only called where the code asked for the server.
 
 ### `bloodmoon/no-stale-character`
 
@@ -1117,7 +1134,7 @@ same, also in its spaces.
 
 - `misleading-lua-tuple-checks`: after a line that ends without a semicolon, `x = get()` becomes
   `;[x] = get()`, and `a as T && b` becomes `;(a as T)[0] && b`. `(x) = get()` becomes `[x] = get()`, not
-  `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is no array.
+  `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is marked as one and is no array.
   `const x = get()` becomes `const [x] = get()` only where the program just asks whether there is an `x`, as in `if (x)`.
   Where it reads more, as in `x[1]`, `use(x)` and `return x`, or gives `x` something else later, there is none, and `if (x)`
   becomes `if (x[0])`. Then the plugin's fixes do both at once: `const [x] = get()` and `if (x[0])`. `x = get()` has one where

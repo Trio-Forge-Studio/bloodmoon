@@ -525,4 +525,37 @@ tests["what is printed can be no text"] = function()
 	help.same(done.a.tests[1].output[1].text, "???\0")
 end
 
+tests["each spec runs as its own side"] = function()
+	local files = {}
+	for _, name in { "both", "server", "client", "asked" } do
+		files[`out/{name}.spec.luau`] = [[return function()
+			it("side", function()
+				local run = game:GetService("RunService")
+				print(run:IsServer(), run:IsClient())
+				game:GetService("DataStoreService"):GetDataStore("a")
+			end)
+		end]]
+	end
+	local done = run(files, { "out/both.spec.luau", "out/server.spec.luau", "out/client.spec.luau", "out/asked.spec.luau" }, {
+		sides = {
+			["/game/out/server.spec.luau"] = { side = "server", service = "ServerStorage", is_asked = false },
+			["/game/out/client.spec.luau"] = { side = "client", service = "StarterPlayer", is_asked = false },
+			["/game/out/asked.spec.luau"] = { side = "client", service = "ReplicatedStorage", is_asked = true },
+		},
+	})
+	for name, sides in { both = "true true", server = "true false", client = "false true", asked = "false true" } do
+		help.same(done[name].tests[1].output[1].text, sides)
+	end
+	help.same(#done.both.tests[1].failures + #done.server.tests[1].failures, 0)
+	local why = "Data stores can only be accessed by game servers.\nThis spec runs as a player, as "
+	help.same(
+		done.client.tests[1].failures[1].message,
+		why .. "its file ends up in StarterPlayer. If it tests both sides, write `// @test-side both` in its first line."
+	)
+	help.same(
+		done.asked.tests[1].failures[1].message,
+		why .. "`// @test-side client` in its first lines asks. For a test of both sides, write `both` there."
+	)
+end
+
 return tests
