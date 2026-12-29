@@ -24,6 +24,7 @@ export const pages = [
 		about: "What to type, with every option.",
 		items: [
 			page("All commands", "commands", "One line each, and the exit codes"),
+			page("init", "commands/init", "Start a new game"),
 			page("build", "commands/build", "Compile TypeScript to Luau"),
 			page("watch", "commands/watch", "Rebuild on every save"),
 			page("lint", "commands/lint", "Find and fix mistakes"),
