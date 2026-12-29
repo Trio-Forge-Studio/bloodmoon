@@ -49,6 +49,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `fields-see-properties` | What a field sees of `constructor(private speed: number)`, where its value calls a method that reads `this.speed`, `top = this.compute()` | `undefined`: the fields are set first | The number: `this.speed` is set first. Where a class has both, what the parameters start with is worked out before the fields too. A field whose value doesn't say `this` is set first, as in JavaScript | Code may rely on it, and would find `undefined` without an error. TypeScript refuses the plain case, `top = this.speed` | `differs_fields_see_properties` |
 | `range-is-a-loop` | `$range` in a loop | - | Is a loop of numbers, never a call | It is a macro | `fuzz_loops` |
 | `type-is-userdata` | `typeIs(value, "userdata")` for a value of Roblox, such as an Instance | Has no `typeIs`. Its types say "Returns true if `typeof(value) == type`", which would be `false` | `true` | For the names that Luau itself has, the macro asks `type`, as roblox-ts does, and games may use it to ask whether something is a value of Roblox | |
+| `too-many-variables` | A function, or a file, with more than 200 local variables at once, and a function that uses more than 200 variables of the functions around it | Runs | An error at the build, where the one too many is declared. What Luau may take for a constant or leave out is not counted | Luau does not load such a file | `places_tests.blood` |
 
 ## Faults that we know
 
@@ -60,6 +61,7 @@ Without an error in the game:
 | Name | What | Test |
 |---|---|---|
 | `lost-this` | A function that is put into a field gets no `this`: inside a class it reads the `this` of that class, elsewhere it stops with an error | `miscompiled_this`, `functions_this` |
+| `imported-let` | An imported `let` keeps the value that it had when the file loaded. After `import { count } from "./state"`, a `count++` in that file does not show, and `while (count < 10) add()` never ends. `state.count` of `import * as state` is right | |
 | `lost-exports` | An export is missing or keeps an old value, such as an exported `let` under two names | `miscompiled_exports`, `exports_let`, `tuples_order`, `namespaces_exports_lost`, `import_alias_rivals`, `upstream_exports`, `namespaces_exports` |
 | `place-in-thrown-text` | A text or a number that is thrown gets its place in front, `"Script:12: no"`: in a `catch`, `e === "no"` is false | `try_odd`, `try_basics`, `try_flow`, `effects_other` |
 | `component-as-text` | `<_Host />` and `<é />` are taken for elements of Roblox | `jsx_elements`, `jsx_letters` |
@@ -71,7 +73,6 @@ Without an error in the game:
 | `enum-member-name` | A member of an enum under its bare name, `B = f(A)`, is nothing where the value is worked out when the program runs | `miscompiled_enum_members`, `enums_more` |
 | `target-twice` | `(f().n)++`, with the target in parentheses and its value used, calls `f` twice. So do `++(f().n)` and `--` | `miscompiled_target_twice`, `effects_assign` |
 | `join-with-space` | `[2, 3].join()`, without a text, gives `"2, 3"` and not `"2,3"`. It stays until a version that may break code, since programs have built on it. Write `join(",")` | `arrays`, `mixed`, `collections_arrays` |
-| `fields-see-parameters` | The value of a field, `top = speed`, reads the parameter `speed` of the constructor in place of the `speed` outside the class. `constructor(readonly speed: number)` hides it too | `miscompiled_fields_see_parameters` |
 | `list-with-fields` | A list with a named field, `number[] & { tag?: number }`: `for … of` goes through that field too, and `forEach`, `map`, `filter` and their like stop with an error at it | `miscompiled_list_with_fields` |
 | `list-grows` | `forEach`, `map`, `filter`, `some`, `every`, `find` and their like go on to what their function puts at the end of the list | `miscompiled_list_grows` |
 | `statics-in-instances` | `"score" in new Team()` is true where `score` is a static member of `Team` | `miscompiled_static_in_instance` |
@@ -94,7 +95,6 @@ With an error in the game:
 | `spread-of-pairs` | What `pairs` gives, when it is not written straight into the `for` or the `[...]`: `const each = pairs(map)`, then `[...each]` or `for (… of each)`, and the same with `(pairs(map))` in parentheses and `on ? pairs(a) : pairs(b)` | `spread_pairs_left` |
 | `optional-join` | `list?.join()` where the list holds neither text nor numbers | `miscompiled_optional_join`, `fuzz_values` |
 | `declared-below` | What is used above its `declare function` | `miscompiled_declared_below` |
-| `search-from` | `indexOf` and `includes` from a negative place, one beyond all numbers of a list such as `1e21`, or `NaN` | |
 | `nan-key` | `NaN` as a key: `map.set(0 / 0, 7)`, `set.add` | `miscompiled_nan_key` |
 | `made-list-size` | `size()` of an interface that is made from a list's type and declares it anew, `interface List extends Omit<number[], "push"> { size(): number }` | `miscompiled_size_of_made_list` |
 | `list-as-smaller-type` | A method of a list, a text, a map or a set, called behind a type that asks for only that method: `<T extends { size(): number }>(value: T) => value.size()`, or `const p: { push(value: number): number } = list`. Luau's tables have no such methods, and nothing there says that it is a list. Until it is repaired, ask for the list itself, `readonly number[]` | `miscompiled_list_as_smaller_type` |

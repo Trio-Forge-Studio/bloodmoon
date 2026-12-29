@@ -171,6 +171,8 @@ On `main`, and held back from every release until a real save has been through a
 - `bloodmoon/networking`: `toServer`, `toClient`, `onRefused` and all methods of what they give. A message is made in a `const` at the
   top of a file, or in a field of an object there; elsewhere it is an error. So is a type with something that cannot be sent, such as a function. Not
   supported, and only said on the server while the game runs: messages in a script of an `Actor`.
+- `bloodmoon/serialization`: `serializer<T>()` and all that it gives, for the types that `toBuffer` takes. Its methods can only be called, and
+  without a spread.
 
 ## Known differences
 
@@ -304,7 +306,8 @@ program writes it, and for a library's, only where the program uses it (`package
 roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
 Luau that does not load; Bloodmoon refuses both. It also refuses a tagged template with a text that Luau
 cannot read, such as `` tag`\u{67` `` or `` tag`a\\` ``, which roblox-ts puts between quotes as it is. A file or a
-function with more than 200 local variables at once does not load either, so the variable that is one too many is an error
+function with more than 200 local variables at once does not load either, nor does one that uses more than 200 variables of the functions
+around it, so the variable that is one too many is an error
 (`packages/compiler/src/luau/places.blood`). They are counted as Luau does at the levels Roblox uses: no constants, and none that is used no more. A call
 with more than 254 arguments, or fewer where many variables are in use, builds without an error, and Luau refuses to load the file. roblox-ts ends without an
 answer where a program uses a variable that `declare` gives a name Luau has not, such as `$a` or `end`: that is an

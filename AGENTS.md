@@ -16,6 +16,8 @@ Decide by these. When two pull apart, the higher one wins.
 7. **The repository stays tidy.** Nothing is left lying around, nothing new goes to the root.
 8. **The style is plain and our own.** Few words, no jargon, no decoration without a purpose.
 
+When a choice is left open by these, read [docs/deciding.md](docs/deciding.md): how to settle it yourself, and what is not yours to settle.
+
 ## Goals
 
 | Goal | How it is measured | On 29 December 2026 |
