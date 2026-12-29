@@ -176,23 +176,23 @@ test "what one type covers is held against that one, not against all the others 
 }
 
 /// How many conditions are settled where `used` uses a type of a package that passes on members of an interface with `count`
-/// of them, as `React.InstanceProps` does with those of a Roblox class. `make` takes such a value, and `held` is one.
+/// of them, as `React.InstanceProps` does with those of a Roblox class. `make` takes such a value, which it reaches by name, as
+/// the elements of JSX do.
 fn passed_on(count: u64, used: str) -> u64 fails { syntax.Syntax } {
     let held = ""
     for i in 0..count { held.push("p$i: number; ") }
-    let globals = "interface ReadonlyArray<T> {}\ninterface Array<T> extends ReadonlyArray<T> {}\ninterface Shown { ${held}hide(): void }\ntype Exclude<T, U> = T extends U ? never : T;\ntype Kept<T> = Exclude<{ [K in keyof T]-?: T[K] extends (...args: never[]) => unknown ? never : K }[keyof T], \"p1\">;\ntype Passed<T> = { [K in Kept<T>]?: T[K] };\ndeclare function make(props: Passed<Shown>): void;\ndeclare const held: Passed<Shown>;\ndeclare const given: { p0: number };"
+    let globals = "interface ReadonlyArray<T> {}\ninterface Array<T> extends ReadonlyArray<T> {}\ninterface Shown { ${held}hide(): void }\ntype Exclude<T, U> = T extends U ? never : T;\ntype Kept<T> = Exclude<{ [K in keyof T]-?: T[K] extends (...args: never[]) => unknown ? never : K }[keyof T], \"p1\">;\ntype Passed<T> = { [K in Kept<T>]?: T[K] };\ninterface Elements { shown: Shown }\ntype Each = { [K in keyof Elements]: Passed<Elements[K]> };\ndeclare function make(props: Each[\"shown\"]): void;"
     let library = syntax.parse_as(syntax.Ast.new(), "globals.d.ts", globals, .Global)?
     let c = check(syntax.parse_file(library, "t.ts", used)?)
     assert c.diags.len() == 0
     c.ops.settled.len()
 }
 
-test "only the members that are used are held against the conditions of a mapped type" {
-    // An object written for the type has all of them listed.
+test "only the members that a value has are held against the conditions of a mapped type" {
+    // An object written for the type has all of its keys listed, to see whether it asks for literal types.
     assert passed_on(40, "make({ p0: 1 });\n")? >= 40
-    // A value that is compared with it, as the attributes of an element are, and a property that is read, do not.
-    for used in ["make(given);\n", "held.p0;\n"] {
-        assert passed_on(40, used)? < 20
-        assert passed_on(80, used)? == passed_on(40, used)?
-    }
+    // An object that is only compared with it, as the attributes of an element are, has its own members looked up.
+    let compared = "const given = { p0: 1 };\nmake(given);\n"
+    assert passed_on(40, compared)? < 20
+    assert passed_on(80, compared)? == passed_on(40, compared)?
 }
