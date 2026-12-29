@@ -24,7 +24,7 @@ Bloodmoon began as a copy of roblox-ts, and its bytes were the law. They no long
 | A program that is right and was refused | A program refused that was taken, unless TypeScript refuses it or its Luau was wrong |
 
 - **A change of the Luau comes alone:** one cause for each pull request, a fixture that `tests/scripts/run.mjs` runs, the line in
-  `docs/differences.md`, and a line in `CHANGELOG.md`. If it is there for speed, also the times.
+  `docs/differences.md`, and a line for the changelog. If it is there for speed, also the times.
 - **Not before the fixtures can say so.** They still hold every byte to stock roblox-ts, and so do the checks. A fixture will be able to
   have a Luau of our own, with its reason, once `tests/scripts/run.mjs` shows that it does what JavaScript does. Until that is on `main`,
   only a repair of what roblox-ts has right can go in.
@@ -57,6 +57,7 @@ still writes the expected Luau and `.d.ts` files, where `tests/fixtures/ours.txt
 | A part of the program | `packages/NAME/src/`, with its unit tests beside it as `FILE_tests.blood` |
 | A test of several packages together, or of a whole build | `apps/bloodmoon/tests/`: `builds/`, `types/` or `luau/` |
 | A program with what has to come out of it | `tests/fixtures/` |
+| What a pull request changes for the people who use Bloodmoon | `release/changes/NAME.md`, never `CHANGELOG.md` |
 | A script that tests | `tests/scripts/`, or `tests/fuzz/` when it makes its programs up |
 | Another tool to compare with | `tests/reference/NAME/`, with its own `package.json` and `setup.mjs` |
 | What a script leaves behind | A temporary folder, or one that `.gitignore` names |
@@ -97,7 +98,9 @@ node tests/scripts/public.mjs NAME         # a public project, by both compilers
 node tests/scripts/typescript.mjs NAME     # TypeScript's own tests whose path has NAME, by both compilers; the queue runs all, with --check
 node tests/scripts/run.mjs                 # run the fixtures: their Luau must print what JavaScript prints
 node tests/scripts/dealt.mjs EXE           # several cores, with the files dealt to them at random, give what one gives
+node tests/scripts/dealt.mjs EXE --only small --small 500   # small programs at random whose files need each other, a minute or two
 node tests/fuzz/forms.mjs TABLE            # every form of a thing against all it may have, by both; `--only TEXT` shows a case
+node tests/fuzz/both.mjs --seed N          # random programs: their Luau must do what they do as JavaScript, or for a reason in docs/differences.md
 node tests/scripts/broken.mjs EXE          # programs broken at random: the compiler must always end by itself. With a --dev build it says where not
 node benchmark/check.mjs                   # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte, but for `tests/fixtures/ours/benchmark.txt`
 node packages/docs/copy.mjs                # after a change of a page of apps/site/: the copy that `bloodmoon docs` shows; with --check, whether it is old
@@ -161,6 +164,8 @@ you start, and use `blood test -k TEXT` while working.
 ## Pull requests
 
 - Work in small steps. Open a pull request as soon as one useful piece passes, then go on.
+- What people should read about goes into a file of its own, `release/changes/NAME.md`, with a heading of the changelog and your lines;
+  `release/changes/README.md` has an example. Nobody writes into `CHANGELOG.md`: a script puts the files there before a release.
 - `main` takes only pull requests, by GitHub's merge queue, and only when the three jobs of
   `.github/workflows/checks.yml` are green there:
   - "blood check, lint, test", on Linux, with `tests/scripts/run.mjs`; the only one that runs for a pull
@@ -188,6 +193,9 @@ you start, and use `blood test -k TEXT` while working.
   `--auto` refuses a pull request in a stack: `gh stack unstack NUMBER`, and give it `main` as its base.
 - When conformance says LOST for something `main` still has right, fix it first. Public projects and
   timings are not in the checks: run them yourself when your change can touch them.
+- **A change is reviewed by somebody who did not write it**, by another model where the change is risky. Only a fault that can be shown stops it:
+  a program, what comes out, what should. Everything else is a remark, that the author may leave. Two rounds at most; what is still open then
+  goes to the lead, who decides.
 - Merge only your own. Never force-push `main`, and never merge with a failing check.
 - On a conflict keep both sides' behavior. If you cannot, ask in the other pull request.
 - Say in the description what is supported, what is still refused, and what you ran.

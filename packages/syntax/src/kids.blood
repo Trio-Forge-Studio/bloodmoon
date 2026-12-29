@@ -1,0 +1,45 @@
+namespace syntax
+
+// Most nodes have no child, or one, or a list that lies there already. A walk that goes over every node of a
+// program, as the binder does, can go by this and makes no list for them.
+
+/// The children of a node, in the order of `Ast.children`.
+pub enum Kids {
+    None
+    One(u32)
+    Two(u32, u32)
+    Three(u32, u32, u32)
+    List([u32])
+    /// One before a list.
+    Led(u32, [u32])
+    /// `Ast.children` has to say it.
+    Listed
+}
+
+priv fn one_or_none(id: Option<u32>) -> Kids { if id is .Some(at) { .One(at) } else { .None } }
+
+/// The children of `id`, in the order of `Ast.children`, without a list of their own where that can be.
+pub fn Ast.kids(a: Ast, id: u32) -> Kids {
+    match a.nodes[id].data {
+        .Ident(_) | .This | .Super | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Break | .Continue | .Empty | .TThis | .JsxName(_) | .JsxText { .. } => .None
+        .Spread(at) | .Computed(at) | .Paren(at) | .NonNull(at) | .Eval(at) | .Throw(at) | .Short(at) => .One(at)
+        .Member { object: at, .. } | .Unary { expr: at, .. } => .One(at)
+        .TArray(at) | .TFunc(at) | .TLit(at) | .TKeyof(at) | .TReadonly(at) | .TUnique(at) | .TParen(at) | .MCall(at) | .MNew(at) => .One(at)
+        .TElem { ty: at, .. } | .TNew { func: at, .. } | .TPred { ty: at, .. } => .One(at)
+        .Return(at) | .Yield { expr: at, .. } | .JsxAttr { value: at, .. } | .JsxExpr { expr: at, .. } | .TAsserts { ty: at, .. } => one_or_none(at)
+        .Index { object: x, index: y, .. } | .TIndex { object: x, index: y } => .Two(x, y)
+        .Binary { left: x, right: y, .. } => .Two(x, y)
+        .As { expr: x, ty: y } | .Satisfies { expr: x, ty: y } => .Two(x, y)
+        .Prop { key: x, value: y } | .MIndex { key: x, value: y, .. } => .Two(x, y)
+        .While { cond, body } => .Two(cond, body)
+        .Do { body, cond } => .Two(body, cond)
+        .If { cond, yes, no } => if no is .Some(other) { .Three(cond, yes, other) } else { .Two(cond, yes) }
+        .Cond { cond, yes, no } => .Three(cond, yes, no)
+        .Array(items) | .Object(items) | .ObjPat(items) | .ArrPat(items) | .JsxFragment(items) | .Block(items) => .List(items)
+        .TTuple(items) | .TUnion(items) | .TInter(items) | .TObject(items) => .List(items)
+        .Tpl { exprs: items, .. } | .TTpl { items, .. } => .List(items)
+        .Call { callee, type_args, args, .. } if type_args.len() == 0 => .Led(callee, args)
+        .Extends { expr, type_args: items } | .Applied { expr, type_args: items } | .TTypeof { expr, args: items } | .Switch { expr, cases: items } => .Led(expr, items)
+        _ => .Listed
+    }
+}

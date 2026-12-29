@@ -1,24 +1,25 @@
 ---
 // The time and memory of a full build of the benchmark's medium game with roblox-ts and Bloodmoon, without and with Flamework,
-// and the time of a build again with nothing changed: see lib/benchmark.ts. The "nothing changed" panel shows only when every
-// variant has it. With nothing to show, the section is not there. The best of each group stands first.
+// and the time of a build again with nothing changed: see lib/benchmark.ts. "Nothing changed" shows only when every
+// variant has it. With nothing to show, the section is not there.
 import { rows, seconds, type Row } from "../lib/benchmark";
 import { released } from "../lib/released";
 
 const time = (r: Row) => r.full.map((s) => s.wall.median);
 const memory = (r: Row) => r.full.map((s) => s.rss.median / 2 ** 20);
 const again = (r: Row) => r.again!.map((s) => s.wall.median);
-const times = Math.floor(Math.min(...rows.map((r) => time(r)[0] / time(r)[1])));
-const lighter = Math.floor(Math.min(...rows.map((r) => memory(r)[0] / memory(r)[1])));
+/** How many times as much roblox-ts needs, rounded down: from the variant where it is the least to that where it is the most. */
+const span = (of: (r: Row) => number[]) => {
+	const all = rows.map((r) => Math.floor(of(r)[0] / of(r)[1]));
+	const [low, high] = [Math.min(...all), Math.max(...all)];
+	return low === high ? `${low}` : `${low} to ${high}`;
+};
 const noop = rows.length > 0 && rows.every((r) => r.again) ? Math.max(...rows.map((r) => again(r)[1])) : undefined;
+const mib = (m: number) => `${Math.round(m)} MiB`;
 const metrics = [
 	{ title: "Full build", unit: seconds, of: time },
 	...(noop !== undefined ? [{ title: "Again, nothing changed", unit: seconds, of: again }] : []),
-	{ title: "Peak memory", unit: (m: number) => `${Math.round(m)} MiB`, of: memory },
-];
-const names = [
-	{ name: "roblox-ts", bar: "them" },
-	{ name: "Bloodmoon", bar: "us" },
+	{ title: "Peak memory", unit: mib, of: memory },
 ];
 ---
 
@@ -27,40 +28,47 @@ const names = [
 		<section class="speed" aria-labelledby="speed-title">
 			<div class="wrap">
 				<h2 id="speed-title">
-					A full build, {times} times faster than roblox-ts
+					A full build, {span(time)} times faster than roblox-ts
 					<span class="sub">
-						with {lighter} times less memory{noop !== undefined && `, and ${seconds(noop)} when nothing changed`}
+						with {span(memory)} times less memory{noop !== undefined && `, and ${seconds(noop)} when nothing changed`}
 					</span>
 				</h2>
-				<div class="metrics" style={`--panels:${metrics.length}`}>
-					{metrics.map((m) => {
-						const max = Math.max(...rows.flatMap(m.of));
-						return (
-							<figure class="metric">
-								<figcaption>{m.title}</figcaption>
+				<table>
+					<thead>
+						<tr>
+							<td />
+							{rows.map((r) => (
+								<th scope="colgroup" colspan="2">
+									{r.label}
+								</th>
+							))}
+						</tr>
+						<tr>
+							<td />
+							{rows.map(() => (
+								<>
+									<th scope="col" class="us">Bloodmoon</th>
+									<th scope="col">roblox-ts</th>
+								</>
+							))}
+						</tr>
+					</thead>
+					<tbody>
+						{metrics.map((m) => (
+							<tr>
+								<th scope="row">{m.title}</th>
 								{rows.map((r) => (
-									<div class="group">
-										<p class="group-label">{r.label}</p>
-										{names
-											.map((n, i) => ({ ...n, value: m.of(r)[i] }))
-											.sort((a, b) => a.value - b.value)
-											.map(({ name, bar, value }) => (
-											<p class="bar-row">
-												<span class="who">{name}</span>
-												<span class="track">
-													<span class:list={["bar", bar]} style={`--w:${(value / max) * 100}%`} />
-												</span>
-												<span class:list={["value", { "us-value": bar === "us" }]}>{m.unit(value)}</span>
-											</p>
-										))}
-									</div>
+									<>
+										<td class="us">{m.unit(m.of(r)[1])}</td>
+										<td>{m.unit(m.of(r)[0])}</td>
+									</>
 								))}
-							</figure>
-						);
-					})}
-				</div>
+							</tr>
+						))}
+					</tbody>
+				</table>
 				<p class="how">
-					<a href={released("benchmark#readme")}>How it was benchmarked</a>
+					A game of about 600 files. <a href={released("benchmark#readme")}>How it was benchmarked</a>
 				</p>
 			</div>
 		</section>
@@ -73,7 +81,7 @@ const names = [
 		padding-block: clamp(1rem, 3vw, 2rem) clamp(2.5rem, 5vw, 4rem);
 	}
 	h2 {
-		margin: 0 0 1.75rem;
+		margin: 0 0 2rem;
 		font-family: var(--bm-font-display);
 		font-weight: 500;
 		font-size: clamp(1.875rem, 3.4vw, 2.75rem);
@@ -88,77 +96,90 @@ const names = [
 		letter-spacing: 0;
 		margin-top: 0.5rem;
 	}
-	.metrics {
-		display: grid;
-		grid-template-columns: repeat(var(--panels), minmax(0, 1fr));
-		gap: 1rem clamp(1rem, 2.5vw, 2rem);
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		table-layout: fixed;
 	}
-	.metric {
-		margin: 0;
-		padding: 1.25rem 1.25rem 0.5rem;
-		border: 1px solid var(--bm-line);
-		border-radius: 10px;
-		background: var(--bm-raised);
+	th {
+		font-weight: 400;
+		text-align: start;
 	}
-	figcaption {
-		font-family: var(--bm-font-display);
-		font-size: 1.125rem;
-		margin-bottom: 0.75rem;
-	}
-	.group {
-		margin-bottom: 1rem;
-	}
-	.group-label {
-		margin: 0 0 0.4rem;
-		font-size: 0.8125rem;
-		color: var(--bm-muted);
-	}
-	.bar-row {
-		display: grid;
-		grid-template-columns: 5.5rem minmax(0, 1fr) 4.25rem;
-		align-items: center;
-		gap: 0.75rem;
-		margin: 0 0 0.35rem;
+	thead th {
 		font-size: 0.875rem;
-	}
-	.track {
-		height: 0.875rem;
-	}
-	.bar {
-		display: block;
-		height: 100%;
-		width: var(--w);
-		min-width: 3px;
-		border-radius: 2px;
-	}
-	.them {
-		background: var(--bm-them);
-	}
-	.us {
-		background: var(--bm-red);
-	}
-	.value {
-		font-family: var(--bm-font-mono);
-		font-size: 0.8125rem;
-		text-align: right;
 		color: var(--bm-muted);
 	}
-	.us-value {
+	tbody tr {
+		border-top: 1px solid var(--bm-line-strong);
+	}
+	tbody th {
+		font-family: var(--bm-font-display);
+		font-size: 1.25rem;
+		line-height: 1.25;
+	}
+	:is(th, td) {
+		padding: 0.9rem 0;
+		text-align: start;
+	}
+	thead :is(th, td) {
+		padding: 0 0 0.35rem;
+	}
+	thead tr:first-child th {
 		color: var(--bm-ink);
 	}
-	.how {
-		margin: 1rem 0 0;
-		font-size: 0.875rem;
+	thead tr:last-child :is(th, td) {
+		padding-bottom: 0.7rem;
 	}
-	@media (max-width: 60rem) {
-		.metrics {
-			grid-template-columns: minmax(0, 1fr);
-		}
+	thead td,
+	tbody th {
+		width: 30%;
+	}
+	tbody td {
+		font-variant-numeric: tabular-nums;
+		font-family: var(--bm-font-display);
+		font-size: clamp(1.25rem, 2.2vw, 1.75rem);
+		line-height: 1.2;
+		color: var(--bm-muted);
+	}
+	tbody td.us,
+	thead th.us {
+		color: var(--bm-ink);
+	}
+
+	.how {
+		margin: 1.25rem 0 0;
+		font-size: 0.875rem;
+		color: var(--bm-muted);
 	}
 	@media (max-width: 48rem) {
-		.bar-row {
-			grid-template-columns: 5.25rem minmax(0, 1fr) 4.5rem;
-			gap: 0.5rem;
+		/* The names of the rows stand above their figures. */
+		tbody tr {
+			display: grid;
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+			padding-block: 1rem;
+		}
+		thead tr {
+			display: grid;
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+		}
+		thead tr:first-child th {
+			grid-column: span 2;
+			font-size: 0.8125rem;
+		}
+		thead td {
+			display: none;
+		}
+		thead th {
+			font-size: 0.75rem;
+		}
+		tbody th {
+			grid-column: 1 / -1;
+			width: auto;
+			padding: 0 0 0.35rem;
+		}
+		tbody td {
+			padding: 0;
+			font-size: 1.125rem;
 		}
 	}
 </style>

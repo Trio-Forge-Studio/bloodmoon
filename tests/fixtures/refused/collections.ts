@@ -60,7 +60,7 @@ declare function gen(): Generator<number>;
 { const o = { ...new Map<string, number>() }; }
 { const o = { a: 1, ...[1, 2] }; }
 { const o = { ...new Set([1]), b: 2 }; }
-{ interface P extends Map<string, number> {} const p = undefined! as P; const o = { ...p }; }
+{ interface P extends Map<string, number> {} const p = undefined! as P; const o = { ...p }; } // missed: the entries of a list, a map or a set would become fields of the object
 { const m = new Map<string, number>() as Map<string, number> | undefined; const o = { ...m }; }
 { interface F { foo(): void; foo(this: void): void } const f = undefined! as F; f.foo(); f.foo(); }
 { interface F { foo(): void; foo(this: void): void } const f = undefined! as F; f["foo"](); }

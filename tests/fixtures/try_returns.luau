@@ -1,48 +1,52 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local function plain()
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(nil)
-	end, function()
-		return TS.TRY_RETURN, table.pack(nil)
+	local _success, _left = pcall(function()
+		return true
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		return nil
+	elseif _left then
+		return nil
 	end
 end
 local function value(n)
-	local _exitType, _returns = TS.try(function()
+	local _success, _left, _value = pcall(function()
 		if n > 1 then
-			return TS.TRY_RETURN, table.pack(n)
+			return true, n
 		end
-		return TS.TRY_RETURN, table.pack(num())
-	end, function(e)
-		return TS.TRY_RETURN, table.pack(`{e}`)
-	end, function()
-		print(n)
+		return true, num()
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		_success, _left, _value = pcall(function(e)
+			return true, `{e}`
+		end, _left)
+	end
+	print(n)
+	if not _success then
+		error(_left, 0)
+	elseif _left then
+		return _value
 	end
 end
 local function both(xs)
 	for _, x in xs do
-		local _exitType, _returns = TS.try(function()
-			if x > 1 then
-				return TS.TRY_RETURN, table.pack(x)
-			end
+		local _success, _left, _value = pcall(function()
 			if x > 2 then
-				return TS.TRY_BREAK
+				return "break"
 			end
-			return TS.TRY_CONTINUE
-		end, nil, function()
-			print(x)
+			if x > 1 then
+				return "return", x
+			end
+			return "continue"
 		end)
-		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns, 1, _returns.n)
-		elseif _exitType == TS.TRY_BREAK then
+		print(x)
+		if not _success then
+			error(_left, 0)
+		elseif _left == "return" then
+			return _value
+		elseif _left == "break" then
 			break
-		elseif _exitType then
+		elseif _left then
 			continue
 		end
 	end
@@ -50,34 +54,41 @@ local function both(xs)
 end
 local function deep()
 	while true do
-		local _exitType, _returns = TS.try(function()
-			local _exitType_1, _returns_1 = TS.try(function()
+		local _success, _left, _value = pcall(function()
+			local _success_1, _left_1, _value_1 = pcall(function()
 				if num() > 1 then
-					return TS.TRY_RETURN, table.pack(1)
+					return "return", 1
 				end
 				if num() > 2 then
-					return TS.TRY_BREAK
+					return "break"
 				end
-				return TS.TRY_CONTINUE
-			end, function()
-				return TS.TRY_RETURN, table.pack(2)
+				return "continue"
 			end)
-			if _exitType_1 then
-				return _exitType_1, _returns_1
+			if not _success_1 then
+				return "return", 2
+			elseif _left_1 == "return" then
+				return "return", _value_1
+			elseif _left_1 == "break" then
+				return "break"
+			elseif _left_1 then
+				return "continue"
 			end
-		end, nil, function()
+		end)
+		do
 			local _exp = num()
 			repeat
 				if _exp == 1 then
 					break
 				end
 			until true
-		end)
-		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns, 1, _returns.n)
-		elseif _exitType == TS.TRY_BREAK then
+		end
+		if not _success then
+			error(_left, 0)
+		elseif _left == "return" then
+			return _value
+		elseif _left == "break" then
 			break
-		elseif _exitType then
+		elseif _left then
 			continue
 		end
 	end
@@ -85,30 +96,31 @@ local function deep()
 end
 local function only(xs)
 	for _, x in xs do
-		local _exitType, _returns = TS.try(function()
-			local _exitType_1, _returns_1 = TS.try(function()
+		local _success, _left = pcall(function()
+			local _success_1, _left_1 = pcall(function()
 				if x > 1 then
-					return TS.TRY_BREAK
+					return true
 				end
-			end, nil, function()
-				print(1)
 			end)
-			if _exitType_1 then
-				return _exitType_1
+			print(1)
+			if not _success_1 then
+				error(_left_1, 0)
+			elseif _left_1 then
+				return true
 			end
-		end, function()
-			print(2)
 		end)
-		if _exitType then
+		if not _success then
+			print(2)
+		elseif _left then
 			break
 		end
 	end
 	repeat
 		do
-			local _exitType, _returns = TS.try(function()
-				return TS.TRY_CONTINUE
-			end, function() end)
-			if _exitType then
+			local _success, _left = pcall(function()
+				return true
+			end)
+			if _success and _left then
 				continue
 			end
 		end

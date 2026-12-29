@@ -18,3 +18,7 @@ export declare function names(): Longer;
 export declare function bag(): Bag;
 export declare function choose<T extends () => Chosen>(from: T): ReturnType<T>;
 export declare function chosen(): Chosen;
+// No expression has one of these. Each is asked for at one place.
+interface Asked extends LuaTuple<[number, string]> {}
+interface Gone extends LuaTuple<[number, string]> {}
+interface Given extends LuaTuple<[number, string]> {}
