@@ -447,7 +447,7 @@ const asked = [
 		title: "which object declares a property",
 		passes: "export {};\n",
 		asks: 'import { shown } from "./shown";\nconst x = shown();\nconst { a, ...y } = x;\ntype Chain<T, U, V> = { [K in keyof T as "v"]: U extends object ? Chain<U, V, undefined> : number };\ninterface Endless<T> { v: Endless<T[]> }\ndeclare const chain: Chain<typeof x, typeof y, typeof y>;\ndeclare function pick(x: Endless<string>): string;\ndeclare function pick(x: unknown): number;\nconst result = pick(chain);\nexport const known = result ? 1 : 2;\n',
-		texts: ["{ a: 1, b: 2 }", "{ a: 0, b: 2 }", "{ a: 0, ...{ b: 2 } }", "{ a: 1, ...{ b: 2 } }"].map(all => `export function shown() { return { ...${all} }; }\n`),
+		texts: ["{ a: 1, b: 2 }", "{ a: 0, b: 2 }", "{ a: 0, ...{ b: 2 } }", "{ a: 1, ...{ b: 2 } }", "{ a: 0 }, b: 2"].map(all => `export function shown() { return { ...${all} }; }\n`),
 	},
 	{
 		title: "a type that a body holds its object against",
