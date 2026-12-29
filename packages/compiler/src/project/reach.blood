@@ -316,6 +316,8 @@ priv fn is_most(a: syntax.Ast, some: Set<u64>, options: Options, width: u64) -> 
 /// An edited file that seems to show the same is taken to do so first. When a type tells that it does not, all begins again with
 /// what that reaches.
 pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: Router, options: Options, w: Stopwatch) -> Option<Worked> needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } {
+    // Asked again, with the whole program read, it would be stopped again.
+    if held.needs_full { return .None }
     // Out of `held`, which changes meanwhile.
     let taken = held.pasts.remove(config)
     let .Some(old) = move taken else { return .None }
@@ -336,7 +338,8 @@ priv fn Held.remake_after(mut held: Held, old: Past, now: Past, p: Program, rout
         held.faces = Map.new()
         // This also goes for the whole program, when some of it was left without a tree.
         held.is_careful = true
-        if p.ast.leaves_some() { return .None }
+        // Only another face is put right by making more.
+        if held.needs_full || p.ast.leaves_some() { return .None }
     }
     held.remake_from(old, now, p, router, options, w, Set.new())
 }
@@ -381,6 +384,8 @@ priv fn Held.remake_from(mut held: Held, old: Past, now: Past, p: Program, route
     if stay.any({ is_same => !is_same }) { return .None }
     let pairs = old.pairs.clone()
     if anew.len() > 0 {
+        // What stops it before all is made, a full build has to say.
+        held.needs_full = true
         let checker = check_timed(p.ast, anew, false, options.pairs, w)
         if checker.diags.len() > 0 || has_lost(old.pairs, pairs_of(checker, p.ast), p.ast, reached) { return .None }
         let targets = Targets {}
@@ -398,6 +403,7 @@ priv fn Held.remake_from(mut held: Held, old: Past, now: Past, p: Program, route
             made[n].warnings = done.warnings.clone()
         }
         join_pairs(mut pairs, pairs_of(l.c, p.ast))
+        held.needs_full = false
         for i in edited {
             if told_of(mut l.c, p, i) is .Some(one) { held.hear(p, [one.clone()]) }
         }

@@ -161,7 +161,7 @@ function withoutMoved(said) {
 const plain = (dir, said) => slashes(withoutMoved(said).replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
 	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8", env: { ...process.env, ...variables } });
-	return `${done.status}\n${plain(dir, `${done.stdout}${done.stderr}`)}`;
+	return `${done.status ?? done.signal}\n${plain(dir, `${done.stdout}${done.stderr}`)}`;
 };
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
@@ -184,20 +184,28 @@ class Watcher {
 		this.found = Number(/^Found (\d+)/.exec(parts.at(-1))?.[1]);
 		this.#said = last < 0 ? "" : parts[last].slice(parts[last].indexOf("\n\n") + 2);
 	}
+	get isOver() {
+		return this.process.exitCode !== null || this.process.signalCode !== null;
+	}
+	/** How it ended, when it did by itself, and the last it wrote, also where no build said anything. */
+	get ending() {
+		if (!this.isOver) return undefined;
+		return `the program ended by itself, with ${this.process.signalCode ?? this.process.exitCode}. The last it wrote:\n${fs.readFileSync(this.path, "utf8").slice(-2000)}`;
+	}
 	/** What it says once it has had the time to see a change, and has built. */
 	async rest() {
-		for (let quiet = 0; quiet < 60 && this.process.exitCode === null; quiet++) {
+		for (let quiet = 0; quiet < 60 && !this.isOver; quiet++) {
 			this.#read();
 			if (this.isBusy) quiet = 0;
 			await pause(10);
 		}
-		if (this.process.exitCode !== null) return `ended with ${this.process.exitCode}\n${this.#said}`;
+		if (this.isOver) return `ended with ${this.process.signalCode ?? this.process.exitCode}\n${this.#said}`;
 		const said = plain(this.dir, this.#said);
 		return `${this.found === 0 ? 0 : 1}\n${counts ? withoutSteps(said) : said}`;
 	}
 	async end() {
 		if (counts) count(fs.readFileSync(this.path, "utf8").split(/\r?\n/));
-		if (this.process.exitCode !== null) return fs.closeSync(this.log);
+		if (this.isOver) return fs.closeSync(this.log);
 		const ended = new Promise(done => this.process.on("exit", done));
 		this.process.kill();
 		await ended;
@@ -671,6 +679,7 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 		wrong++;
 		console.log(`${name}, step ${n} of seed ${seed}: ${differs.join(", ")}\n  ${past.slice(-6).join("\n  ")}`);
 		if (said[0] !== said[1]) console.log(`leaning on the last build: ${said[0].slice(0, 600)}\nin full: ${said[1].slice(0, 600)}`);
+		if (watcher?.ending) console.log(watcher.ending);
 		if (!goesByShown || watches) break;
 		// A series goes on from the full build, to see what else goes wrong.
 		fs.rmSync(again, { recursive: true, force: true });

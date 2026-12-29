@@ -97,6 +97,32 @@ test "a body in braces is not taken for one without them" {
     }
 }
 
+test "a full build on several cores writes the types that the next edit of a file is held against" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let text = "export function find(id: number) { BODY }\n"
+    // Most of the code is in the second file, so that the first one alone is no reason for a full build.
+    let asks = "$SHOWS_ASKS//${std.text.repeat("-", 2000)}\n"
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_shows(text.replace("BODY", "return id;"), asks)?
+        let cmd = project.command(["-p", SHOWS_HOME.clone(), "--cores", "4"], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        // Nobody knew the types before the first. With a type error there is nothing to know, and what was known stays.
+        let steps: Vec<(str, u64)> = [("print(1); return id;", 3), ("print(2); return id;", 1), ("return id.no;", 0), ("return id;", 1), ("return \"\";", 3)]
+        for step in steps {
+            write_at("$SHOWS_HOME/src/a.ts", text.replace("BODY", step.0))?
+            let now = outcome_of(cmd, mut held)?
+            if step.1 == 0 {
+                let anew = project.Held { given: .Some(shared.clone()) }
+                assert now.starts_with("failed ") && now == outcome_of(cmd, mut anew)?
+            } else {
+                assert "${step.0} ${held.anew}" == "${step.0} ${step.1}"
+                assert unlike_anew(cmd, shared)? == ""
+            }
+        }
+    }
+}
+
 test "what a body in braces adds to its function reaches who asks" {
     let shared = provide { std.sys.Host } { installed()? }
     // `x` is a method of `h` while every assignment to it gives a function, and only then is it not narrowed where it is read.
