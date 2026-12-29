@@ -72,6 +72,12 @@ priv struct Walk {
 
 pub struct Relating {
     priv done: Map<u64, bool> = Map.new()
+    /// How many of `done` each relation has, by `rel_number`.
+    priv sizes: Vec<i64> = [0, 0, 0, 0, 0]
+    /// The places where a comparison was given up, and what was told of the first one at each. What else is said
+    /// there can be taken back, but not this: the pair is not told of again.
+    priv told_at: Set<u32> = Set.new()
+    pub gave_up: Vec<Diag> = []
     /// What `doubt` was after those of `done` that raised it.
     priv doubts: Map<u64, u8> = Map.new()
     priv now: Walk = Walk {}
@@ -105,10 +111,17 @@ pub struct Relating {
     pub ones: Map<u32, bool> = Map.new()
 }
 
-/// How many pairs TypeScript remembers in one comparison, with those of all before counted for an eighth.
+/// How many pairs TypeScript remembers for one relation. A comparison may add an eighth of what is left of them.
 const MOST_PAIRS: i64 = 16000000
 
-priv fn Relating.begin(r: Relating, rel: Rel) -> Walk { Walk { rel, left: (r.most - r.done.len().to_i64()) / 8 } }
+priv fn Relating.begin(r: Relating, rel: Rel) -> Walk { Walk { rel, left: (r.most - r.sizes[rel_number(rel)]) / 8 } }
+
+/// Keeps what the pair `key` came to.
+priv fn Relating.keep(mut r: Relating, key: u64, fits: bool) {
+    let held = r.done.len()
+    r.done.insert(key, fits)
+    if r.done.len() > held { r.sizes[key >> 60] += 1 }
+}
 
 /// The same for what `explain` asks.
 priv fn Relating.begin_aloud(r: Relating) -> Walk {
@@ -177,8 +190,13 @@ priv fn Checker.related_in(mut c: Checker, a: syntax.Ast, move walk: Walk, from:
     c.r.now = move outer
     if over {
         let _ = c.r.endless.insert((rel_number(rel), from, to))
-        let said = c.endless_text(a, from, to)
-        c.report(c.site, said.0, said.1.clone())
+        // Once a relation has all it may remember, each new comparison is given up, which can be millions at one place. TypeScript
+        // tells of every one. The first says all there is to know.
+        if c.r.told_at.insert(c.site) {
+            let said = c.endless_text(a, from, to)
+            c.report(c.site, said.0, said.1.clone())
+            c.r.gave_up.push(Diag { node: c.site, code: said.0, text: said.1.clone() })
+        }
         return false
     }
     out != NO
@@ -196,7 +214,7 @@ pub fn Checker.again_too_long(mut c: Checker, a: syntax.Ast, from: u32, to: u32)
     let y = c.normal(a, to)
     let key = pair_key(rel, x, y, 0)
     if !c.r.cut.remove(key) { return false }
-    let _ = c.r.done.remove(key)
+    if c.r.done.remove(key) is .Some(_) { c.r.sizes[key >> 60] -= 1 }
     let walk = c.r.begin(rel)
     walk.again = true
     let outer = std.mem.replace(mut c.r.now, move walk)
@@ -584,7 +602,7 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
     c.r.now.wide = wide
     if out == NO {
         if !c.r.now.vague {
-            c.r.done.insert(key, false)
+            c.r.keep(key, false)
             if c.r.now.over {
                 let _ = c.r.cut.insert(key)
             } else if c.r.cut.len() > 0 {
@@ -609,7 +627,7 @@ pub fn Checker.close(mut c: Checker, start: u64, held: bool) {
         if held && c.r.now.aloud && key >> 60 == rel_number(c.r.told).to_u64() {
             let _ = c.r.told_fits.insert(key)
         } else if held && !c.r.now.vague {
-            c.r.done.insert(key, true)
+            c.r.keep(key, true)
             if c.r.doubt != 0 { c.r.doubts.insert(key, c.r.doubt) }
         }
         if held { c.r.now.left -= 1 }

@@ -128,10 +128,12 @@ priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
         code.append_move(move given)
         // Fields are set once `super(...)` has run.
         let cut: u64 = 0
-        for i in 0..stmts.len() {
-            if cut == 0 && is_super_call(a, stmts[i]) { cut = i + 1 }
+        // What the arguments of `super` call has to stand before it.
+        let ordered = l.with_functions_first(a, body, stmts)
+        for i in 0..ordered.len() {
+            if cut == 0 && is_super_call(a, ordered[i]) { cut = i + 1 }
         }
-        code.append_move(l.statements(a, body, stmts.slice(0, cut)))
+        code.append_move(l.statements(a, body, ordered.slice(0, cut)))
         for p in params {
             if a.nodes[p].data is .Param { name, is_prop: true, .. } && a.nodes[name].data is .Ident(text) {
                 code.push(.Assign { target: luau.prop(me.clone(), text), op: "=", value: l.declared(a, name) })
@@ -139,7 +141,7 @@ priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
         }
         if base is .Some(_) { l.fields(a, mut code, members) }
         code.append_move(move set)
-        code.append_move(l.statements(a, body, stmts.slice(cut, stmts.len())))
+        code.append_move(l.statements(a, body, ordered.slice(cut, ordered.len())))
     } else {
         if base is .Some(_) { code.push(.Call(luau.call(luau.prop(luau.name("super"), "constructor"), [me.clone(), .VarArgs]))) }
         l.fields(a, mut code, members)

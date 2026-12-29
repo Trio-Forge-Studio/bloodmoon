@@ -143,7 +143,7 @@ for _k, _v in enemies do
 	end
 end
 -- ▲ ReadonlyArray.filter ▲
-table.sort(_newValue, function(x, y)
+TS.sort(_newValue, function(x, y)
 	return x.hp > y.hp
 end)
 local worst = _newValue[1]

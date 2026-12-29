@@ -553,7 +553,7 @@ return function()
 		local arr = { 3, 1, 2 }
 		local original = arr
 		local _exp = arr
-		table.sort(_exp, function(a, b)
+		TS.sort(_exp, function(a, b)
 			arr = { 42 }
 			return a < b
 		end)
