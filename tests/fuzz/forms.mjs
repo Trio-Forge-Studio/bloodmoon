@@ -126,6 +126,7 @@ const OWN = [
 	["a name in brackets is no place of a list", "listed_keys.ts", c => /\["\w+" \+ 1\]/.test(c.theirs)],
 	["the names that the compiler makes are apart from the program's", "temporary_names.ts", (c, x, y) => /\[with \w+ as _\w*\]$/.test(c.name) && x.code !== y.code && unnumbered(x.code) === unnumbered(y.code)],
 	["the clauses of a `switch` see what the others declare", "switch_scope.ts", c => /^(functions|classes): statement, in a case and used in another\b/.test(c.name)],
+	["a method that a static field or block calls through `super` gets the class", "static_super.ts", c => /^classes: .*; base: super (in a static block|static in a field)\b/.test(c.name)],
 	["the defaults and patterns of a generator run at the call", "generator_defaults.ts", (c, x, y) => x.code !== y.code && /\bgenerator; /.test(c.name) && /TS\.generator\(function\(\)\n\s*(if|local) /.test(x.code ?? "")],
 	["a `try` is a `pcall`, and what comes after it stands as it is", "try_leaves.ts", (c, x) => x.code !== undefined && x.code.includes("TS.try(")],
 ];

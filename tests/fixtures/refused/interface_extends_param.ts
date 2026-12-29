@@ -3,13 +3,13 @@ export {};
 // ---
 interface B<S extends B<S>> extends S {} declare const b: B<any>; b.q; // differs: a base that `any` stands for gives every member, which is not so here
 interface B<S extends B<S>> extends S { x: 1 } function f<S extends B<S>>(b: B<S>, s: S) { b.x; s.x; b.y; } // unanswered: TypeScript 7.1.2 ends here without a word
-interface B<S extends C<S>> extends S { x: 1 } interface C<S extends C<S>> extends B<S> { y: 2 } declare const c: C<never>; c.x; c.y; c.z; // wording: whether it fits the bound
+interface B<S extends C<S>> extends S { x: 1 } interface C<S extends C<S>> extends B<S> { y: 2 } declare const c: C<never>; c.x; c.y; c.z; // unanswered: TypeScript 7.1.2 ends here without a word
 interface B<S extends { a: 1 }> extends S { x: 1 } declare const b: B<{ a: 1; c: 2 }>; b.x; b.a; b.c; // differs: as TypeScript 7.1 judges it
 interface B<S extends { a: B<S> }> extends S { x: 1 } declare const b: B<never>; b.x; b.a; // differs: as TypeScript 7.1 judges it
 interface B<T, S extends T> extends S { x: 1 } declare const b: B<{ a: 1 }, { a: 1; c: 2 }>; b.x; b.a; b.c;
-interface B<S extends B<S> & { a: 1 }> extends S { x: 1 } function f<S extends B<S> & { a: 1 }>(b: B<S>) { b.x; b.a; } // differs: what else bounds the parameter gives members in TypeScript
+interface B<S extends B<S> & { a: 1 }> extends S { x: 1 } function f<S extends B<S> & { a: 1 }>(b: B<S>) { b.x; b.a; } // unanswered: TypeScript 7.1.2 ends here without a word
 interface A<S extends B<S>> extends S {} interface B<S extends A<S>> extends S {} declare const a: A<never>; a.q; // unanswered: TypeScript 7.1.2 ends here without a word
-interface A<S extends B<S>> extends S { x: 1 } interface B<S extends A<S>> extends S { y: 2 } function f<S extends A<S> & B<S>>(a: A<S>, b: B<S>) { a.x; b.y; a.y; b.x; } // differs: each has the members of the other in TypeScript
+interface A<S extends B<S>> extends S { x: 1 } interface B<S extends A<S>> extends S { y: 2 } function f<S extends A<S> & B<S>>(a: A<S>, b: B<S>) { a.x; b.y; a.y; b.x; } // unanswered: TypeScript 7.1.2 ends here without a word
 interface A<S extends B<S>> extends S { x: 1 } interface B<S extends A<S>> { y: S } declare const a: A<never>; a.x; a.y; // unanswered: TypeScript 7.1.2 ends here without a word
 interface B<S extends B<S> = any> extends S { x: 1 } declare const b: B; b.x; // unanswered: TypeScript 7.1.2 ends here without a word
 interface B<S extends B<S> = never> extends S { x: 1 } declare const b: B; b.x; b.y; // unanswered: TypeScript 7.1.2 ends here without a word

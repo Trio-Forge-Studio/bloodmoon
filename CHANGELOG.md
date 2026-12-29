@@ -23,12 +23,12 @@
 
 #### Functions and classes
 
+- `super.method()` in a static field or a `static` block, as in `class B extends A { static start = super.read(); }`, gives the method the class as its
+  `this`. It got nothing, and stopped with `attempt to index nil` where it uses `this`, as with roblox-ts.
 - **A function in the default of a parameter finds the parameters after it, also those of a pattern or a `...rest`**, as in
   `function hit(read = () => damage, { damage } = { damage: 7 })`. There `read()` gave `undefined`, without an error and as with roblox-ts.
-- **The value of a field reads the variable outside the class, not the constructor's parameter of the same name.** `const speed = 42;` and
-  `class Car { top = speed; constructor(speed: number) {} }`: `new Car(11).top` was 11, without an error and as with roblox-ts, and is 42 now. So it is
-  with `constructor(readonly speed: number)`, and with a variable of the constructor above `super(…)`. If you count on the parameter, set the field in
-  the constructor: `this.top = speed`.
+- A function that gives an interface built on `LuaTuple` returns all its values, also when that interface comes from a package or is
+  only named as the type that the function gives. `[...f]` of a function that goes over such rows keeps all of each row.
 
 #### `try`, promises and generators
 
@@ -39,6 +39,8 @@
 
 #### Lists, maps, sets and texts
 
+- A value in a template that begins with a new list or set, as in `` `${new Set<number>() !== undefined}` ``, no longer makes a file that Luau does not
+  load, as with roblox-ts.
 - **`[...pairs(map)]` gives the pairs of the map.** It stopped the game with an error, as with roblox-ts, and so did a loop into a variable of before,
   `for (pair of pairs(map))`. It still does for `const each = pairs(map)` and then `[...each]`: write `pairs(map)` where you go over it.
   A function that a call of yours gives now gets the arguments of the `for` in a spread too, as it did in `for (const x of make())`.
@@ -59,6 +61,9 @@
 
 #### Types and errors
 
+- An interface that extends its own type parameter and gets itself there, `interface C<S extends object> extends S {}` with `interface D extends C<D>`, no
+  longer ends the compiler with a stack overflow. In your own files TypeScript refuses the first line; in the `.d.ts` file of a package nobody
+  sees it, and the project builds now. All versions so far have this fault.
 - **What `make<string>` gives has the fixed order of TypeScript 7.1 too, where `make` is one of several functions.** It goes by where the type
   of each function is declared. Ours could differ where these types share a signature, through a common base or an alias as in
   `Fn & { kind: "walk" }`, in error messages, in `.d.ts` files and in what Flamework writes. A guard accepts the same as before. If your game
@@ -87,6 +92,8 @@
 
 ### Faster
 
+- A test against any class of Roblox, such as `x.IsA(name as keyof Instances)`, takes far less time to check. After it, each of the
+  hundreds of classes was compared with most of the others.
 - **A name that does not exist in `IsA` of an `EnumItem` is an error at once everywhere**, in a callback too: `items.filter((x) => x.IsA("Nope"))` over a
   list of `EnumItem`. The build did not end within ten minutes.
 - **A `try` takes about half the time when nothing goes wrong in it:** 0.18 µs instead of 0.34, and 0.23 instead of 0.57 when it returns and has a
