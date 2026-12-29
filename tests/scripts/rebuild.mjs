@@ -576,7 +576,7 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 	const plan = goesByPlan ? planned[name] : undefined;
 	for (let n = 1; n <= (plan?.length ?? (goesByCase ? 2 * cases.length : steps)); n++) {
 		const [what, apply, word] = plan?.[n - 1] ?? edit(again, first, cases, n, isWrong, told);
-		const words = watches ? usual : word !== undefined ? [...usual, word] : !goesByPlan && below(8) === 0 ? [...usual, pick(["--json", "--allowCommentDirectives"])] : usual;
+		const words = watches ? usual : word !== undefined ? [...usual, word] : !goesByPlan && below(8) === 0 ? [...usual, "--json"] : usual;
 		past.push(`${what}${words === usual ? "" : ` with ${words.at(-1)}`}`);
 		const changed = watches && files(again);
 		const texts = () => brought.map(f => (fs.existsSync(path.join(again, f)) ? fs.readFileSync(path.join(again, f), "latin1") : undefined));

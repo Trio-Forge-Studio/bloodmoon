@@ -372,7 +372,7 @@ const built = (list, cores) => {
 	const out = path.join(suite, "out");
 	fs.writeFileSync(config, JSON.stringify({ extends: "./tsconfig.json", include: [], files: ["src/services.d.ts", ...list.map(f => `src/${f}`)] }));
 	fs.rmSync(out, { recursive: true, force: true });
-	const done = spawnSync(exe, ["--cores", String(cores), "--allowCommentDirectives", "-p", config], { cwd: suite, encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 28 });
+	const done = spawnSync(exe, ["--cores", String(cores), "-p", config], { cwd: suite, encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 28 });
 	fs.rmSync(config);
 	const files = new Map((fs.existsSync(out) ? walk(out) : []).map(f => [slashes(path.relative(out, f)), fs.readFileSync(f, "latin1")]));
 	return { end: done.error?.code ?? done.signal ?? `exit code ${done.status}`, said: `${done.stdout}\n${done.stderr}`.replace(/\b\d+(\.\d+)? ?m?s\b/g, "<time>").split("\n"), files };
@@ -381,7 +381,9 @@ if (!flag("--one-core")) {
 	// A type error keeps roblox-ts's own refusals back, and either keeps the files back. The test of project
 	// references would need those projects built first.
 	const typed = everything.filter(f => !f.includes("projectReferences") && (answers.get(f).ok || (answers.get(f).text && problems(answers.get(f).text).every(p => !p.code))));
-	const parts = { "all files": everything, "those without type errors": typed, "those that compile": typed.filter(f => answers.get(f).ok) };
+	// A build refuses `@ts-nocheck`, which only `--each` lets be.
+	const compiling = typed.filter(f => answers.get(f).ok && !fs.readFileSync(path.join(suite, "src", f), "utf8").includes("@ts-nocheck"));
+	const parts = { "all files": everything, "those without type errors": typed, "those that compile": compiling };
 	for (const [name, list] of Object.entries(parts)) {
 		const [one, four] = [1, 4].map(cores => built(list, cores));
 		const found = [];

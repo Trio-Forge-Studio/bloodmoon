@@ -286,6 +286,7 @@ priv fn Lower.export_source_value(mut l: Lower, a: syntax.Ast, e: check.Export, 
 pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.Stmt>) {
     let exports = luau.name("exports")
     if l.exports_whole {
+        l.no_early_return(a, file)
         let all = a.children(a.files[file].root)
         if !(a.nodes[all[all.len() - 1]].data is .ExportEquals(_)) { body.push(.Return([move exports])) }
         return
@@ -305,6 +306,7 @@ pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.
         if a.nodes[e.node].data is .Specifier { name, from, .. } { l.no_such_name(a, from ?? name, t.value) }
         pairs.push((e.clone(), l.export_source(a, e)))
     }
+    if early || pairs.len() > 0 { l.no_early_return(a, file) }
     if early {
         let all: Vec<luau.Stmt> = [.Local { names: [exports.clone()], values: [.Table([])] }]
         all.append_move(std.mem.take(mut body))
@@ -317,6 +319,13 @@ pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.
         body.push(.Return([.Table(move fields)]))
     } else if l.place.is_module && !ends_returning(body) {
         body.push(.Return([.Nil]))
+    }
+}
+
+/// Only a comment lets a `return` stand outside a function, and in Luau nothing may come after one.
+priv fn Lower.no_early_return(mut l: Lower, a: syntax.Ast, file: u64) {
+    for id in a.children(a.files[file].root) {
+        if a.nodes[id].data is .Return { .. } { l.report(id, "A file that exports something cannot `return` outside a function") }
     }
 }
 

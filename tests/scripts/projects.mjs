@@ -240,12 +240,16 @@ async function build(name, extra) {
 	const config = path.resolve(dir, named < 0 ? "" : args[named + 1]);
 	const known = !isSix ? undefined : isVersioned ? NONE : await knownOf(config.endsWith(".json") ? config : path.join(config, "tsconfig.json"), `${name}\0${JSON.stringify(extra)}`);
 	if (known) process.env.SEVEN = known;
-	const done = await rbxtsc(args);
+	// Bloodmoon takes `@ts-ignore` and `@ts-expect-error` by itself, roblox-ts where it is told to. Both refuse `@ts-nocheck`.
+	const isUnchecked = [...before.values()].some(text => text.includes("@ts-nocheck"));
+	const done = await rbxtsc(isUnchecked ? args : [...args, "--allowCommentDirectives"]);
 	delete process.env.SEVEN;
 	globalThis.Date = realDate;
 	for (const k of Object.keys(process.env)) delete process.env[k];
 	Object.assign(process.env, around);
-	const said = slashes(done.said.replace(/\x1b\[[0-9;]*m/g, "")).replaceAll(new RegExp(`${slashes(dir)}/`, "gi"), "");
+	// What Bloodmoon says of `@ts-nocheck` speaks of that comment alone.
+	const theirs = "Usage of `@ts-ignore`, `@ts-expect-error`, and `@ts-nocheck` are not supported!";
+	const said = slashes(done.said.replace(/\x1b\[[0-9;]*m/g, "")).replaceAll(new RegExp(`${slashes(dir)}/`, "gi"), "").replaceAll(theirs, "Usage of `@ts-nocheck` is not supported!");
 	const wrong = new Set();
 	const crashed = /^\s+at .*\(?(node:|file:|.*\.js:\d+)/m.test(said);
 	if (crashed) wrong.add("crash");
