@@ -13,6 +13,8 @@ test "what importers cannot see is not in the shape" {
     assert is_same("interface Own { a: 1 }\nexport const x = 1;", "interface Own { a: 2 }\nexport const x = 1;")?
     // TypeScript does not ask a method's body which type parameters it names, when its return type is written.
     assert is_same("export const f = <T>() => ({ m(): void {} });", "export const f = <T>() => ({ m(): void { enum E { A } let y: E.A; let z: T; } });")?
+    // A `function` or a class in a body has a `this` of its own.
+    assert is_same("export class A { run(): number { return 1; } }", "export class A { run(): number { const o = { get() { return this; } }; return 1; } }")?
     assert is_same("export class A<T> { m(): void {} }", "export class A<T> { m(): void { let x: T; let y: this; let z: typeof one; } }")?
     // Types that no type parameters around stand for.
     assert is_same("export class A { m(): void {} }", "export class A { m(): void { let x: Part; } }")?
@@ -33,7 +35,7 @@ test "what importers may see is in the shape" {
     let gone = "const obj: { v?: number } = { v: 0 };\n"
     let tested = "let x = 1 as number | undefined;\nconst ok = x !== undefined;\nexport const y = ok ? x : 0;\n"
     let masked = "${tested}export function mask(x: number): void { x = 1; }\n"
-    let pairs: [(str, str); 55] = [
+    let pairs: [(str, str); 56] = [
         ("export const x = 1;", "export const x = 2;"), ("export function f() { return 1; }", "export function f() { return \"\"; }"),
         ("export function f(): number { return 1; }", "export function f(): string { return \"\"; }"),
         // Through names that are not exported.
@@ -88,6 +90,8 @@ test "what importers may see is in the shape" {
         // What is white, but not of ASCII, ends a name, and so does what is no part of one.
         ("function f() { return \"\"; }\nexport const g =\u{A0}f();", "function f() { return 1; }\nexport const g =\u{A0}f();"), ("function f() { return \"\"; }\nexport const g =\u{FEFF}f\u{3000}();", "function f() { return 1; }\nexport const g =\u{FEFF}f\u{3000}();"),
         ("function f() { return \"\"; }\nexport const g =\u{2028}f();", "function f() { return 1; }\nexport const g =\u{2028}f();"), ("function é() { return \"\"; }\nexport const g = é();", "function é() { return 1; }\nexport const g = é();"),
+        // Whether a method asks for its object, be it that a `function` in it asks for another.
+        ("export class A { run(): number { const o = { n: 1, get() { return this.n; } }; return o.get(); } }", "export class A { run(): number { return this.n; } }"),
         // Lowering looks through a parameter with its default.
         ("export function f<T>(g = (): void => {}): void {}", "export function f<T>(g = (): void => { type U = T; }): void {}"),
         ("export function f<T>(g = { m(): void {} }): void {}", "export function f<T>(g = { m(): void { type U = T; } }): void {}")
