@@ -20,7 +20,7 @@ local function read(enabled)
 		local _result = values[_length]
 		values[_length] = nil
 		-- ▲ Array.pop ▲
-		error(_result)
+		error(_result, 0)
 	end)
 	if not _success then
 		local error = _left

@@ -1397,19 +1397,21 @@ return function()
 			until true
 			local _success, _error = pcall(function()
 				if n > 100 then
-					error("too big")
+					error("too big", 0)
 				end
 				out ..= "t"
 			end)
+			local _thrown
 			if not _success then
-				_success, _error = pcall(function(e)
+				_success, _error = xpcall(function(e)
 					local _readable = log
 					log = _readable .. tostring(e)
-				end, _error)
+				end, TS.keep, _error)
+				_thrown = not _success and TS.kept(_error)
 			end
 			out ..= "f"
 			if not _success then
-				error(_error, 0)
+				error(TS.rethrown(_error, _thrown), 0)
 			end
 			return out
 		end

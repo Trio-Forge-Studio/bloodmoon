@@ -1,19 +1,22 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Comments and odd places
 -- before
 local _success, _error = pcall(function()
 	print("in")
 	-- last of the block
 end)
+local _thrown
 if not _success then
-	_success, _error = pcall(function()
+	_success, _error = xpcall(function()
 		-- only a comment
-	end)
+	end, TS.keep)
+	_thrown = not _success and TS.kept(_error)
 end
 -- first
 print("fin")
 if not _success then
-	error(_error, 0)
+	error(TS.rethrown(_error, _thrown), 0)
 end
 local hits = 0
 local bump = function()
@@ -26,12 +29,13 @@ for _, n in { 0, 1 } do
 			bump()
 		end)
 	else
-		local _success_1, _error_1 = pcall(function()
+		local _success_1, _error_1 = xpcall(function()
 			bump()
-		end)
+		end, TS.keep)
+		local _thrown_1 = not _success_1 and TS.kept(_error_1)
 		bump()
 		if not _success_1 then
-			error(_error_1, 0)
+			error(TS.rethrown(_error_1, _thrown_1), 0)
 		end
 	end
 end
@@ -47,14 +51,15 @@ for _, x in { 1, 2 } do
 	end
 end
 while hits < 9 do
-	local _success_1, _left = pcall(function()
+	local _success_1, _left = xpcall(function()
 		bump()
 		if hits == 6 then
 			return true
 		end
-	end)
+	end, TS.keep)
+	local _thrown_1 = not _success_1 and TS.kept(_left)
 	if not _success_1 then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown_1), 0)
 	elseif _left then
 		break
 	end
@@ -75,12 +80,13 @@ local function hoisted(n)
 	value = n
 	local deep
 	function helper()
-		local _success_1, _left, _value = pcall(function()
+		local _success_1, _left, _value = xpcall(function()
 			return true, deep
-		end)
+		end, TS.keep)
+		local _thrown_1 = not _success_1 and TS.kept(_left)
 		bump()
 		if not _success_1 then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown_1), 0)
 		elseif _left then
 			return _value
 		end
@@ -114,22 +120,24 @@ local function cases(n)
 			_fallthrough = true
 		end
 		if _fallthrough or n == 3 then
-			local _success_1, _left, _value = pcall(function()
+			local _success_1, _left, _value = xpcall(function()
 				return true, "three"
-			end)
+			end, TS.keep)
+			local _thrown_1 = not _success_1 and TS.kept(_left)
 			print("leaving")
 			if not _success_1 then
-				error(_left, 0)
+				error(TS.rethrown(_left, _thrown_1), 0)
 			elseif _left then
 				return _value
 			end
 		end
-		local _success_1, _left = pcall(function()
+		local _success_1, _left = xpcall(function()
 			return true
-		end)
+		end, TS.keep)
+		local _thrown_1 = not _success_1 and TS.kept(_left)
 		print("default")
 		if not _success_1 then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown_1), 0)
 		elseif _left then
 			break
 		end
@@ -142,7 +150,7 @@ local counter = {
 	add = function(self, by)
 		local _success_1, _left, _value = pcall(function()
 			if by < 0 then
-				error("negative")
+				error("negative", 0)
 			end
 			self.n += by
 			return true, self.n
@@ -156,15 +164,16 @@ local counter = {
 		end
 	end,
 	read = function(self)
-		local _success_1, _left, _value = pcall(function()
+		local _success_1, _left, _value = xpcall(function()
 			local inner = function()
 				return self.n
 			end
 			return true, inner()
-		end)
+		end, TS.keep)
+		local _thrown_1 = not _success_1 and TS.kept(_left)
 		self.n = 0
 		if not _success_1 then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown_1), 0)
 		elseif _left then
 			return _value
 		end
@@ -192,7 +201,7 @@ local function needs(o, xs)
 			if i > 2 then
 				local _original_1 = i
 				i += 1
-				error(`{_original_1}{i}`)
+				error(`{_original_1}{i}`, 0)
 			end
 			local _index = i + 1
 			if xs[_index] == nil then
@@ -235,16 +244,18 @@ local function nothingLeft(b)
 			return true
 		end
 	end)
+	local _thrown_1
 	if not _success_1 then
-		_success_1, _left = pcall(function(e)
-			error(e)
-		end, _left)
+		_success_1, _left = xpcall(function(e)
+			error(e, 0)
+		end, TS.keep, _left)
+		_thrown_1 = not _success_1 and TS.kept(_left)
 	end
 	if not b then
 		return nil
 	end
 	if not _success_1 then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown_1), 0)
 	elseif _left then
 		return nil
 	end
@@ -255,7 +266,7 @@ local function deep(way)
 	for i = 0, 2 do
 		local _success_1, _left, _value = pcall(function()
 			local _success_2, _left_1, _value_1 = pcall(function()
-				local _success_3, _left_2, _value_2 = pcall(function()
+				local _success_3, _left_2, _value_2 = xpcall(function()
 					table.insert(seen, i)
 					if way == 1 then
 						return "return", #seen
@@ -269,10 +280,11 @@ local function deep(way)
 					if way == 4 then
 						error("lost")
 					end
-				end)
+				end, TS.keep)
+				local _thrown_1 = not _success_3 and TS.kept(_left_2)
 				table.insert(seen, 10)
 				if not _success_3 then
-					error(_left_2, 0)
+					error(TS.rethrown(_left_2, _thrown_1), 0)
 				elseif _left_2 == "return" then
 					return "return", _value_2
 				elseif _left_2 == "break" then
@@ -282,17 +294,19 @@ local function deep(way)
 				end
 				table.insert(seen, 20)
 			end)
+			local _thrown_1
 			if not _success_2 then
-				_success_2, _left_1, _value_1 = pcall(function(e)
+				_success_2, _left_1, _value_1 = xpcall(function(e)
 					table.insert(seen, 30)
 					if way == 4 then
-						error(e)
+						error(e, 0)
 					end
-				end, _left_1)
+				end, TS.keep, _left_1)
+				_thrown_1 = not _success_2 and TS.kept(_left_1)
 			end
 			table.insert(seen, 40)
 			if not _success_2 then
-				error(_left_1, 0)
+				error(TS.rethrown(_left_1, _thrown_1), 0)
 			elseif _left_1 == "return" then
 				return "return", _value_1
 			elseif _left_1 == "break" then
@@ -322,13 +336,15 @@ local function finallyWins(way)
 			end
 			error("bad")
 		end)
+		local _thrown_1
 		if not _success_1 then
-			_success_1, _left, _value = pcall(function()
+			_success_1, _left, _value = xpcall(function()
 				if way == 2 then
 					return true, "catch"
 				end
-				error("again")
-			end)
+				error("again", 0)
+			end, TS.keep)
+			_thrown_1 = not _success_1 and TS.kept(_left)
 		end
 		if x < 3 then
 			continue
@@ -337,7 +353,7 @@ local function finallyWins(way)
 			break
 		end
 		if not _success_1 then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown_1), 0)
 		elseif _left then
 			return _value
 		end

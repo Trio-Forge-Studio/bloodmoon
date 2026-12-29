@@ -1,15 +1,17 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
 		local events = {}
 		local function run()
-			local _success, _left = pcall(function()
+			local _success, _left = xpcall(function()
 				table.insert(events, "try")
 				return true
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_left)
 			table.insert(events, "finally")
 			if not _success then
-				error(_left, 0)
+				error(TS.rethrown(_left, _thrown), 0)
 			elseif _left then
 				return nil
 			end

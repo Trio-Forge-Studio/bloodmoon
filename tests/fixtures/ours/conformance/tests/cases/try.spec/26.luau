@@ -4,7 +4,7 @@ local function test()
 		local function foo()
 			local exception
 			local _success, _error = pcall(function()
-				error("bar")
+				error("bar", 0)
 			end)
 			if not _success then
 				local e = _error

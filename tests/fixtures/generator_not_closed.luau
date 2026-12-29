@@ -4,13 +4,14 @@ local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_incl
 local said = {}
 local function numbers(name)
 	return TS.generator(function()
-		local _success, _error = pcall(function()
+		local _success, _error = xpcall(function()
 			coroutine.yield(1)
 			coroutine.yield(2)
-		end)
+		end, TS.keep)
+		local _thrown = not _success and TS.kept(_error)
 		table.insert(said, `{name} closed`)
 		if not _success then
-			error(_error, 0)
+			error(TS.rethrown(_error, _thrown), 0)
 		end
 	end)
 end
@@ -67,7 +68,7 @@ local ok = pcall(function()
 			break
 		end
 		local n = _result.value
-		error(`{n}`)
+		error(`{n}`, 0)
 	end
 end)
 table.insert(said, `{ok}`)

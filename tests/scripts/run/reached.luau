@@ -1,6 +1,6 @@
 -- Run by `../ours.mjs`: puts a call `__ran(LINE);` where Luau of our own differs from stock roblox-ts's, so that a
 -- run tells whether it came there. A call that cannot stand before its line, which is then in the middle of a
--- statement, goes up to where the statement begins. A line that only closes something, `end)`, does nothing itself: a run
+-- statement, goes up to where the statement begins. A line that only closes something, `end)` or `end, TS.keep)`, does nothing itself: a run
 -- that comes to what stands before it has been there too, also when that stops with an error.
 -- An `elseif` counts from its own branch too.
 local fs = require("@lune/fs")
@@ -25,7 +25,7 @@ end
 
 local function closes(line)
 	local bare = string.gsub(line, "[%s%)}%],;]", "")
-	return bare == "" or bare == "end" or bare == "endend"
+	return bare == "" or bare == "end" or bare == "endend" or string.match(line, "^\t*end, TS%.keep[%w_, ]*%)$") ~= nil
 end
 
 -- Whether a line goes on with what one above it has begun: `end), 2)`.

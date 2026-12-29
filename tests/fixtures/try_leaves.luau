@@ -2,7 +2,7 @@
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Every way out of a `try`, its `catch` and its `finally`: the last one wins, and what comes after runs or not as in JavaScript.
 local function fail(what)
-	error(what)
+	error(what, 0)
 end
 -- Prints what `f` gives, or the error.
 local function show(name, f)
@@ -19,19 +19,21 @@ local function returns(from, broken)
 			return true, "try"
 		end
 	end)
+	local _thrown
 	if not _success then
-		_success, _left, _value = pcall(function()
+		_success, _left, _value = xpcall(function()
 			if (string.find(from, "c")) ~= nil then
 				return true, "catch"
 			end
-		end)
+		end, TS.keep)
+		_thrown = not _success and TS.kept(_left)
 	end
 	print("finally runs")
 	if (string.find(from, "f")) ~= nil then
 		return "finally"
 	end
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return _value
 	end
@@ -45,16 +47,18 @@ show("error in catch", function()
 	local _success, _error = pcall(function()
 		fail("first")
 	end)
+	local _thrown
 	if not _success then
-		_success, _error = pcall(function()
+		_success, _error = xpcall(function()
 			error({
 				second = true,
 			})
-		end)
+		end, TS.keep)
+		_thrown = not _success and TS.kept(_error)
 	end
 	print("still runs")
 	if not _success then
-		error(_error, 0)
+		error(TS.rethrown(_error, _thrown), 0)
 	end
 end)
 show("dropped error", function()
@@ -69,27 +73,29 @@ show("dropped error", function()
 	return "dropped"
 end)
 show("error in finally", function()
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		return true, "try"
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	error({
 		last = true,
 	})
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return _value
 	end
 end)
 show("no catch", function()
-	local _success, _error = pcall(function()
+	local _success, _error = xpcall(function()
 		error({
 			one = 1,
 		})
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_error)
 	print("cleaned")
 	if not _success then
-		error(_error, 0)
+		error(TS.rethrown(_error, _thrown), 0)
 	end
 end)
 -- `break` and `continue` out of each part.
@@ -109,13 +115,15 @@ local function loops(part, jump)
 			end
 			table.insert(seen, "t")
 		end)
+		local _thrown
 		if not _success then
-			_success, _left = pcall(function()
+			_success, _left = xpcall(function()
 				if jump == "break" then
 					return "break"
 				end
 				return "continue"
-			end)
+			end, TS.keep)
+			_thrown = not _success and TS.kept(_left)
 		end
 		table.insert(seen, "f")
 		if part == "finally" and n == 2 then
@@ -126,7 +134,7 @@ local function loops(part, jump)
 			end
 		end
 		if not _success then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown), 0)
 		elseif _left == "break" then
 			break
 		elseif _left then
@@ -172,7 +180,7 @@ local function deep(way)
 	for _, n in { 1, 2 } do
 		local _success, _left, _value = pcall(function()
 			local _success_1, _left_1, _value_1 = pcall(function()
-				local _success_2, _left_2, _value_2 = pcall(function()
+				local _success_2, _left_2, _value_2 = xpcall(function()
 					if way == "return" then
 						return "return", table.concat(seen, "") .. "r"
 					end
@@ -185,10 +193,11 @@ local function deep(way)
 					if way == "error" then
 						fail({})
 					end
-				end)
+				end, TS.keep)
+				local _thrown = not _success_2 and TS.kept(_left_2)
 				table.insert(seen, `a{n}`)
 				if not _success_2 then
-					error(_left_2, 0)
+					error(TS.rethrown(_left_2, _thrown), 0)
 				elseif _left_2 == "return" then
 					return "return", _value_2
 				elseif _left_2 == "break" then
@@ -213,14 +222,16 @@ local function deep(way)
 			end
 			table.insert(seen, "mid")
 		end)
+		local _thrown
 		if not _success then
-			_success, _left, _value = pcall(function()
+			_success, _left, _value = xpcall(function()
 				table.insert(seen, "outer")
-			end)
+			end, TS.keep)
+			_thrown = not _success and TS.kept(_left)
 		end
 		table.insert(seen, "last")
 		if not _success then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown), 0)
 		elseif _left == "return" then
 			return _value
 		elseif _left == "break" then
@@ -242,8 +253,9 @@ local function in_the_others(broken)
 		local _success, _left, _value = pcall(function()
 			fail({})
 		end)
+		local _thrown
 		if not _success then
-			_success, _left, _value = pcall(function()
+			_success, _left, _value = xpcall(function()
 				local _success_1, _left_1, _value_1 = pcall(function()
 					if broken then
 						fail({})
@@ -255,16 +267,18 @@ local function in_the_others(broken)
 						return "return", "inner try"
 					end
 				end)
+				local _thrown_1
 				if not _success_1 then
-					_success_1, _left_1, _value_1 = pcall(function()
+					_success_1, _left_1, _value_1 = xpcall(function()
 						if n == 3 then
 							return "break"
 						end
-					end)
+					end, TS.keep)
+					_thrown_1 = not _success_1 and TS.kept(_left_1)
 				end
 				table.insert(seen, `f{n}`)
 				if not _success_1 then
-					error(_left_1, 0)
+					error(TS.rethrown(_left_1, _thrown_1), 0)
 				elseif _left_1 == "return" then
 					return "return", _value_1
 				elseif _left_1 == "break" then
@@ -272,7 +286,8 @@ local function in_the_others(broken)
 				elseif _left_1 then
 					return "continue"
 				end
-			end)
+			end, TS.keep)
+			_thrown = not _success and TS.kept(_left)
 		end
 		do
 			local _success_1 = pcall(function()
@@ -286,7 +301,7 @@ local function in_the_others(broken)
 			end
 		end
 		if not _success then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown), 0)
 		elseif _left == "return" then
 			return _value
 		elseif _left == "break" then
@@ -310,12 +325,13 @@ show("no value", function()
 	end
 end)
 show("no value goes on", function()
-	local _success, _error = pcall(function()
+	local _success, _error = xpcall(function()
 		error(nil)
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_error)
 	print("cleaned")
 	if not _success then
-		error(_error, 0)
+		error(TS.rethrown(_error, _thrown), 0)
 	end
 end)
 show("false", function()
@@ -351,12 +367,13 @@ show("the same table", function()
 		n = 1,
 	}
 	local _success, _error = pcall(function()
-		local _success_1, _error_1 = pcall(function()
+		local _success_1, _error_1 = xpcall(function()
 			error(problem)
-		end)
+		end, TS.keep)
+		local _thrown = not _success_1 and TS.kept(_error_1)
 		problem.n += 1
 		if not _success_1 then
-			error(_error_1, 0)
+			error(TS.rethrown(_error_1, _thrown), 0)
 		end
 	end)
 	if not _success then
@@ -389,14 +406,15 @@ for _, way in { 0, 1, 2, 3, 4 } do
 	print("nothing", way, nothing(way))
 end
 local function just_leaves(early)
-	local _success, _left = pcall(function()
+	local _success, _left = xpcall(function()
 		if early then
 			return true
 		end
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("on the way")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return nil
 	end
@@ -417,14 +435,16 @@ local function tuples(way)
 			fail({})
 		end
 	end)
+	local _thrown
 	if not _success then
-		_success, _left, _value = pcall(function()
+		_success, _left, _value = xpcall(function()
 			return true, table.pack(3)
-		end)
+		end, TS.keep)
+		_thrown = not _success and TS.kept(_left)
 	end
 	print("tuple")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
@@ -436,12 +456,13 @@ for _, way in { 0, 1, 2, 3 } do
 end
 local function passes(f)
 	local _success, _left, _value = pcall(function()
-		local _success_1, _left_1, _value_1 = pcall(function()
+		local _success_1, _left_1, _value_1 = xpcall(function()
 			return true, table.pack(f())
-		end)
+		end, TS.keep)
+		local _thrown = not _success_1 and TS.kept(_left_1)
 		print("passes")
 		if not _success_1 then
-			error(_left_1, 0)
+			error(TS.rethrown(_left_1, _thrown), 0)
 		elseif _left_1 then
 			return true, _value_1
 		end
@@ -464,19 +485,21 @@ show("names", function()
 		print(name)
 		fail("e")
 	end)
+	local _thrown
 	if not _success then
-		_success, _error = pcall(function(e)
+		_success, _error = xpcall(function(e)
 			local name = "catch"
 			e = name
 			print(e)
-		end, _error)
+		end, TS.keep, _error)
+		_thrown = not _success and TS.kept(_error)
 	end
 	do
 		local name = "finally"
 		print(name)
 	end
 	if not _success then
-		error(_error, 0)
+		error(TS.rethrown(_error, _thrown), 0)
 	end
 	return name
 end)
@@ -499,12 +522,13 @@ local function switches(n)
 		repeat
 			local _fallthrough = false
 			if m == 1 then
-				local _success, _left = pcall(function()
+				local _success, _left = xpcall(function()
 					return true
-				end)
+				end, TS.keep)
+				local _thrown = not _success and TS.kept(_left)
 				table.insert(seen, 1)
 				if not _success then
-					error(_left, 0)
+					error(TS.rethrown(_left, _thrown), 0)
 				elseif _left then
 					break
 				end
@@ -565,15 +589,17 @@ do
 			end
 			return true, self.held
 		end)
+		local _thrown
 		if not _success then
-			_success, _left, _value = pcall(function()
+			_success, _left, _value = xpcall(function()
 				self.held += 1
 				return true, -self.held
-			end)
+			end, TS.keep)
+			_thrown = not _success and TS.kept(_left)
 		end
 		self.held += 10
 		if not _success then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown), 0)
 		elseif _left then
 			return _value
 		end
@@ -587,14 +613,16 @@ local function steps()
 			coroutine.yield(1)
 			coroutine.yield(fail({}))
 		end)
+		local _thrown
 		if not _success then
-			_success, _error = pcall(function()
+			_success, _error = xpcall(function()
 				coroutine.yield(2)
-			end)
+			end, TS.keep)
+			_thrown = not _success and TS.kept(_error)
 		end
 		coroutine.yield(3)
 		if not _success then
-			error(_error, 0)
+			error(TS.rethrown(_error, _thrown), 0)
 		end
 		return 4
 	end)
@@ -616,7 +644,7 @@ local function kept()
 			if not (i < 3) then
 				break
 			end
-			local _success, _left = pcall(function()
+			local _success, _left = xpcall(function()
 				table.insert(reads, function()
 					return i
 				end)
@@ -624,10 +652,11 @@ local function kept()
 					return true
 				end
 				i += 0
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_left)
 			table.insert(calls, `{i}`)
 			if not _success then
-				error(_left, 0)
+				error(TS.rethrown(_left, _thrown), 0)
 			elseif _left then
 				_i = i
 				continue
@@ -656,15 +685,17 @@ local waits = TS.async(function(broken)
 		end
 		return true, n
 	end)
+	local _thrown
 	if not _success then
-		_success, _left, _value = pcall(function()
+		_success, _left, _value = xpcall(function()
 			return true, TS.await(TS.Promise.resolve(2))
-		end)
+		end, TS.keep)
+		_thrown = not _success and TS.kept(_left)
 	end
 	TS.await(TS.Promise.resolve())
 	table.insert(calls, "waited")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return _value
 	end

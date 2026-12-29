@@ -26,7 +26,7 @@ function isText(value: string | number): value is string {
 }
 
 function fail(why: string): never {
-	throw why;
+	error(why);
 }
 
 const isThere = (x: string | undefined) => x !== undefined;

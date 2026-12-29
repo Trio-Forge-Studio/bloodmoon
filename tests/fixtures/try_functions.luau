@@ -57,18 +57,19 @@ show("catch", function()
 	return caught(2)
 end)
 local function last(wins)
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		return true, function()
 			return "try"
 		end
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	if wins then
 		return function()
 			return "finally"
 		end
 	end
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return _value
 	end
@@ -80,14 +81,15 @@ show("not finally", function()
 	return last(false)
 end)
 show("before finally", function()
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		return true, function()
 			return "kept"
 		end
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("cleaned")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return _value
 	end
@@ -221,7 +223,7 @@ show("once", function()
 	return twice(false)
 end)
 show("nested", function()
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		local _success_1 = pcall(function()
 			if num() > 0 then
 				fails()
@@ -233,10 +235,11 @@ show("nested", function()
 			end
 		end
 		print("not here")
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("outer")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return _value
 	end

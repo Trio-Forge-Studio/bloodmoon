@@ -111,7 +111,7 @@ do
 			}
 		end
 		self.busy[player] = true
-		local _success, _left, _value = pcall(function()
+		local _success, _left, _value = xpcall(function()
 			if not self.progression:spend(player, offer.price) then
 				return true, {
 					ok = false,
@@ -154,10 +154,11 @@ do
 				offer = offer.id,
 				balance = balance,
 			}
-		end)
+		end, TS.keep)
+		local _thrown = not _success and TS.kept(_left)
 		self.busy[player] = nil
 		if not _success then
-			error(_left, 0)
+			error(TS.rethrown(_left, _thrown), 0)
 		elseif _left then
 			return _value
 		end

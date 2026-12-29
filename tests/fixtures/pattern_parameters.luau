@@ -55,7 +55,7 @@ local function deep(_param)
 end
 local function caught()
 	local _success, _error = pcall(function()
-		error(1)
+		error(1, 0)
 	end)
 	if not _success then
 		local e = _error

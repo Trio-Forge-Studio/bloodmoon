@@ -60,7 +60,7 @@ local function twice()
 		if not _success_2 then
 			local e = _error_2
 			print(e, _e)
-			error(_e)
+			error(_e, 0)
 		end
 	end
 end

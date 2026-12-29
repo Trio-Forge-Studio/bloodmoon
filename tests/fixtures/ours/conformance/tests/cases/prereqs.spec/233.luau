@@ -31,8 +31,9 @@ local function test()
 				-- ▲ Array.pop ▲
 				error(_result)
 			end)
+			local _thrown
 			if not _success then
-				_success, _left, _value = pcall(function(error)
+				_success, _left, _value = xpcall(function(error)
 					expect(error).to.equal(failure)
 					-- ▼ Array.pop ▼
 					local _length = #values
@@ -40,11 +41,12 @@ local function test()
 					values[_length] = nil
 					-- ▲ Array.pop ▲
 					return true, table.pack(0, _result)
-				end, _left)
+				end, TS.keep, _left)
+				_thrown = not _success and TS.kept(_left)
 			end
 			table.insert(remaining, #values)
 			if not _success then
-				error(_left, 0)
+				error(TS.rethrown(_left, _thrown), 0)
 			elseif _left then
 				return unpack(_value, 1, _value.n)
 			end

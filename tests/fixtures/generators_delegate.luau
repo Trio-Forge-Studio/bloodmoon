@@ -163,14 +163,16 @@ local function tried()
 				_currentInput = coroutine.yield(_result.value)
 			end
 		end)
+		local _thrown
 		if not _success then
-			_success, _error = pcall(function()
+			_success, _error = xpcall(function()
 				coroutine.yield(2)
-			end)
+			end, TS.keep)
+			_thrown = not _success and TS.kept(_error)
 		end
 		coroutine.yield(3)
 		if not _success then
-			error(_error, 0)
+			error(TS.rethrown(_error, _thrown), 0)
 		end
 		return 4
 	end)

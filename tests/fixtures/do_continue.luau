@@ -133,7 +133,7 @@ local function mixed(list)
 			elseif value == 2 then
 				print("two")
 			end
-			local _success, _left, _value = pcall(function()
+			local _success, _left, _value = xpcall(function()
 				if value == 3 then
 					return "continue"
 				end
@@ -143,10 +143,11 @@ local function mixed(list)
 				if value == 5 then
 					return "break"
 				end
-			end)
+			end, TS.keep)
+			local _thrown = not _success and TS.kept(_left)
 			print("finally", value)
 			if not _success then
-				error(_left, 0)
+				error(TS.rethrown(_left, _thrown), 0)
 			elseif _left == "return" then
 				return _value
 			elseif _left == "break" then

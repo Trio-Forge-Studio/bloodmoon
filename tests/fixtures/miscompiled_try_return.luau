@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- `return` of a function straight out of a `try`, for which roblox-ts has the function around it answer nothing.
 local function arrow(n)
 	local _success, _left, _value = pcall(function()
@@ -19,14 +20,15 @@ local function arrow(n)
 end
 print(arrow(1)(), arrow(-2)())
 local function written(n)
-	local _success, _left, _value = pcall(function()
+	local _success, _left, _value = xpcall(function()
 		return true, function()
 			return n
 		end
-	end)
+	end, TS.keep)
+	local _thrown = not _success and TS.kept(_left)
 	print("finally")
 	if not _success then
-		error(_left, 0)
+		error(TS.rethrown(_left, _thrown), 0)
 	elseif _left then
 		return _value
 	end
