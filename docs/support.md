@@ -32,6 +32,15 @@ beside it. Nothing but `include` is written when the code is wrong. As in roblox
 the types of Roblox are known by where they are: those that a link or a folder further up brings in
 are types like any other, so `math.clamp` is a value there and not a builtin.
 
+The runtime library goes to `include/` when the Rojo project has a place for that folder, all of it, as with roblox-ts. A
+project with an entry for `out/.bloodmoon` instead gets it there, and only what the game uses: the names after `TS.` in every
+Luau file and model that the project puts into the game, and `Promise.luau` only when one of them needs it. It is written after
+each build, so it follows an edit. A file that gets the library and does anything else with it than call `TS.name`, and a
+model that cannot be read, get the game all of it. What only a place file holds is not seen. The folder of the sources
+called `.bloodmoon` is refused there. Our own library, `bloodmoon/...`, and Flamework's `flamework/` folder lie in it, and
+in `include/` as before. Other packages that look for the runtime by the name `rbxts_include` are told by a warning. A project
+of references alone, without a Rojo project of its own, keeps `include/`.
+
 What is wrong in a `tsconfig.json`, or in one it extends, is told at its line and column. Three things that roblox-ts refuses are
 taken: unknown names in `watchOptions` and `typeAcquisition`, `prepend` under `references`, and an option that is written twice
 and only wrong the first time.

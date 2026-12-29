@@ -11,6 +11,8 @@ pub struct Site {
     include: str
     rojo: Option<str>
     out: str
+    /// Whether the folder of the runtime library is in the output, and gets what the game uses of it.
+    in_output: bool = false
 }
 
 /// Compiles the project `cmd` names into its `outDir`. Answers its warnings.
@@ -120,7 +122,7 @@ priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.F
     for n in nodes {
         held.made.append_move(n.site.outputs())
         held.made.push(n.site.include.clone())
-        if n.has_runtime && !n.site.options.no_include && !n.site.acts_as_package() {
+        if n.copies_runtime() && !n.site.in_output {
             let from = held.steps.now()
             put_include(n.site.include, n.site.ext())?
             held.steps.done(notes, "copy include files", from)
@@ -142,6 +144,7 @@ priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.F
             _ => ?
         }
     }
+    put_runtimes(nodes, mut notes)?
     let clash = held.message_clash(nodes)
     if clash != "" { fail Refused { text: clash } }
     put_kit(nodes, held)?
@@ -158,12 +161,11 @@ priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs 
     let skips = Skips { declares: c.declares() && !is_survey, made: [], files: [], kept: c.sources.clone(), dir: c.dir.clone() }
     for n in nodes {
         skips.made.append_move(n.site.outputs())
-        if n.has_runtime {
-            skips.made.push(n.site.include.clone())
-            if !n.site.options.no_include && !n.site.acts_as_package() {
-                runtime.append_move(runtime_files(n.site.include, n.site.ext()))
-                runtime.append_move(kit_files(n.site.include, n.site.ext()))
-            }
+        if n.has_runtime { skips.made.push(n.site.include.clone()) }
+        if n.keeps_runtime() {
+            runtime.append_move(runtime_files(n.site.include, n.site.ext()))
+            runtime.append_move(kit_files(n.site.include, n.site.ext()))
+            runtime.append_move(flamework_files(n.site))
         }
         if n.resolver is .Some(r) { skips.files.append_cloned(r.configs) } else if n.site.rojo is .Some(_) { skips.files.append_cloned(read_rojo(n.site)?.configs) }
         for f in n.site.config.sources {
@@ -407,6 +409,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         // What an earlier build wrote may be read as a part of the project.
         if read.contains(to) && !c.is_on("noEmit") { overwritten.push(to) }
     }
+    o.keep_runtime_apart(site)?
     let is_clear = wrong.is_clear()
     for to in overwritten { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
     if c.missing.len() > 0 {

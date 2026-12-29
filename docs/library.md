@@ -27,7 +27,7 @@ We tried such paths on a small project:
 | VS Code, by asking its TypeScript server | Offers the import while you type. While nothing imports `bloodmoon` yet, only if the package is in `dependencies` rather than `devDependencies` |
 | Rojo 7.8.1 | Builds the place, both for `bloodmoon` itself and for the paths under it, with no change to the project file. Its script found both when run in Lune |
 
-The Luau goes to `include/bloodmoon/`, beside roblox-ts's `RuntimeLib`. 100 of 110 public games already have
+The Luau goes to `include/bloodmoon/`, beside roblox-ts's `RuntimeLib`, or into `out/.bloodmoon/`, where the runtime library is in the output. 100 of 110 public games already have
 `include` in their Rojo project.
 
 **Where a new thing goes:**

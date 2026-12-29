@@ -1,0 +1,94 @@
+namespace project
+
+// Where the runtime library of a game goes. A project file with a place for the folder `include` gets all of it there, as
+// ever. One without, and with an entry for the folder `.bloodmoon` of the output, gets it there, and only what the game
+// uses of it: `runtime_used.blood` finds that out, and `runtime_cut.blood` cuts the library. That is written after the
+// build, from the Luau that the game has then, so it is right after an edit and whatever the build compiled.
+
+/// The folder of the runtime library of the project at `site`, when it is in the output; `r` is its Rojo project.
+priv fn runtime_in_output(site: Site, r: rojo.Resolver) -> Option<str> {
+    if site.options.include_path != "" || site.out == "" || site.acts_as_package() { return .None }
+    let new = rojo.join(site.out, rojo.RUNTIME_FOLDER)
+    if r.runtime_folder(site.include, new) != new { return .None }
+    // Only an entry for that folder puts it there: a project that maps all of the output has no place, as ever.
+    let key = rojo.key(new)
+    for p in r.partitions {
+        if rojo.key(p.fs) == key { return .Some(move new) }
+    }
+    .None
+}
+
+/// Puts the runtime of each project where its Rojo project has it. With `shared`, the last project deploys for all.
+pub fn place_runtimes(mut nodes: Vec<Node>, read: Map<str, rojo.Resolver>, shared: bool) {
+    for i in 0..nodes.len() {
+        if nodes[i].is_solution && !(shared && i + 1 == nodes.len()) { continue }
+        if shared && i + 1 != nodes.len() { continue }
+        let .Some(path) = nodes[i].site.rojo else { continue }
+        let .Some(r) = read.lookup(rojo.key(path)) else { continue }
+        let .Some(folder) = runtime_in_output(nodes[i].site, r) else { continue }
+        nodes[i].site.include = move folder
+        nodes[i].site.in_output = true
+    }
+    if !shared || nodes.len() == 0 || !nodes[nodes.len() - 1].site.in_output { return }
+    let folder = nodes[nodes.len() - 1].site.include.clone()
+    for i in 0..nodes.len() - 1 {
+        nodes[i].site.include = folder.clone()
+        nodes[i].site.in_output = true
+    }
+}
+
+/// Whether the build writes the runtime library of `n` before it compiles, which it does for the whole library.
+pub fn Node.copies_runtime(n: Node) -> bool { n.has_runtime && !n.site.options.no_include && !n.site.acts_as_package() }
+
+/// Whether the build keeps what is in the folder of the runtime library. In the output, it does also with `--noInclude`.
+pub fn Node.keeps_runtime(n: Node) -> bool { n.has_runtime && (n.site.in_output || !n.site.options.no_include) && !n.site.acts_as_package() }
+
+/// What Flamework's transformer writes beside the runtime library, where that is in the output: a build keeps it there.
+/// The packages of Flamework find the folder from where they are, as they do under `include`.
+pub fn flamework_files(site: Site) -> Vec<str> {
+    if !site.in_output { return [] }
+    [rojo.join(site.include, "flamework/config.json"), rojo.join(site.include, "flamework/globs.json")]
+}
+
+/// Refuses a source whose output would lie in the folder of the runtime library.
+pub fn Outputs.keep_runtime_apart(o: Outputs, site: Site) fails { Refused } {
+    if !site.in_output { return }
+    let folder = rojo.key(site.include)
+    let found: Vec<(str, str)> = []
+    for to in o.from.keys_view() {
+        let from = o.from.lookup(to) ?? ""
+        if from != "" && rojo.key(from) != to && rojo.is_under(to, folder) { found.push((from, to.clone())) }
+    }
+    if found.len() == 0 { return }
+    found.sort_by({ a, b => a.0.cmp(b.0) })
+    let (from, _) = found[0].clone()
+    fail stop("error: \"$from\" would be written to the folder \"${site.include}\", which is the runtime library's. Rename the folder \"${rojo.RUNTIME_FOLDER}\" of your sources.")
+}
+
+/// Writes the runtime library of the projects whose runtime is in their output: what their game uses of it, and
+/// `Promise` only when that is used.
+pub fn put_runtimes(nodes: Vec<Node>, mut notes: Problems) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+    for n in nodes {
+        if !n.site.in_output || !n.copies_runtime() { continue }
+        let r = n.resolver.clone() ?? read_rojo(n.site)?
+        let used = used_by(r, n.site.include)?
+        // A file that looks for the library by the name it has in other projects would wait for it.
+        if used.old_name != "" { notes.say("warning: ${used.old_name} looks for `rbxts_include`, which this project has not: its runtime library is in ReplicatedStorage.bloodmoon") }
+        put_cut(n.site.include, n.site.ext(), used)?
+    }
+}
+
+priv fn put_cut(dir: str, ext: str, used: Used) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let other = if ext == ".luau" { ".lua" } else { ".luau" }
+    for f in runtime_files(dir, other) {
+        if std.sys.Fs.exists(f)? { std.sys.Fs.remove(f)? }
+    }
+    let (library, needs_promise) = if used.is_all { (RUNTIME_LIB.clone(), true) } else { cut_runtime(RUNTIME_LIB, used.names) }
+    let to = runtime_files(dir, ext)
+    if needs_promise {
+        put_file(to[0], std.bytes.of_str(PROMISE))?
+    } else if std.sys.Fs.exists(to[0])? {
+        std.sys.Fs.remove(to[0])?
+    }
+    put_file(to[1], std.bytes.of_str(library))?
+}

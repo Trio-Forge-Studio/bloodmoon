@@ -1,0 +1,133 @@
+namespace bloodmoon
+
+// Games whose runtime library is in the output, where it holds what they use, and games that keep it in `include`.
+
+const GAME_IN_OUTPUT: str = "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"bloodmoon\": { \"$$path\": \"out/.bloodmoon\", \"node_modules\": { \"$$className\": \"Folder\", \"@rbxts\": { \"$$path\": \"node_modules/@rbxts\" } } }, \"shared\": { \"$$path\": \"out/shared\" } } } }"
+
+const GAME_PLAIN: str = "export const a = 1;\n"
+const GAME_CHECKS: str = "export class A {}\nexport function f(x: unknown) {\n\treturn x instanceof A;\n}\n"
+const GAME_ASYNC: str = "export async function f() {\n\treturn 1;\n}\n"
+
+/// A game of one module, `text`.
+priv fn lay_in_output(text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_at("$HOME/package.json", "{ \"name\": \"game\" }")?
+    write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS } }")?
+    write_at("$HOME/default.project.json", GAME_IN_OUTPUT)?
+    for p in ["types", "compiler-types"] { write_at("$HOME/node_modules/@rbxts/$p/index.d.ts", "")? }
+    write_at("$HOME/src/shared/a.ts", text)?
+}
+
+/// What a build said when it failed, or "".
+priv fn built(shared: syntax.Ast) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let said = again(shared)
+    if said.is_ok { "" } else { said.text.clone() }
+}
+
+priv fn written_library() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("$HOME/out/.bloodmoon/RuntimeLib.luau")? }
+
+priv fn has_promise() -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.exists("$HOME/out/.bloodmoon/Promise.luau")? }
+
+test "a game without `include` in its project file has the library in the output, with what it uses" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_in_output(GAME_PLAIN)?
+        assert built(shared) == ""
+        assert !std.sys.Fs.exists("$HOME/include")?
+        assert written_library()?.ends_with("TS.__runtimeScript = script\n\nreturn TS\n") && !has_promise()?
+        assert stands(shared)?
+
+        write_at("$HOME/src/shared/a.ts", GAME_CHECKS)?
+        assert built(shared) == ""
+        assert written_library()?.contains("function TS.instanceof(") && !written_library()?.contains("function TS.import(") && !has_promise()?
+        assert std.sys.Fs.read_text("$HOME/out/shared/a.luau")?.contains("require(game:GetService(\"ReplicatedStorage\"):WaitForChild(\"bloodmoon\"):WaitForChild(\"RuntimeLib\"))")
+
+        // The first use of promises, and the last one to go.
+        write_at("$HOME/src/shared/a.ts", GAME_ASYNC)?
+        assert built(shared) == ""
+        assert written_library()?.contains("function TS.async(") && !written_library()?.contains("function TS.instanceof(") && has_promise()?
+
+        write_at("$HOME/src/shared/a.ts", GAME_PLAIN)?
+        assert built(shared) == ""
+        assert !written_library()?.contains("Promise") && !has_promise()?
+        assert stands(shared)?
+    }
+}
+
+test "what packages use of the library stays, and code that cannot be followed gets all of it" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_in_output(GAME_PLAIN)?
+        write_at("$HOME/node_modules/@rbxts/made/index.d.ts", "")?
+        write_at("$HOME/node_modules/@rbxts/made/init.lua", "local TS = _G[script]\nreturn TS.generator(nil)\n")?
+        assert built(shared) == ""
+        assert written_library()?.contains("function TS.generator(") && !written_library()?.contains("function TS.instanceof(") && !has_promise()?
+
+        write_at("$HOME/src/shared/hand.luau", "local TS = _G[script]\nreturn TS\n")?
+        assert built(shared) == ""
+        assert written_library()? == project.RUNTIME_LIB && has_promise()?
+
+        std.sys.Fs.remove("$HOME/src/shared/hand.luau")?
+        assert built(shared) == ""
+        assert !written_library()?.contains("function TS.instanceof(") && !has_promise()?
+    }
+}
+
+test "a project file with `include` has all of the library there, as ever" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        assert built(shared) == ""
+        assert std.sys.Fs.read_text("$HOME/include/RuntimeLib.luau")? == project.RUNTIME_LIB
+        assert std.sys.Fs.read_text("$HOME/include/Promise.luau")? == project.PROMISE
+        assert !std.sys.Fs.exists("$HOME/out/.bloodmoon")?
+    }
+}
+
+test "a project file that maps all of the output has no place for the library, as ever" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_in_output(GAME_PLAIN)?
+        write_at("$HOME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"$$path\": \"out\" } } }")?
+        let said = again(shared)
+        assert !said.is_ok && said.text.contains("Rojo project contained no data for include folder!")
+    }
+}
+
+test "with `--noInclude` what lies in the folder of the library in the output stays" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_in_output(GAME_CHECKS)?
+        write_at("$HOME/out/.bloodmoon/RuntimeLib.luau", "own")?
+        let said = project.build_again(["-p", HOME.clone(), "--noInclude"], "/work", .Plain, .Some("me"), .Some(shared.clone()))
+        assert said.is_ok
+        assert written_library()? == "own" && !has_promise()?
+    }
+}
+
+test "no source goes into the folder of the library" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_in_output(GAME_PLAIN)?
+        write_at("$HOME/src/.bloodmoon/mine.luau", "return 1\n")?
+        let said = again(shared)
+        assert !said.is_ok && said.text.contains("which is the runtime library's")
+        assert !std.sys.Fs.exists("$HOME/out/.bloodmoon/mine.luau")?
+    }
+}
+
+test "our own library lies beside the runtime library in the output" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/maths/random.d.ts")? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_in_output("import { stream } from \"bloodmoon/maths/random\";\nprint(stream(1).integer(1, 6));\n")?
+        lay_kit(types, kit.VERSION)?
+        assert built(shared) == ""
+        assert std.sys.Fs.exists("$HOME/out/.bloodmoon/maths/random.luau")?
+        assert std.sys.Fs.read_text("$HOME/out/shared/a.luau")?.contains("\"ReplicatedStorage\"), \"bloodmoon\", \"maths\", \"random\")")
+        assert written_library()?.contains("function TS.import(")
+
+        write_at("$HOME/src/shared/a.ts", GAME_PLAIN)?
+        assert built(shared) == ""
+        assert !std.sys.Fs.exists("$HOME/out/.bloodmoon/maths")? && !written_library()?.contains("function TS.import(")
+    }
+}

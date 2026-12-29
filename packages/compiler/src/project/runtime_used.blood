@@ -1,0 +1,327 @@
+namespace project
+
+// What a game uses of the runtime library. Every Luau file that its Rojo project puts in it is looked at: what the build
+// wrote, what was written by hand and the packages. A file that gets the library, by `_G[script]` or by requiring
+// `RuntimeLib`, is followed by the names it has after `TS.`. Where one does anything else with it, or a place holds code
+// that cannot be read, nobody can tell, and the game gets all of the library.
+
+/// What a game uses of the runtime library.
+pub struct Used {
+    /// The names after `TS.`.
+    pub names: Set<str>
+    /// Whether that cannot be told.
+    pub is_all: bool = false
+    /// A file that names the folder `rbxts_include`, the first by its path, or "".
+    pub old_name: str = ""
+}
+
+pub fn Used.new() -> Used { Used { names: Set.new() } }
+
+/// One line of a file, as far as it was read.
+priv struct Line {
+    /// Its first two tokens.
+    first: str = ""
+    second: str = ""
+    count: u64 = 0
+    /// Whether it asks for an instance: `require`, `WaitForChild` or `FindFirstChild`.
+    asks: bool = false
+    names_promise: bool = false
+}
+
+/// The end of the long text or comment that opens at `at` with `[`, `[=[` and so on, or `.None`.
+priv fn long_end(text: str, at: u64) -> Option<u64> {
+    if at >= text.len() || text.byte(at) != '[' { return .None }
+    let i = at + 1
+    while i < text.len() && text.byte(i) == '=' { i += 1 }
+    if i >= text.len() || text.byte(i) != '[' { return .None }
+    let close = "]${text[at + 1..i]}]"
+    if (try text.find_from(close, i + 1)) is .Ok(found) { .Some(found + close.len()) } else { .Some(text.len()) }
+}
+
+/// Where the text in quotes or in a template, from `at` on, ends: after the closing byte, or after the `{` that opens
+/// what stands between. The second answer says which.
+priv fn quoted_end(text: str, at: u64, quote: u8) -> (u64, bool) {
+    let i = at
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == quote { return (i + 1, false) }
+        if c == '{' && quote == '`' { return (i + 1, true) }
+        if c == '\n' && quote != '`' { return (i, false) }
+        i += 1
+    }
+    (text.len(), false)
+}
+
+priv fn after_blanks(text: str, at: u64) -> u64 {
+    let i = at
+    while i < text.len() && (text.byte(i) is ' ' | '\t') { i += 1 }
+    i
+}
+
+priv fn byte_is(text: str, at: u64, c: u8) -> bool { at < text.len() && text.byte(at) == c }
+
+priv fn word_from(text: str, at: u64) -> str {
+    let end = at
+    while end < text.len() && syntax.is_word_part(text.byte(end)) { end += 1 }
+    text[at..end].clone()
+}
+
+/// Whether what stands from `at` is `[script`.
+priv fn indexes_script(text: str, at: u64) -> bool {
+    let i = after_blanks(text, at)
+    if !byte_is(text, i, '[') { return false }
+    word_from(text, after_blanks(text, i + 1)) == "script"
+}
+
+/// What one file does with the library.
+priv struct Reading {
+    line: Line = Line {}
+    /// The last token and the one before.
+    before: str = ""
+    before2: str = ""
+    names: Set<str>
+    /// Whether it gets the library, and whether it does something with it that cannot be followed.
+    gets: bool = false
+    is_lost: bool = false
+    asks_promise: bool = false
+    names_old: bool = false
+}
+
+priv fn Reading.end_line(mut r: Reading) {
+    if r.line.asks && r.line.names_promise { r.asks_promise = true }
+    r.line = Line {}
+}
+
+priv fn Reading.token(mut r: Reading, token: str) {
+    if r.line.count == 0 { r.line.first = token.clone() } else if r.line.count == 1 { r.line.second = token.clone() }
+    r.line.count += 1
+    r.before2 = std.mem.replace(mut r.before, token.clone())
+}
+
+/// The library is taken here. Only `local TS = …` and `TS = …` keep it where it can be followed.
+priv fn Reading.got(mut r: Reading) {
+    r.gets = true
+    let is_bound = r.line.first == "local" && r.line.second == "TS" || r.line.first == "TS" && r.line.second == "="
+    if !is_bound { r.is_lost = true }
+}
+
+priv fn Reading.word(mut r: Reading, text: str, word: str, end: u64) {
+    if word == "TS" && !(r.before is "." | ":") {
+        let at = after_blanks(text, end)
+        let is_member = (byte_is(text, at, '.') || byte_is(text, at, ':')) && at + 1 < text.len() && syntax.is_word_part(text.byte(at + 1))
+        if is_member {
+            let _ = r.names.insert(word_from(text, at + 1))
+        } else {
+            let is_assigned = r.line.count == 0 && byte_is(text, at, '=') && !byte_is(text, at + 1, '=')
+            // `TS and TS.sort or own`, as a package has it.
+            if r.before != "local" && !is_assigned && word_from(text, at) != "and" { r.is_lost = true }
+        }
+    }
+    if word is "require" | "WaitForChild" | "FindFirstChild" { r.line.asks = true }
+    if word == "Promise" && r.before == "." && r.before2 != "TS" { r.line.names_promise = true }
+    if word == OLD_FOLDER { r.names_old = true }
+    r.token(word)
+    if word == "RuntimeLib" || word == "_G" && indexes_script(text, end) { r.got() }
+}
+
+priv fn Reading.string(mut r: Reading, value: str) {
+    if value == "Promise" { r.line.names_promise = true }
+    if value == OLD_FOLDER { r.names_old = true }
+    r.token("\"")
+    if value == "RuntimeLib" { r.got() }
+}
+
+/// What a project file calls the folder of the library where it has `include`.
+const OLD_FOLDER: str = "rbxts_include"
+
+/// Adds what the Luau `text` does with the runtime library, and answers whether it names [[OLD_FOLDER]].
+pub fn Used.read(mut u: Used, text: str) -> bool {
+    // Most files have no way to it.
+    if !(text.contains("_G") || text.contains("RuntimeLib") || text.contains("Promise") || text.contains(OLD_FOLDER)) { return false }
+    let r = Reading { names: Set.new() }
+    // How deep the braces are in each template that is open.
+    let open: Vec<u64> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '\n' {
+            r.end_line()
+            i += 1
+        } else if c is ' ' | '\t' | '\r' {
+            i += 1
+        } else if c == '-' && byte_is(text, i + 1, '-') {
+            if long_end(text, i + 2) is .Some(end) {
+                i = end
+            } else {
+                while i < text.len() && text.byte(i) != '\n' { i += 1 }
+            }
+        } else if c is '"' | '\'' {
+            let (end, _) = quoted_end(text, i + 1, c)
+            let close = if end > i + 1 && text.byte(end - 1) == c { end - 1 } else { end }
+            r.string(text[i + 1..close].clone())
+            i = end
+        } else if c == '`' || c == '}' && open.len() > 0 && open[open.len() - 1] == 0 {
+            if c == '}' { let _ = (try open.pop()).ok() }
+            let (end, holds) = quoted_end(text, i + 1, '`')
+            if holds { open.push(0) }
+            r.token("`")
+            i = end
+        } else if c == '[' && long_end(text, i) is .Some(end) {
+            r.token("\"")
+            i = end
+        } else if syntax.is_word_part(c) {
+            let word = word_from(text, i)
+            let end = i + word.len()
+            r.word(text, word, end)
+            i = end
+        } else {
+            if open.len() > 0 && c is '{' | '}' {
+                let at = open.len() - 1
+                if c == '{' { open[at] += 1 } else { open[at] -= 1 }
+            }
+            // `..` and `::` are not `.` and `:`.
+            let width: u64 = if c is '.' | ':' && byte_is(text, i + 1, c) { 2 } else { 1 }
+            r.token(text[i..i + width].clone())
+            i += width
+        }
+    }
+    r.end_line()
+    if r.asks_promise { let _ = u.names.insert("Promise") }
+    if r.gets {
+        if r.is_lost { u.is_all = true }
+        for name in r.names.items_view() { let _ = u.names.insert(name.clone()) }
+    }
+    r.names_old
+}
+
+/// Notes that the file at `path` names [[OLD_FOLDER]].
+priv fn Used.note_old(mut u: Used, path: str) {
+    if u.old_name == "" || path < u.old_name { u.old_name = path.clone() }
+}
+
+/// Adds what the file at `path` does with the library. `dir` is the folder of the library, whose own two files do not count.
+priv fn Used.file(mut u: Used, path: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path.ends_with(".luau") || path.ends_with(".lua") {
+        if is_runtime(path) && rojo.key(rojo.parent(path)) == rojo.key(dir) { return }
+        let text = std.sys.Fs.read_text(path) catch {
+            std.Malformed { .. } => {
+                u.is_all = true
+                return
+            }
+            _ => ?
+        }
+        if u.read(text) { u.note_old(path) }
+    } else if path.ends_with(".rbxm") || path.ends_with(".rbxmx") || path.ends_with(".rbxl") || path.ends_with(".rbxlx") {
+        u.model(path)?
+    } else if path.ends_with(".model.json") {
+        let text = std.sys.Fs.read_text(path) catch {
+            std.Malformed { .. } => "\"Source\""
+            _ => ?
+        }
+        if text.contains("\"Source\"") { u.is_all = true }
+    }
+}
+
+/// Adds what the scripts in a model do with the library.
+priv fn Used.model(mut u: Used, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let kit = place.Kit.new()
+    kit.only = ["Source"]
+    let roots = place.read_model(path, mut kit) catch {
+        place.Wrong { .. } => {
+            u.is_all = true
+            return
+        }
+        _ => ?
+    }
+    for n in roots { if u.node(n) { u.note_old(path) } }
+}
+
+priv fn Used.node(mut u: Used, n: place.Node) -> bool {
+    let is_old = false
+    if n.property("Source") is .Some(value) {
+        if value is .String(text) { is_old = u.read(text) } else { u.is_all = true }
+    }
+    for child in n.children { if u.node(child) { is_old = true } }
+    is_old
+}
+
+/// How many folders deep it looks. A deeper one is a link that leads around.
+const DEEPEST: u64 = 40
+
+priv fn Used.walk(mut u: Used, path: str, dir: str, depth: u64, mut seen: Set<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if u.is_all || !seen.insert(rojo.key(path)) { return }
+    if !rojo.is_dir(path) {
+        if rojo.is_file(path) { u.file(path, dir)? }
+        return
+    }
+    if depth == DEEPEST {
+        u.is_all = true
+        return
+    }
+    for e in std.sys.Fs.list(path)? {
+        if e.name == ".git" { continue }
+        let below = rojo.join(path, e.name)
+        if e.kind is .Dir {
+            u.walk(below, dir, depth + 1, mut seen)?
+        } else if e.kind is .Symlink && rojo.is_dir(below) {
+            // By where it leads, so that links that lead around end.
+            u.walk(std.sys.Fs.resolve(below)?, dir, depth + 1, mut seen)?
+        } else if seen.insert(rojo.key(below)) {
+            u.file(below, dir)?
+        }
+    }
+}
+
+/// What the game of the Rojo project `r` uses of the library that is in the folder `dir`.
+pub fn used_by(r: rojo.Resolver, dir: str) -> Used needs { std.sys.Fs } fails { std.sys.IoError } {
+    let used = Used.new()
+    let seen: Set<str> = Set.new()
+    for part in r.partitions { used.walk(part.fs, dir, 0, mut seen)? }
+    for path in r.files.keys_view() { used.walk(path, dir, 0, mut seen)? }
+    used
+}
+
+priv fn read_of(text: str) -> (str, bool) {
+    let used = Used.new()
+    let _ = used.read(text)
+    let names = [n.clone() for n in used.names.items_view()]
+    names.sort()
+    (std.text.join(names, " "), used.is_all)
+}
+
+test "the names after `TS` are those a file uses" {
+    assert read_of("local TS = require(game:GetService(\"ReplicatedStorage\"):WaitForChild(\"bloodmoon\"):WaitForChild(\"RuntimeLib\"))\nlocal a = TS.import(script, x)\nTS.try(function()\n\treturn TS.TRY_RETURN\nend)\n") == ("TRY_RETURN import try", false)
+    assert read_of("local TS = _G[script]\nreturn `{TS.await(x)} and {{}}` .. TS.generator(f)\n") == ("await generator", false)
+    assert read_of("local TS = require(script.Parent.Parent.include.RuntimeLib)\nlocal s = (TS and TS.sort or own)\n") == ("sort", false)
+    // Comments and texts are not code.
+    assert read_of("local TS = _G[script]\n-- TS.try\n--[[ TS.sort ]]\nprint(\"TS.async\", [==[ TS.await ]==], t.TS)\n") == ("", false)
+}
+
+test "a file that does not get the library uses nothing of it" {
+    // Many call `TweenService` so.
+    assert read_of("local TS = game:GetService(\"TweenService\")\nTS.Create(TS, part)\n") == ("", false)
+    assert read_of("local ran = _G.ran\n") == ("", false)
+}
+
+test "what cannot be followed gets the whole library" {
+    for text in ["local TS = _G[script]\nrun(TS)\n", "local TS = _G[script]\nlocal x = TS[name]\n", "local Runtime = _G[script]\n", "return require(script.Parent.RuntimeLib)\n", "local TS = require(\n\tscript.Parent:WaitForChild(\"RuntimeLib\")\n)\n", "local TS = _G[script]\nreturn TS\n"] {
+        assert read_of(text).1
+    }
+}
+
+test "the module `Promise` is used where it is asked for" {
+    assert read_of("local Promise = require(game.ReplicatedStorage.bloodmoon.Promise)\n") == ("Promise", false)
+    assert read_of("local P = folder:WaitForChild(\"Promise\")\n") == ("Promise", false)
+    assert read_of("local Promise = 1\nreturn Promise\n") == ("", false)
+}
+
+test "a file that looks for the folder by its other name is told" {
+    let used = Used.new()
+    assert used.read("local P = game:GetService(\"ReplicatedStorage\"):FindFirstChild(\"rbxts_include\")\n")
+    assert used.read("local P = require(game.ReplicatedStorage.rbxts_include.Promise)\n")
+    assert !used.read("-- rbxts_include\nlocal TS = _G[script]\n")
+}

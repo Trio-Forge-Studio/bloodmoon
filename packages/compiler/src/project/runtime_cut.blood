@@ -1,0 +1,132 @@
+namespace project
+
+// Takes out of the runtime library what a game does not use. The library is read in parts, which blank lines end where
+// the next line is not indented: a part is a function or a few locals with what is above them. A part stays when a name
+// that is wanted is declared in it, or a part that stays uses what it declares.
+
+/// A part of the library.
+priv struct Part {
+    text: str
+    declares: Vec<str> = []
+    /// Every name in its code, `TS.name` as one.
+    uses: Set<str>
+}
+
+/// The names that the line `line`, which is not indented, declares.
+priv fn declared_by(line: str) -> Option<str> {
+    for start in ["local function ", "local ", "function "] {
+        if !line.starts_with(start) { continue }
+        let rest = line[start.len()..]
+        let end: u64 = 0
+        while end < rest.len() && (syntax.is_word_part(rest.byte(end)) || rest.byte(end) == '.') { end += 1 }
+        return .Some(rest[0..end].clone())
+    }
+    if line.starts_with("TS.") && (try line.find(" = ")).ok() is .Some(at) { return .Some(line[0..at].clone()) }
+    .None
+}
+
+/// Puts into `into` the names that the code of `line` has.
+priv fn names_in(line: str, mut into: Set<str>) {
+    if line.trim().starts_with("--") { return }
+    let i: u64 = 0
+    while i < line.len() {
+        if !syntax.is_word_part(line.byte(i)) {
+            i += 1
+            continue
+        }
+        let end = i
+        while end < line.len() && syntax.is_word_part(line.byte(end)) { end += 1 }
+        // `TS.name` is a name of its own, and `TS` alone another.
+        if line[i..end] == "TS" && end + 1 < line.len() && line.byte(end) == '.' {
+            let last = end + 1
+            while last < line.len() && syntax.is_word_part(line.byte(last)) { last += 1 }
+            let _ = into.insert(line[i..last].clone())
+            end = last
+            let _ = into.insert("TS")
+        } else {
+            let _ = into.insert(line[i..end].clone())
+        }
+        i = end
+    }
+}
+
+priv fn parts_of(source: str) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let part = Part { text: "", uses: Set.new() }
+    let is_after_blank = false
+    for line in source.lines() {
+        if line == "" {
+            is_after_blank = true
+            continue
+        }
+        let is_outer = !line.starts_with("\t")
+        if is_after_blank && is_outer && line != "end" && part.text != "" {
+            out.push(std.mem.replace(mut part, Part { text: "", uses: Set.new() }))
+        } else if is_after_blank && part.text != "" {
+            part.text.push("\n")
+        }
+        is_after_blank = false
+        part.text.push("$line\n")
+        if is_outer && declared_by(line) is .Some(name) { part.declares.push(move name) }
+        names_in(line, mut part.uses)
+    }
+    if part.text != "" { out.push(move part) }
+    out
+}
+
+/// The runtime library `source` with what the functions `wanted`, without `TS.`, need of it, and whether that needs the
+/// module `Promise`.
+pub fn cut_runtime(source: str, wanted: Set<str>) -> (str, bool) {
+    let parts = parts_of(source)
+    let needed: Set<str> = Set.new()
+    for name in wanted.items_view() { let _ = needed.insert("TS.$name") }
+    let _ = needed.insert("TS.__runtimeScript")
+    let kept: Vec<bool> = [p.declares.len() == 0 for p in parts]
+    let is_new = true
+    while is_new {
+        is_new = false
+        for i in 0..parts.len() {
+            if kept[i] || !parts[i].declares.any({ name => needed.contains(name) }) { continue }
+            kept[i] = true
+            is_new = true
+            for name in parts[i].uses.items_view() { let _ = needed.insert(name.clone()) }
+        }
+        // The part that declares `TS` is used by all the others.
+        let _ = needed.insert("TS")
+    }
+    let out = std.text.join([parts[i].text.clone() for i in 0..parts.len() if kept[i]], "\n")
+    let needs_promise = out.contains("require(script.Parent.Promise)")
+    (move out, needs_promise)
+}
+
+test "the whole library is what comes of wanting all of it" {
+    let all: Set<str> = Set.new()
+    for name in ["Promise", "getModule", "import", "instanceof", "async", "await", "bit_lrsh", "TRY_RETURN", "TRY_BREAK", "TRY_CONTINUE", "try", "generator", "sort"] { let _ = all.insert(name.clone()) }
+    let (cut, needs_promise) = cut_runtime(RUNTIME_LIB, all)
+    assert cut == RUNTIME_LIB && needs_promise
+}
+
+priv fn cut_of(names: Vec<str>) -> (str, bool) {
+    let wanted: Set<str> = Set.new()
+    for name in names { let _ = wanted.insert(name.clone()) }
+    cut_runtime(RUNTIME_LIB, wanted)
+}
+
+test "what nobody uses is left out, with `Promise`" {
+    let (nothing, needs_promise) = cut_of([])
+    assert !needs_promise && nothing == "--!strict\n\nlocal TS = {}\n\n-- re-execution creates a fresh TS table, but preserves the runtime's ModuleScript identity\nTS.__runtimeScript = script\n\nreturn TS\n"
+    let (imports, promise) = cut_of(["import"])
+    assert !promise && imports.contains("function TS.import(") && imports.contains("local currentlyLoading = {}") && imports.contains("local OUTPUT_PREFIX") && !imports.contains("function TS.try(") && !imports.contains("Promise")
+    let (trying, _) = cut_of(["try"])
+    assert trying.contains("TS.TRY_RETURN = 1") && trying.contains("function TS.try(") && !trying.contains("function TS.import(")
+    let (shifting, _) = cut_of(["bit_lrsh"])
+    assert shifting.contains("local function bit_sign(") && shifting.contains("local COMPLEMENT") && !shifting.contains("RunService")
+}
+
+test "what needs promises brings them" {
+    for name in ["async", "await", "Promise"] {
+        let (cut, needs_promise) = cut_of([name.clone()])
+        assert needs_promise && cut.contains("local Promise = require(script.Parent.Promise)") && cut.contains("function TS.$name(") == (name != "Promise")
+    }
+    assert !cut_of(["generator"]).1 && !cut_of(["getModule"]).1
+}
