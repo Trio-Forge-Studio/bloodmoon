@@ -1,6 +1,7 @@
 // Names in quotes keep their spelling, except for the escapes that Luau writes differently.
 const slash = 1;
-let changes = 2;
+const changes = 2;
+let ticks = 0;
 function twice(n: number) {
 	return n * 2;
 }
@@ -10,6 +11,6 @@ export { slash as "back\\slash", slash as 'single\'s "double"', slash as "a\u{62
 export { changes as "chan\\ges", twice as "tw\qice", Shape as "plain", Shape as 'end' };
 
 export function change() {
-	changes += 1;
-	return changes;
+	ticks += 1;
+	return ticks;
 }

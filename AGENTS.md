@@ -26,7 +26,7 @@ When a choice is left open by these, read [docs/deciding.md](docs/deciding.md): 
 | | Faults planted on purpose are noticed | No number yet |
 | No crash, and no build without an end | `node tests/scripts/typescript.mjs` and `node tests/scripts/public.mjs` | None in 9,223 tests of TypeScript and 125 public projects |
 | | `node tests/scripts/broken.mjs EXE` breaks programs at random | No number kept |
-| A newcomer gets from an empty folder to a published game with our tool alone | Somebody walks it before each version, and counts where another tool or a guess is needed | No number yet |
+| A newcomer gets from an empty folder to a published game with our tool alone | Somebody walks it before each version, and counts where another tool or a guess is needed | Two agents walked it with `main`, but for the steps in Studio: 20 places. 15 are repaired in the pages since. Open: Rojo for the sync to Studio, and 4 places in the program |
 | An agent gets a task right the first time | Blind trials | No number yet |
 | Builds as fast as today or faster, with no more memory | `node benchmark/run.mjs`, results in `benchmark/results/`. Nothing measures it before a change is on `main` yet | 0.1.0-alpha.9, a full build of the medium game: 0.34 s, 137 MiB |
 | A whole game made and brought out with the toolchain | It is out | Not yet |
@@ -125,6 +125,7 @@ node tests/scripts/conformance.mjs         # roblox-ts's own tests, 10 s after t
 node tests/scripts/public.mjs NAME         # a public project, by both compilers; without NAME all of them, half an hour and more
 node tests/scripts/typescript.mjs NAME     # TypeScript's own tests whose path has NAME, by both compilers; the queue runs all, with --check
 node tests/scripts/run.mjs                 # run the fixtures: their Luau must print what JavaScript prints
+node tests/scripts/modules.mjs             # the same for programs of several files, tests/fixtures/modules/; `--write` makes their Luau anew
 node tests/scripts/dealt.mjs EXE           # several cores, with the files dealt to them at random, give what one gives
 node tests/scripts/dealt.mjs EXE --only small --small 500   # small programs at random whose files need each other, a minute or two
 node tests/fuzz/forms.mjs TABLE            # every form of a thing against all it may have, by both; `--only TEXT` shows a case

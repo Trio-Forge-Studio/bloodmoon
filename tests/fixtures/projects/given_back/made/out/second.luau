@@ -2,8 +2,10 @@
 local TS = _G[script]
 local exports = {}
 local fixed = 4
-exports.counted = 1
-exports.named = "a"
+local count = 1
+local steps = 0
+local label = "a"
+local tail = ""
 local Kept
 do
 	Kept = setmetatable({}, {
@@ -19,16 +21,14 @@ do
 	function Kept:constructor()
 	end
 	function Kept:step()
-		local _exp = exports
-		_exp.counted += 1
-		return exports.counted
+		steps += 1
+		return steps
 	end
 end
 local function reset()
-	exports.counted = 0
-	local _exp = exports
-	_exp.named ..= "b"
-	return { fixed, exports.named }
+	steps = 0
+	tail ..= "b"
+	return { fixed, tail }
 end
 local default = fixed
 for _k, _v in TS.import(script, script.Parent, "first") or {} do

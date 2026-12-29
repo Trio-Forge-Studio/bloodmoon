@@ -97,6 +97,8 @@ export const pages = [
 			page("Studio and Rojo", "studio", "Sync your game to Studio"),
 			page("Your map", "map", "In the place or in the project"),
 			page("Images and sounds", "images-and-sounds", "Upload them, and use their IDs"),
+			page("Save player data", "save-data", "Data stores, without losing a save"),
+			page("Server and players", "remotes", "Send messages with a `RemoteEvent`"),
 			page("Packages from npm", "packages", "Install and import them"),
 			page("Flamework", "flamework", "Built in, and how to enable it"),
 			page("React", "react", "UI with JSX"),

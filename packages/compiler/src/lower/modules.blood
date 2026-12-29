@@ -136,16 +136,20 @@ pub fn Lower.import_statement(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.St
         return
     }
     let uses: u64 = if space is .Some(_) { 1 } else { 0 }
-    let has_default = name is .Some(n) && l.keeps_import(a, n)
+    let has_default = name is .Some(n) && l.keeps_import(a, n) && !l.imported_lets.contains(l.c.b.of[n])
     if has_default { uses += 1 }
     let kept: Vec<u32> = []
     for i in items {
-        if a.nodes[i].data is .Specifier { name: n, .. } && l.keeps_import(a, n) { kept.push(i) }
+        if a.nodes[i].data is .Specifier { name: n, .. } && l.keeps_import(a, n) && !l.imported_lets.contains(l.c.b.of[n]) { kept.push(i) }
     }
     uses += kept.len()
-    if uses == 0 { return }
+    let module = l.let_modules.lookup(id)
+    if uses == 0 && module is .None { return }
     let from = l.import_expr(a, spec, false)
-    if uses > 1 { from = l.keep(mut done, from.clone(), module_temp(a.spec_text(spec))) }
+    if move module is .Some(held) {
+        done.push(.Local { names: [held.clone()], values: [move from] })
+        from = move held
+    } else if uses > 1 { from = l.keep(mut done, from.clone(), module_temp(a.spec_text(spec))) }
     if has_default && name is .Some(n) {
         // roblox-ts asks the file itself, whatever module is declared in its place.
         let file = check.linked(a, spec)
@@ -285,6 +289,8 @@ priv fn Lower.export_source(l: Lower, a: syntax.Ast, e: check.Export) -> str {
 /// What `e` exports: the variable `name`, but for a function of Bloodmoon's own library, which has none.
 priv fn Lower.export_source_value(mut l: Lower, a: syntax.Ast, e: check.Export, name: str) -> luau.Expr {
     if a.nodes[e.node].data is .Specifier { name: outer, from, .. } {
+        // An imported `let` has no variable of its own.
+        if l.imported_lets.lookup(e.value) is .Some(place) { return place }
         let id = from ?? outer
         if l.kit_value(a, id, l.c.b.uses.lookup(id) ?? l.c.b.of[id]) is .Some(value) { return value }
     }
@@ -306,7 +312,7 @@ pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.
         let seen: Vec<(u32, str)> = []
         let t = l.c.b.exported(file.to_u32(), e.name, mut seen)
         if t.type_only != check.TypeOnly.No || !l.is_value(a, t.value) { continue }
-        if l.is_mutable(l.c.b.value_of(t.value)) {
+        if l.is_mutable(l.c.b.value_of(t.value)) && !l.is_handed_on(e) {
             early = true
             continue
         }

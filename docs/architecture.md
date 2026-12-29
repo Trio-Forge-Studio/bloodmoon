@@ -53,6 +53,7 @@ also what its functions are called by: `check.`, `lower.`.
 | `packages/syntax/` | Tokens, comments, the tree and the parser. `messages.blood` is what roblox-ts says when it refuses a program |
 | `packages/compiler/` | From the tree to the files of a build, see below |
 | `packages/library/` | Our own library, `bloodmoon/...`: its Luau and its declarations. `docs/library.md` is its design |
+| `packages/framework/` | Typed programs, `Effect`, and what a game is made of with them: modules of our own library, and their tests in `tests/`. No release has them yet |
 | `packages/rojo/` | What Rojo does. `src/paths`: project files, and where each file ends up in Roblox. `src/place`: places and models, sourcemaps, serving to Studio. `studio`: our plugin. `docs/rojo.md` has the plan and what works |
 | `packages/format/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from the tree of `syntax`; see `docs/format.md` |
 | `packages/lint/` | `bloodmoon lint`; see `docs/lint.md`. `src/rules/` has the code of each rule, and `src/` what they share, the groups, the settings and the command |
@@ -123,7 +124,8 @@ the files that a game gets, which GitHub does for every entry of the queue.
 - `packages/compiler/src/lower/kit_macros.blood` has a line for each function whose calls the compiler writes out itself, which then loads nothing for it.
 - `packages/compiler/src/lower/elements.blood` writes out the JSX of a file whose elements come from `packages/library/modules/ui/jsx-runtime.d.ts`: an `Instance.new`
   with a line for each property. `element_starts.blood` has what each class starts with, `element_strings.blood` reads
-  strings as in `Size="100% 40"`, and `element_words.blood` writes what `padding`, `corner`, `stroke`, `column`, `row` and `grid` stand for. A fixture with elements is a `NAME.tsx`, and
+  strings as in `Size="100% 40"`, and `element_words.blood` writes what `padding`, `corner`, `stroke`, `column`, `row` and `grid` stand for.
+  `alive.blood` says which expressions surely read nothing that can change, and `element_follow.blood` writes the others so that they run again. A fixture with elements is a `NAME.tsx`, and
   `node packages/library/run.mjs` runs it with the Roblox of `bloodmoon test`.
 - `packages/compiler/src/project/kit.blood` keeps this for each file in `Held.takes`, beside the `Past`, since a build may leave most files alone. At the end it writes
   `include/bloodmoon/maths/random.luau` with what all files take, or removes it. The first lines of that file say which
@@ -344,6 +346,9 @@ watching, and with `--polling` one that was given `--usePolling`.
 must print the same, but for the lines that `tests/fixtures/run/NAME.json` names, which [differences.md](differences.md) explains. It is the
 judge of the Luau. What no such run reaches, only the comparisons below guard, and they know nothing of right and wrong: they show
 that something changed. So a change of the Luau first needs a run that shows what it does.
+
+`node tests/scripts/modules.mjs` does so for the programs of several files in `tests/fixtures/modules/`: `NAME/src/` has the files, of which
+`main.ts` starts, and `NAME/made/` the Luau that `blood test` holds Bloodmoon to.
 
 What a run can't show has judges of its own: TypeScript for types and errors, values that must pass or fail for the guards of
 Flamework, and Roblox itself, through `bloodmoon test --roblox`, for events, instances and the order in which things run.
