@@ -153,6 +153,7 @@ local function place_of(path: string): spec.Place
 			return how
 		end,
 		waiting = world.waiting,
+		visits = world.visits,
 		say = function(event: any)
 			machine.tell(json.encode(event) .. "\n")
 		end,
