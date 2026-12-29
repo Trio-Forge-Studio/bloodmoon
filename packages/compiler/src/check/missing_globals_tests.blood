@@ -1,0 +1,84 @@
+namespace check
+
+// A library that forgets one of the global types TypeScript can do without. A reference to a missing type once had `NO_SYM` for its
+// symbol: it passed for `ReadonlyArray` where that was missing too, and whoever looked the symbol up ended the compiler.
+
+/// What TypeScript cannot do without, as `missing_globals` has it. Such a library is refused before anything is checked.
+const NEEDED: str = r#"
+interface Array<T> { readonly [n: number]: T; size(): number }
+interface Boolean {}
+interface CallableFunction {}
+interface Function {}
+interface IArguments {}
+interface NewableFunction {}
+interface Number {}
+interface Object {}
+interface RegExp {}
+interface String { size(): number }
+"#
+
+/// The other global types the checker asks for by their names, and what those are declared with.
+const OTHERS: [str; 16] = [
+    "interface ReadonlyArray<T> { readonly [n: number]: T; size(): number }",
+    "interface SymbolConstructor { readonly iterator: unique symbol; readonly asyncIterator: unique symbol } declare const Symbol: SymbolConstructor;",
+    "interface Iterator<T, R = unknown, N = undefined> { next(...args: [] | [N]): { done: boolean, value: T } }",
+    "interface Iterable<T> { [Symbol.iterator](): Iterator<T> }",
+    "interface IterableIterator<T> extends Iterator<T> { [Symbol.iterator](): IterableIterator<T> }",
+    "interface Generator<Y = unknown, R = void, N = unknown> extends Iterator<Y, R, N> { [Symbol.iterator](): Generator<Y, R, N> }",
+    "interface AsyncIterable<T> { [Symbol.asyncIterator](): Iterator<T> }",
+    "interface AsyncGenerator<Y = unknown, R = void, N = unknown> { [Symbol.asyncIterator](): AsyncGenerator<Y, R, N> }",
+    "interface PromiseLike<T> { then<U = T>(f?: (value: T) => U): PromiseLike<U> }",
+    "interface Promise<T> { then<U = T>(f?: (value: T) => U): Promise<U> }",
+    "type Awaited<T> = T extends PromiseLike<infer U> ? U : T;",
+    "type NoInfer<T> = intrinsic;",
+    "type NonNullable<T> = T & {};",
+    "type Omit<T, K> = { [P in keyof T]: T[P] };",
+    "interface TemplateStringsArray extends Array<string> {}",
+    "interface TypedPropertyDescriptor<T> { value: T }"
+]
+
+/// Programs that come to each of them.
+const PROGRAMS: [str; 14] = [
+    "function* g() { const n = yield 1; return 'a' } for (const x of g()) x; const r = g().next(); export const n: 0 = g;",
+    "export function* g(): number { yield 1 } export function* h(): Iterable<number> { yield* [1] }",
+    "export async function f() { await f(); return 1 } export const x: 0 = f(); export async function g(): number { return 1 } export const h = async () => [await f()];",
+    "export async function* f() { yield 1 } export async function g(a: Array<number>) { for await (const x of f()) x; for await (const y of a) y; } export const x: 0 = f;",
+    "export function f(): Generator<number> | undefined { return undefined } export async function g(): Promise<number> { return 1 } export async function* h(): AsyncGenerator<number> { yield 1 } export async function* k(): number { yield 1 }",
+    "function tag(s: TemplateStringsArray, ...v: unknown[]) { return s } export const x: 0 = tag`a`;",
+    "declare const it: Iterable<number>; declare const f: (...args: number[]) => void; for (const x of it) x; f(...it); const [p] = it; export const n: 0 = [[...it], p];",
+    "export function f<T extends unknown[]>(...a: T) { return a } const y = f(1, 2); declare function h(...a: readonly number[]): void; h(...[1, 2]); export const n: 0 = y;",
+    "type M<T> = { [K in keyof T]: T[K] }; declare const m: M<number[]>; declare const o: M<readonly string[]>; declare const q: M<[1, 2]>; export const x: number = o; export const y: 0 = m; export const z: 0 = q;",
+    "declare const u: number[] | readonly string[]; const s = u.size(); for (const x of u) x; const e = u[0]; export const n: 0 = [s, e];",
+    "declare const r: readonly number[]; const t: readonly [number, number] = [1, 2]; const c = [...r, ...t]; const [a, ...b] = r; const m: number[] = r; export const n: 0 = [t, c, a, b, m];",
+    "function m(t: object, k: string, p: Function) {} function o(t: object, k: string, p: object) {} export class A { @m f() {} @o get y() { return 1 } @o g(@o p: number) {} }",
+    "export async function f<T, U extends T>(x: T, y: U) { let a = await x; const b = await y; a = b; const n: 0 = a; const d: NoInfer<T> = x; const e: NonNullable<T> = x!; const o: 0 = [d, e]; }",
+    "const { a, ...rest } = { a: 1, b: 2 }; export const n: 0 = rest; export function f<T extends { a: number }>(t: T) { const { a, ...more } = t; const x: 0 = more; }"
+]
+
+/// What `src` is told with the global types of `others` beside those that are needed.
+priv fn said_with(others: Vec<str>, src: str) -> Vec<u32> fails { syntax.Syntax } {
+    let rest = std.text.join(others, "\n")
+    let lib = "$NEEDED\n$rest"
+    let a = syntax.parse_file(syntax.parse_as(syntax.Ast.new(), "globals.d.ts", lib, .Global)?, "t.ts", src)?
+    [d.code for d in check(a).diags]
+}
+
+priv fn all_but(left_out: u64) -> Vec<str> { [OTHERS[i].clone() for i in 0..OTHERS.len() if i != left_out] }
+
+test "any global type that TypeScript can do without may be missing" {
+    for src in PROGRAMS {
+        let _ = said_with([], src)?
+        for i in 0..OTHERS.len() {
+            let _ = said_with(all_but(i), src)?
+            let _ = said_with([OTHERS[i].clone()], src)?
+        }
+    }
+}
+
+test "a missing global type is told where TypeScript tells it" {
+    // `Array` stands for `ReadonlyArray`, as in TypeScript.
+    assert said_with([], "export const a: readonly number[] = [1]; export const n: number = a[0] + a.size();")? == []
+    // An async function needs `Promise`, a generator its own type.
+    assert said_with([], "export async function f() { return 1 }")?.contains(2697)
+    assert said_with([], "export function* g() { yield 1 }")?.contains(2318)
+}
