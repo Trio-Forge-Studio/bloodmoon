@@ -35,6 +35,10 @@
   With `const ids = [1, 2]` and `class Pair { a = ids.pop(); constructor(readonly b = ids.pop()) {} }`, `new Pair()` now has `a` 2 and `b` 1.
   It was the other way round, and roblox-ts has it so. You only see it where a default and a field both do something, such as
   taking from one list or counting up. Fields whose values use `this` still find what `constructor(private speed: number)` sets.
+- **The value of a field reads the variable outside the class, not the constructor's parameter of the same name.** `const speed = 42;` and
+  `class Car { top = speed; constructor(speed: number) {} }`: `new Car(11).top` was 11, without an error and as with roblox-ts, and is 42 now. So it is
+  with `constructor(readonly speed: number)`, and with a variable of the constructor above `super(…)`. If you count on the parameter, set the field in
+  the constructor: `this.top = speed`.
 
 #### `try`, promises and generators
 
