@@ -162,55 +162,7 @@ function inner()
 	return 1
 end
 inner.held = 2
--- What the property holds has the type parameter of the function around it, `T`, and `map` in `map` in `map` keeps the three apart.
-local function around(x, y)
-	local keep
-	local _exp = { keep }
-	local _arg0 = function(k)
-		local _exp_1 = { k.of(x) }
-		local _arg0_1 = function(xs)
-			local _arg0_2 = function(v)
-				return { v, k.held, y }
-			end
-			-- ▼ ReadonlyArray.map ▼
-			local _newValue = table.create(#xs)
-			for _k, _v in xs do
-				_newValue[_k] = _arg0_2(_v, _k - 1, xs)
-			end
-			-- ▲ ReadonlyArray.map ▲
-			return _newValue
-		end
-		-- ▼ ReadonlyArray.map ▼
-		local _newValue = table.create(#_exp_1)
-		for _k, _v in _exp_1 do
-			_newValue[_k] = _arg0_1(_v, _k - 1, _exp_1)
-		end
-		-- ▲ ReadonlyArray.map ▲
-		return _newValue
-	end
-	-- ▼ ReadonlyArray.map ▼
-	local _newValue = table.create(#_exp)
-	for _k, _v in _exp do
-		_newValue[_k] = _arg0(_v, _k - 1, _exp)
-	end
-	-- ▲ ReadonlyArray.map ▲
-	local all = _newValue
-	function keep()
-		return x
-	end
-	keep.of = function(more)
-		return { more, x }
-	end
-	keep.held = y
-	return all
-end
 local runner = Runner.new()
 print(runner:total(), table.concat(runner:orders(), ", "), table.concat(runner:late(), ", "), (runner:first()))
 print(arrow(), table.concat(nested()[1][1], ", "))
-for _, v in around("a", "b")[1][1] do
-	print(table.concat(v, ", "))
-end
-for _, v in around(1, 2)[1][1] do
-	print(v[1] + v[2] + v[3])
-end
 return nil

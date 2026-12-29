@@ -1,0 +1,32 @@
+namespace kit
+
+test "the names of messages can stand anywhere" {
+    assert escaped("shared/net v2.shoot") == "shared/net%20v2.shoot" && escaped("a%b\"c\\d=e, f: g") == "a%25b%22c%5cd%3de%2c%20f%3a%20g"
+    assert escaped("été") == "été" && escaped_key("a.b/c") == "a%2eb%2fc"
+}
+
+test "a message has a code of what it is" {
+    assert note("net.shoot", "a") == "net.shoot=dc4c860143ef"
+    assert message_in("networking/init.net.shoot=dc4c860143ef") == .Some("net.shoot") && message_in("networking/init.send") == .None
+}
+
+test "the library's file lists the messages of all projects, always in one order" {
+    let one = User { config: "../a.json", names: ["send", "net.shoot=00000001", "toServer", "net.buy=00000002"] }
+    let two = User { config: "../b.json", names: ["net.shoot=00000003", "toServer"] }
+    let made = file_of("networking/init", [one.clone(), two.clone()])
+    assert made.starts_with("-- Written by Bloodmoon: what these projects use of bloodmoon/networking\n-- ../a.json: toServer, send, net.buy=00000002, net.shoot=00000001\n-- ../b.json: toServer, net.shoot=00000003\n\nlocal state = {}\n")
+    assert made.contains("\", {\n\t\t\"net.buy\",\n\t\t\"net.shoot\",\n\t}\nend\n")
+    assert made == file_of("networking/init", [two, one.clone()]) && made == file_of("networking/init", users_in(made))
+    assert made.ends_with("\nreturn { toServer = toServer, send = send }\n") && !made.contains("function sendTo(")
+    // The type of one message is in the code of all.
+    let other = file_of("networking/init", [one, User { config: "../b.json", names: ["net.shoot=00000004", "toServer"] }])
+    assert messages_in(made) != messages_in(other)
+    // A file that makes no message can still be what a game has of it.
+    assert file_of("networking/init", [User { config: "a", names: ["onRefused"] }]).contains("\treturn \"9ce48422e8d7\", {\n\t}\nend\n")
+}
+
+priv fn messages_in(text: str) -> str {
+    let from = text.find("local function messages(") ?? 0
+    let to = text.find_from("\nend\n", from) ?? text.len()
+    text[from..to].clone()
+}

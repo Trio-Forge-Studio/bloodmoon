@@ -3,6 +3,34 @@
 Bloodmoon compiles TypeScript to Luau for Roblox, and has the tools around it. It is written in Blood. Read
 `docs/architecture.md` for the layout, and `blood guide` or the `blood` skill, if you have it, before writing Blood.
 
+## Principles
+
+Decide by these. When two pull apart, the higher one wins.
+
+1. **What a player has saved is never lost or made unreadable.** That goes before speed, comfort and a date.
+2. **We build a complete toolchain of our own for making a Roblox game, from A to Z.** Compatibility with other tools holds nothing back.
+3. **Agents are users, like people.** They get more types and clear errors, even where that means writing more.
+4. **It is simple to use,** even when it is hard inside.
+5. **There is one way to do a thing,** and one command where possible.
+6. **Show it by a trial.** Do not assume it.
+7. **The repository stays tidy.** Nothing is left lying around, nothing new goes to the root.
+8. **The style is plain and our own.** Few words, no jargon, no decoration without a purpose.
+
+When a choice is left open by these, read [docs/deciding.md](docs/deciding.md): how to settle it yourself, and what is not yours to settle.
+
+## Goals
+
+| Goal | How it is measured | On 29 December 2026 |
+|---|---|---|
+| No wrong Luau without an error | `node tests/scripts/run.mjs` and `node tests/fuzz/both.mjs` run programs against JavaScript | All 553 runs of 470 fixtures and all 120 random programs do as JavaScript does, but for the differences in `docs/differences.md` |
+| | Faults planted on purpose are noticed | No number yet |
+| No crash, and no build without an end | `node tests/scripts/typescript.mjs` and `node tests/scripts/public.mjs` | None in 9,223 tests of TypeScript and 125 public projects |
+| | `node tests/scripts/broken.mjs EXE` breaks programs at random | No number kept |
+| A newcomer gets from an empty folder to a published game with our tool alone | Somebody walks it before each version, and counts where another tool or a guess is needed | No number yet |
+| An agent gets a task right the first time | Blind trials | No number yet |
+| Builds as fast as today or faster, with no more memory | `node benchmark/run.mjs`, results in `benchmark/results/`. Nothing measures it before a change is on `main` yet | 0.1.0-alpha.9, a full build of the medium game: 0.34 s, 137 MiB |
+| A whole game made and brought out with the toolchain | It is out | Not yet |
+
 ## What is right
 
 Bloodmoon began as a copy of roblox-ts, and its bytes were the law. They no longer are.
@@ -66,7 +94,7 @@ A new file of `packages/compiler/src/check/` goes into the folder of what it doe
 small.
 
 A package uses another only when its `package.blood` says so. The way is `syntax`, `library` and `rojo`, then `compiler`, then `format`, `lint`,
-`testing`, `tree`, `docs` and `editor`, then the program: never back. A `check/relate/relate.blood` in a text is the file in `packages/compiler/src/`.
+`testing`, `tree`, `start`, `docs` and `editor`, then the program: never back. A `check/relate/relate.blood` in a text is the file in `packages/compiler/src/`.
 
 ## Rules
 
@@ -136,7 +164,7 @@ the places that forget it.
   is no small library to add a global to. In a test, `installed()?` is their tree, and
   `syntax.Ast.new()` is enough when no global is needed: `compile(installed()?, "a.ts", text)`.
   `compile_apart` compiles many small files with one reading of the library. A test may take
-  30 seconds at most. (`stand_in()`, `compile(path, text)` and `check.libraries()` are gone; drop
+  30 seconds at most, on GitHub's Windows 60. (`stand_in()`, `compile(path, text)` and `check.libraries()` are gone; drop
   changes to `check/lib*.blood` when you rebase.)
 - By hand, a fixture needs `./bloodmoon.exe --project tests/reference/roblox-ts tests/fixtures/NAME.ts`.
 

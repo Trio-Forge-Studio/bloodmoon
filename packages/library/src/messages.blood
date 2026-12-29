@@ -1,0 +1,54 @@
+namespace kit
+
+// The messages of `bloodmoon/networking`. A file notes each that it makes, beside the functions it uses, as
+// `shared/net.shoot=1a2b3c4d5e6f`: its name, and a code of what it is. The end of a build has the notes of the whole game,
+// also of the files it left alone, and writes the list that both sides number the messages by.
+
+/// `text` without what the notes, their files or a Luau string could take for something else.
+pub fn escaped(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c <= ' ' || c is '%' | '"' | '\\' | '=' | ',' | ':' { out.push_str("%${hex(c.to_u64(), 2)}") } else { out.push_byte(c) }
+    }
+    out.into_str_lossy()
+}
+
+/// A name that stands in a message's name after the file: that of an object's field can have anything in it.
+pub fn escaped_key(text: str) -> str { escaped(text).replace(".", "%2e").replace("/", "%2f") }
+
+priv fn hex(n: u64, digits: u64) -> str {
+    let out = ""
+    for i in 0..digits {
+        let digit = (n >> ((digits - 1 - i) * 4)) & 15
+        out.push("0123456789abcdef"[digit..digit + 1])
+    }
+    out
+}
+
+/// What a file notes of the message `name`. `what` says all that both sides have to have in common.
+pub fn note(name: str, what: str) -> str { "$name=${hex(code_of(what), 12)}" }
+
+priv fn is_note(use_: str) -> bool { use_.contains("=") }
+
+/// The name of the message that `use_`, one of the things a file uses of the library, is a note of.
+pub fn message_in(use_: str) -> Option<str> {
+    let module = "networking/init."
+    if !use_.starts_with(module) || !is_note(use_) { return .None }
+    .Some(use_[module.len()..use_.find("=") ?? use_.len()].clone())
+}
+
+/// The function `messages` of the library: the code of all `notes`, and their names. Two projects can have one name for
+/// two messages. Then it is there once, and both count for the code.
+priv fn messages_of(notes: Vec<str>) -> str {
+    let sorted = notes.clone()
+    sorted.sort()
+    let names: Vec<str> = []
+    for n in sorted {
+        let name = n[0..n.find("=") ?? n.len()].clone()
+        if !names.contains(name) { names.push(move name) }
+    }
+    names.sort()
+    let lines = ["\t\t\"$n\",\n" for n in names]
+    "local function messages(): (string, { string })\n\treturn \"${hex(code_of(std.text.join(sorted, "\n")), 12)}\", {\n${std.text.join(lines, "")}\t}\nend\n"
+}

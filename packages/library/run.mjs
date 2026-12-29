@@ -3,7 +3,7 @@
 // Runs the tests of our own library under Lune, those whose path has TEXT:
 // - each `modules/NAME.spec.luau`, a function that gets all of the module `modules/NAME.luau`, those functions included that
 //   no game sees by themselves, and the folder `modules`; it can `require` each `modules/**/NAME.help.luau` as `./NAME.help`;
-// - the `tests/fixtures/kit/NAME.luau` of each NAME.ts there: what the compiler made of every call. Its asserts have to hold.
+// - the `tests/fixtures/kit/NAME.luau` of each NAME.ts or NAME.tsx there: what the compiler made of every call. Its asserts have to hold.
 //   One that the compiler did not write yet fails.
 //   Each runs at Luau's optimization levels 1 and 2. Studio runs at 2, where a small function is put into its caller,
 //   and an error that counts callers may then name another line.
@@ -37,6 +37,16 @@ const vector = `local vector = {
 	max = function(a, b) return a:Max(b) end,
 }`;
 const datatypes = `local roblox = require("@lune/roblox")\nlocal ${DATATYPES.join(", ")} = ${DATATYPES.map(d => `roblox.${d}`).join(", ")}\n${vector}\n`;
+// Lune's instances have no events. So a NAME.tsx, which has elements, runs with the Roblox of `bloodmoon test` and gets its `fire`.
+const world = folder => `local world = require("${path.relative(folder, path.join(import.meta.dirname, "../testing/luau/roblox")).replaceAll("\\", "/")}")({
+	is_server = false,
+	is_client = true,
+	now = os.clock,
+	print = function(_, text) print(text) end,
+})
+local ${[...DATATYPES, "Font"].join(", ")} = ${[...DATATYPES, "Font"].map(d => `world.env.${d}`).join(", ")}
+local fire = world.fire
+`;
 const listed = dir => fs.readdirSync(dir, { recursive: true }).map(f => f.replaceAll("\\", "/")).sort();
 const short = name => `module_${name.replaceAll("/", "_")}`;
 
@@ -82,8 +92,9 @@ local TS = { import = function(_, _, folder, ...)
 end }
 `;
 const texts = f => fs.readFileSync(made ? path.join(made.temp, "out", f) : path.join(golden, f), "utf8").replace(/^local TS = require\(.*\)$/m, "");
-const runs = text => `${loads}${text.includes("readsFromText(") ? 'local readsFromText = require("./buffer_text.help")\n' : ""}\n${text}`;
-for (const f of listed(golden).filter(f => f.endsWith(".ts")).map(f => f.replace(/ts$/, "luau"))) {
+const runs = (text, more = "") => `${loads}${text.includes("readsFromText(") ? 'local readsFromText = require("./buffer_text.help")\n' : ""}${more}\n${text}`;
+for (const f of listed(golden).filter(f => /\.tsx?$/.test(f)).map(f => f.replace(/tsx?$/, "luau"))) {
+	const hasElements = fs.existsSync(path.join(golden, f.replace(/luau$/, "tsx")));
 	const from = made ? path.join(made.temp, "out", f) : path.join(golden, f);
 	const whole = fs.existsSync(from) ? fs.readFileSync(from, "utf8") : "";
 	if (!whole.startsWith("-- Compiled with ")) {
@@ -103,7 +114,7 @@ for (const f of listed(golden).filter(f => f.endsWith(".ts")).map(f => f.replace
 		continue;
 	}
 	for (const { level, folder } of levels) {
-		fs.writeFileSync(path.join(folder, "fixture.luau"), `--!optimize ${level}\n${runs(text)}`);
+		fs.writeFileSync(path.join(folder, "fixture.luau"), `--!optimize ${level}\n${runs(text, hasElements ? world(folder) : "")}`);
 		// Another fixture that this one imports: `TS.import(script, …, "TS", "serializer")`.
 		for (const [, used] of text.matchAll(/TS\.import\(.*, "TS", "(\w+)"\)/g)) fs.writeFileSync(path.join(folder, `used_${used}.luau`), `--!optimize ${level}\n${runs(texts(`${used}.luau`))}`);
 		run(`tests/fixtures/kit/${f}${level === 1 ? "" : `, optimized at level ${level}`}`, 'require("./fixture")\n', folder);

@@ -1,0 +1,66 @@
+# Makes the packages of `main` every night, on all four systems, as a release does, and publishes nothing: what would stop a release
+# shows the next morning, and not on its day. A night in which `main` did not move is left out.
+#
+# When it does not go through, the issue "The packages of main do not build" is opened, or the open one gets a line. When it goes through
+# again, the issue is closed. GitHub sometimes has no Mac for us: then nobody knows, and the run says so and is red, without an issue.
+#
+# By hand, also when `main` did not move: gh workflow run nightly.yml --ref main
+name: Nightly packages
+
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: did main move
+    # A copy of this repository on GitHub has no use for it.
+    if: github.repository == 'Trio-Forge-Studio/bloodmoon'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        run: node release/night.mjs plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  packages:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/packages.yml
+    with:
+      release: true
+
+  answer:
+    name: what came of it
+    needs: [plan, packages]
+    if: ${{ !cancelled() && needs.plan.outputs.build == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node release/night.mjs answer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

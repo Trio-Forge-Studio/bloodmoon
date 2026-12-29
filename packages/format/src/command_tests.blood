@@ -85,3 +85,37 @@ test "words the command does not know" {
         assert run_command("--help").0 == 0
     }
 }
+
+test "JSON files are formatted with the others" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        put_source("/p/.prettierrc", "{ \"parser\": \"typescript\", \"useTabs\": true }")?
+        put_source("/p/a.ts", "a;\n")?
+        put_source("/p/tsconfig.json", "{\n  // ours\n  \"strict\": true,\n}")?
+        put_source("/p/package.json", "{\"files\": [\"a\"]}")?
+        put_source("/p/node_modules/b/package.json", "{ }")?
+        put_source("/p/data.json5", "{ }")?
+        let ran = run_command("/p")
+        assert ran.0 == 0
+        assert ran.1 == "/p/package.json\n/p/tsconfig.json\n"
+        assert std.sys.Fs.read_text("/p/tsconfig.json")? == "{\n\t// ours\n\t\"strict\": true\n}\n"
+        assert std.sys.Fs.read_text("/p/package.json")? == "{\n\t\"files\": [\n\t\t\"a\"\n\t]\n}\n"
+        assert run_command("/p/data.json5").2.contains("Bloodmoon formats .ts, .tsx and .json files only, not \"/p/data.json5\".")
+    }
+}
+
+test "a config file that only JSON files need does not stop the others" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.PoolTasks } {
+        put_source("/p/src/a.ts", "a")?
+        put_source("/p/other/.prettierrc.js", "")?
+        put_source("/p/other/b.json", "{ }")?
+        let ran = run_command("/p")
+        assert ran.0 == 0
+        assert ran.1 == "/p/src/a.ts\n"
+        assert ran.2.starts_with("/p/other/.prettierrc.js: warning: ") && ran.2.contains("are left alone.\n")
+        assert std.sys.Fs.read_text("/p/other/b.json")? == "{ }"
+        // Nothing else is there to format.
+        let alone = run_command("/p/other")
+        assert alone.0 == 2
+        assert alone.2.starts_with("/p/other/.prettierrc.js: error: ")
+    }
+}
