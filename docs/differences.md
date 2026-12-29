@@ -39,6 +39,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `empty-pattern` | A pattern without names, `const {} = box.inner!`, where there is nothing | An error | Goes on | It reads nothing, so nothing stops it | `differs_empty_pattern` |
 | `short-descriptor` | The descriptor it is given | Has four fields | Has `value` | Luau's tables have no such settings | `fuzz_loops` |
 | `field-declared-again` | A field declared again in a subclass, without a value | Is `undefined` | Keeps the value of the base class | A field without a value writes nothing | `declared_again` |
+| `tagged-escapes` | An escape that means nothing in a tagged template, `` tag`\8` `` | Makes the whole text `undefined`, and the tag reads it from `raw` | Is in the text as it is written | There is no `raw`, so the text would be lost, and the list would have a hole | `templates_tagged_escapes` |
 | `fields-see-properties` | What a field sees of `constructor(private speed: number)`, where its value calls a method that reads `this.speed`, `top = this.compute()` | `undefined`: the fields are set first | The number: `this.speed` is set first. Where a class has both, what the parameters start with is worked out before the fields too. A field whose value doesn't say `this` is set first, as in JavaScript | Code may rely on it, and would find `undefined` without an error. TypeScript refuses the plain case, `top = this.speed` | `differs_fields_see_properties` |
 | `range-is-a-loop` | `$range` in a loop | - | Is a loop of numbers, never a call | It is a macro | `fuzz_loops` |
 | `type-is-userdata` | `typeIs(value, "userdata")` for a value of Roblox, such as an Instance | Has no `typeIs`. Its types say "Returns true if `typeof(value) == type`", which would be `false` | `true` | For the names that Luau itself has, the macro asks `type`, as roblox-ts does, and games may use it to ask whether something is a value of Roblox | |
@@ -60,7 +61,6 @@ Without an error in the game:
 | `replaced-method` | A method of a list, a map, a set or a text that the program replaces, `list.push = f`, is still the library's where it is called | `macro_replaced` |
 | `array-like-from-0` | `like[0]` of an `ArrayLike` gives nothing, and `like[1]` what stands first. So it is with a list behind `Pick<number[], number>`, which has nothing left that only a list has. `Pick<number[], number \| "isEmpty">` is right | `miscompiled_array_like`, `collections_arrays` |
 | `enum-member-name` | A member of an enum under its bare name, `B = f(A)`, is nothing where the value is worked out when the program runs | `miscompiled_enum_members`, `enums_more` |
-| `target-twice` | `(f().n)++`, with the target in parentheses and its value used, calls `f` twice. So do `++(f().n)` and `--` | `miscompiled_target_twice`, `effects_assign` |
 | `join-with-space` | `[2, 3].join()`, without a text, gives `"2, 3"` and not `"2,3"`. It stays until a version that may break code, since programs have built on it. Write `join(",")` | `arrays`, `mixed`, `collections_arrays` |
 | `function-read-above` | The value of a function that is read above its line, `const f = below`, `[below]`, `{ f: below }`, is nothing | `miscompiled_function_read_above` |
 | `list-with-fields` | A list with a named field, `number[] & { tag?: number }`: `for … of` goes through that field too, and `forEach`, `map`, `filter` and their like stop with an error at it | `miscompiled_list_with_fields` |
@@ -85,11 +85,3 @@ With an error in the game:
 | `called-above` | A function called above its line | `miscompiled_early`, `async_functions`, `exports_function`, `more`, `tuple_checks` |
 | `search-from` | `indexOf` and `includes` from a negative place, one beyond all numbers of a list such as `1e21`, or `NaN` | |
 | `made-list-size` | `size()` of an interface that is made from a list's type and declares it anew, `interface List extends Omit<number[], "push"> { size(): number }` | `miscompiled_size_of_made_list` |
-
-The file does not load:
-
-| Name | What | Test |
-|---|---|---|
-| `brace-in-text` | A value in a template that begins with a table, `${new Set<number>() !== undefined}` | `miscompiled_brace_in_text` |
-
-Rare, and later: `tagged-escapes`, `\65` and `\8` in a tagged template (`templates_tagged_escapes`).

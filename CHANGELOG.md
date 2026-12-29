@@ -62,6 +62,10 @@
   `class Car { top = speed; constructor(speed: number) {} }`: `new Car(11).top` was 11, without an error and as with roblox-ts, and is 42 now. So it is
   with `constructor(readonly speed: number)`, and with a variable of the constructor above `super(…)`. If you count on the parameter, set the field in
   the constructor: `this.top = speed`.
+- `super.method()` in a static field or a `static` block, as in `class B extends A { static start = super.read(); }`, gives the method the class as its
+  `this`. It got nothing, and stopped with `attempt to index nil` where it uses `this`, as with roblox-ts.
+- `(f().n)++` calls `f` once. With the target in parentheses, behind a `!` or a cast, and the value used, `f` was called twice, as with
+  roblox-ts, for `++` and for `--`.
 
 #### `try`, promises and generators
 
@@ -79,6 +83,11 @@
   without an error and as with roblox-ts. **If you wrote `i + 1 in list` to make up for it, take the `+ 1` out.**
 - **The left side of `in` runs before the right one.** `next() in load()` called `load` first, and `key in load()` read `key` only after `load` had run. If
   `load` changes `key`, the answer was wrong, without an error and as with roblox-ts.
+- Texts of tagged templates and of enums arrive as they are, which they did not with roblox-ts either. A line break at the start was lost, as
+  in `` tag`\n…` `` or `A = "\n…"`. A `\` counted as an escape of Luau, so that `` tag`\\65` `` was `A`. With a carriage return, a zero or a
+  `\` at the end the Luau did not load, or Bloodmoon refused the template.
+- A value in a template that begins with a new list or set, as in `` `${new Set<number>() !== undefined}` ``, no longer makes a file that Luau does not
+  load, as with roblox-ts.
 
 #### Names
 
@@ -90,6 +99,8 @@
 - **The compiler crashed when an enum read a `const` that leads back to itself through another file.**
 - A variable, function or loop variable of yours named as one that the compiler makes, such as `_exp`, `_continue` or `_fallthrough`, no longer
   stands in for it. As with roblox-ts, a `switch` then compared the wrong value or went on with the wrong case, without an error.
+- `text[key]` with a key that can be a text, such as a `${number}`, called your own `tonumber` where a file has a variable of that name. It gave `undefined`
+  or stopped with an error, as with roblox-ts.
 
 #### Types and errors
 
