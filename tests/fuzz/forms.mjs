@@ -134,7 +134,10 @@ const OWN = [
 	["a `try` is a `pcall`, and what comes after it stands as it is", "try_leaves.ts", (c, x) => x.code !== undefined && x.code.includes("TS.try(")],
 	["a function is there from the start of its list", "functions_above.ts", c => /^functions: statement, (used before|exported (by a namespace )?and used before|default and used|in a function)[;,]/.test(c.name)],
 	["the left side of `in` runs before the right one", "effects_in.ts", (c, x, y) => keptKey.test(y.code ?? "") && flat(inPlace(y.code)) === flat(x.code ?? "")],
+	["what is thrown is caught as it was thrown", "thrown_as_thrown.ts", (c, x, y) => x.code !== y.code && unplaced(y.code ?? "") === x.code],
 ];
+/** Without the level that keeps `error` from putting a place before a text. */
+const unplaced = luau => luau.replace(/^(\s*error\(.*), 0\)$/gm, "$1)");
 /** Without the numbers that keep names of the compiler apart: `_exp_1` is `_exp`, and `_2` is `_`. */
 const unnumbered = luau => luau?.replace(/\b(_[a-zA-Z]\w*?)_\d+\b/g, "$1").replace(/\b_\d+\b/g, "_");
 /** With Luau's own sort, and without the import of the runtime library. */
