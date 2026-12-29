@@ -1,5 +1,141 @@
 namespace check
 
+// The enums that a file holds as rows (`syntax/rows.blood`): the names and types that their declarations would have.
+
+/// Declares them, as reading their text would.
+fn Bound.put_rows(mut b: Bound, a: syntax.Ast) {
+    let .Some(file) = a.rows.file else { return }
+    let text: view str = a.files[file].text
+    let .Some(all) = b.held("Enum", .Space) else { return }
+    let .Some(model) = b.member_of(all, a.rows.model, .Space) else { return }
+    let functions: Vec<str> = []
+    if b.contents_of(model) is .Some(held) {
+        for n in held.values.keys_view() {
+            let f = held.values.lookup(n) ?? NO_SYM
+            if b.syms[f].kind is .Func { functions.push(n.clone()) }
+        }
+    }
+    b.syms.reserve(a.rows.enums.len() * 5 + a.rows.items.len() * 2)
+    let outer = b.members.remove(all) ?? Scope.new()
+    for e in 0..a.rows.enums.len() {
+        let row = a.rows.enums[e]
+        let name = text[row.start..row.end].clone()
+        let space = b.row_symbol(name, .Namespace, a.rows.enum_node(e, 0), all)
+        outer.values.insert(name.clone(), space)
+        outer.spaces.insert(name.clone(), space)
+        outer.types.insert(name.clone(), b.row_symbol(name, .Alias, a.rows.enum_node(e, 1), all))
+        let inner = Scope.new()
+        // Functions are declared before all else.
+        let part: u32 = 2
+        for f in functions {
+            inner.values.insert(f.clone(), b.row_symbol(f, .Func, a.rows.enum_node(e, part), space))
+            part += 1
+        }
+        for i in row.from..row.to {
+            let item = a.rows.items[i]
+            let own = text[item.start..item.end].clone()
+            if !item.is_second { inner.types.insert(own.clone(), b.row_symbol(own, .Interface, a.rows.item_node(i.to_u64(), 0), space)) }
+            inner.values.insert(own.clone(), b.row_symbol(own, .Const, a.rows.item_node(i.to_u64(), 4), space))
+        }
+        b.members.insert(space, move inner)
+    }
+    b.members.insert(all, move outer)
+}
+
+priv fn Bound.row_symbol(mut b: Bound, name: str, kind: SymKind, decl: u32, home: u32) -> u32 {
+    b.syms.push(Symbol { name: name.clone(), kind, decls: [decl], exported: true, home, assigned: false, lib: true })
+    (b.syms.len() - 1).to_u32()
+}
+
+/// Whether another file of the program declares something under the name of the enums, which rows cannot take in.
+pub fn adds_to_rows(a: syntax.Ast) -> bool {
+    let .Some(own) = a.rows.file else { return false }
+    for i in 0..a.files.len() {
+        if i != own && adds_enums(a, a.children(a.files[i].root), !has_own_names(a, i)) { return true }
+    }
+    false
+}
+
+/// Whether one of `stmts` does. The names of a module are its own but for those in `declare global`.
+priv fn adds_enums(a: syntax.Ast, stmts: Vec<u32>, is_global: bool) -> bool {
+    for s in stmts {
+        if inside(a, s) is .Some(held) {
+            if adds_enums(a, a.children(held.0), held.1) { return true }
+            continue
+        }
+        if !is_global { continue }
+        let (names, _) = declares(a, s)
+        for n in names {
+            if a.text(n) == "Enum" { return true }
+        }
+    }
+    false
+}
+
+/// What `declare global` or `declare module "x"` holds, and whether that is for all files.
+priv fn inside(a: syntax.Ast, s: u32) -> Option<(u32, bool)> {
+    match a.nodes[s].data {
+        .Global(body) => .Some((body, true))
+        .Namespace { name, body, .. } => match a.nodes[name].data {
+            .Str(_) => .Some((body, false))
+            _ => .None
+        }
+        _ => .None
+    }
+}
+
+/// The type of an item or a function that `decl` declares as `sym`.
+fn Checker.row_type(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32) -> Option<u32> {
+    let text: view str = a.files[a.rows.file ?? 0].text
+    let home = c.b.syms[sym].home
+    if a.rows.item_at(decl) is .Some(at) {
+        let item = a.rows.items[at.0]
+        let name = if item.is_second { text[item.end + 1..item.stop].clone() } else { text[item.start..item.end].clone() }
+        let ty = c.symbol_named(a, decl, c.b.member_of(home, name, .Type) ?? NO_SYM, name, [])
+        c.sym_ty.insert(sym, ty)
+        return .Some(ty)
+    }
+    let .Some(at) = a.rows.enum_at(decl) else { return .None }
+    if at.1 < 2 { return .None }
+    let place = c.func_place(decl)
+    let sig = c.signature(a, decl)
+    let name = c.b.syms[home].name.clone()
+    let whole = c.symbol_named(a, decl, c.b.member_of(c.b.syms[home].home, name, .Type) ?? NO_SYM, name, [])
+    c.t.sigs[sig].ret = if at.1 == 2 { c.array_of(whole) } else { c.t.union([whole, UNDEFINED]) }
+    c.t.sigs[sig].pending = false
+    let ty = c.func_filled(place, [sig])
+    c.sym_ty.insert(sym, ty)
+    c.t.functions.insert(ty, c.b.syms[sym].name.clone())
+    .Some(ty)
+}
+
+/// All items of the enum whose type `decl` declares.
+fn Checker.row_union(mut c: Checker, a: syntax.Ast, decl: u32) -> u32 {
+    let .Some(at) = a.rows.enum_at(decl) else { return ERROR }
+    let text: view str = a.files[a.rows.file ?? 0].text
+    let row = a.rows.enums[at.0]
+    let home = c.b.member_of(c.b.globals.spaces.lookup("Enum") ?? NO_SYM, text[row.start..row.end], .Space) ?? NO_SYM
+    let types: Vec<u32> = []
+    for i in row.from..row.to {
+        let item = a.rows.items[i]
+        if item.is_second { continue }
+        let name = text[item.start..item.end].clone()
+        types.push(c.symbol_named(a, decl, c.b.member_of(home, name, .Type) ?? NO_SYM, name, []))
+    }
+    if types.len() == 1 { types[0] } else { c.t.union(types) }
+}
+
+/// Gives the members of the item `at` their own types and places.
+fn Checker.fill_row(mut c: Checker, a: syntax.Ast, sym: u32, at: u32, mut m: Members) {
+    let text: view str = a.files[a.rows.file ?? 0].text
+    let item = a.rows.items[at]
+    let types = [c.t.str_lit(text[item.start..item.end], false), c.t.num_lit(text[item.end + 1..item.stop], false), c.symbol_type(a, c.b.syms[sym].home)]
+    for i in 0..m.slots.len() {
+        m.slots[i].decls = [a.rows.item_node(at.to_u64(), i.to_u32() + 1)]
+        m.slots[i].ty = .Some(types[i])
+    }
+}
+
 /// An item of one of Roblox's enums, `Enum.KIND.NAME`.
 pub struct EnumOfItem {
     pub kind: str

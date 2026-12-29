@@ -244,6 +244,20 @@ are read for that and for what they lead to, and are in `ast.files` with neither
 One gets its tree after all once a file with a tree asks for it or adds to it. With `declaration` all have
 their trees, since an inferred type may be named by any of them.
 
+### The enums of Roblox
+
+`enums.d.ts` of `@rbxts/types` declares 668 enums with 3,800 items, all in one form, as a generator writes it. A build that only leads to
+Luau does not parse them: `library/enum_text.blood` reads that form alone and keeps a row for each enum and each item
+(`packages/syntax/src/rows.blood`). The first enum is parsed, and the rows share its nodes; `check/names/enum_rows.blood` gives them the names and
+types that their declarations would have. `--verbose` says how many enums came that way.
+
+- **Any other byte in the file, and its text is read as every other.** So it is when a file of the program or a package adds something to `Enum`:
+  the text comes last among the files then, and the rows are back when nothing adds to it any more.
+- With `declaration` or a transformer, and for the linter and the editor, the text is read. They look at the declarations themselves.
+- **Never climb from the declaration of an item to its enum:** for a row that is the first enum of the file. `Checker.enum_of_item` says it.
+- When a new version of `@rbxts/types` changes the form, "the enums of the installed types come back from their rows as they were" fails. Then
+  the reader has to learn the new form, or every build loses the time that the rows save.
+
 ### Building again
 
 `project.build_again` in `packages/compiler/src/project/stands.blood` does nothing when nothing changed since the last
