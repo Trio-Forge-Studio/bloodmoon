@@ -59,11 +59,11 @@ pub fn Checker.alias_pair(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> Opti
 }
 
 /// How each parameter of the alias `sym` counts. Empty while that is being worked out.
-priv fn Checker.alias_variances(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> {
-    if c.r.variances.lookup(sym) is .Some(known) { return known }
+pub fn Checker.alias_variances(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> {
+    if c.measured(a, sym) is .Some(known) { return known }
     let decl = c.b.syms[sym].decls[0]
     let .Alias { ty, .. } = a.nodes[decl].data else { return [] }
-    c.r.variances.insert(sym, [])
+    c.r.circles.open.push(sym)
     let formal = c.type_param_types(a, c.params_of(a, sym))
     let body = c.alias_body(a, decl, sym, ty)
     let outer = c.r.doubt
@@ -77,6 +77,13 @@ priv fn Checker.alias_variances(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<
         let wide = c.with_mark(a, body, formal, i, MARK_WIDE)
         let narrow = c.with_mark(a, body, formal, i, MARK_NARROW)
         let how: u8 = 0
+        // Elsewhere in the circle, the alias with a mark stands as a reference: that one is a marked type too.
+        for mark in [MARK_WIDE, MARK_NARROW, MARK_OTHER] {
+            let given = formal.clone()
+            given[i] = mark
+            let name = c.b.syms[sym].name.clone()
+            let _ = c.r.marked.insert(c.t.reference(sym, name, move given))
+        }
         if c.fits_afresh(a, narrow, wide) { how |= COVARIANT }
         if c.fits_afresh(a, wide, narrow) { how |= CONTRAVARIANT }
         if how == BIVARIANT && c.fits_afresh(a, c.with_mark(a, body, formal, i, MARK_OTHER), wide) { how = INDEPENDENT }
@@ -84,8 +91,7 @@ priv fn Checker.alias_variances(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<
         out.push(how)
     }
     c.r.doubt = outer
-    c.r.variances.insert(sym, out.clone())
-    out
+    c.end_measure(sym, out)
 }
 
 priv fn Checker.with_mark(mut c: Checker, a: syntax.Ast, body: u32, formal: Vec<u32>, i: u64, mark: u32) -> u32 {

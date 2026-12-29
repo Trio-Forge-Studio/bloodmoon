@@ -1,0 +1,130 @@
+namespace bloodmoon
+
+// Generic types that lead back to each other: how their parameters count does not hang on the order of the files.
+// `tests/fixtures/dealt/generic_circle*` holds the same over cores.
+
+/// The lines of what is wrong, with the files in the program as `order` has them. Each may import the others.
+fn circle_said(texts: Vec<str>, order: Vec<u64>) -> str {
+    let modules = [Source { path: "f$i.ts", text: texts[i].clone() } for i in order]
+    let .Ok(a) = read(syntax.Ast.new(), modules) else { return "a file cannot be read" }
+    for i in 0..modules.len() {
+        let bare = modules[i].path.replace(".ts", "")
+        for k in 0..modules.len() { a.files[k].links.insert("./$bare", i.to_u32()) }
+    }
+    let c = check.check(a)
+    let wrong: Vec<syntax.Problem> = []
+    for i in 0..modules.len() { wrong.append_move(report.before_lowering(a, i, c.diags, false)) }
+    let said = report.plain(a.files, wrong).lines()
+    said.sort()
+    std.text.join(said, "\n")
+}
+
+/// The one answer that all orders of the files have, or the first two that differ.
+fn in_every_order(texts: Vec<str>) -> str {
+    let orders: Vec<Vec<u64>> = [[]]
+    for i in 0..texts.len() {
+        let longer: Vec<Vec<u64>> = []
+        for o in orders {
+            for at in 0..o.len() + 1 {
+                let next = o[..at].to_vec()
+                next.push(i)
+                next.append_copy(o[at..].to_vec())
+                longer.push(next)
+            }
+        }
+        orders = move longer
+    }
+    let first = circle_said(texts, orders[0])
+    for o in orders {
+        let other = circle_said(texts, o)
+        if other != first { return "$first\nbut\n$other" }
+    }
+    first
+}
+
+const ASK_ANCHOR: str = "import type { Anchor } from \"./f0\";\ndeclare const anchor: Anchor<number>;\nexport const one: Anchor<string> = anchor;"
+const ASK_GROUP: str = "import type { Group } from \"./f1\";\ndeclare const group: Group<number>;\nexport const two: Group<string> = group;"
+const ONLY_ANCHOR: str = "f2.ts:3:14: error TS2322: Type 'Anchor<number>' is not assignable to type 'Anchor<string>'."
+
+// `Anchor` takes no `string` for a `number`. `Group` does once `Anchor` is open.
+test "the types of a circle count as from the first one on, in any order of files" {
+    let said = in_every_order([
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }",
+        "import type { Anchor } from \"./f0\";\nexport interface Group<T> { parent: Anchor<T[]> }",
+        ASK_ANCHOR,
+        ASK_GROUP,
+    ])
+    assert said.starts_with(ONLY_ANCHOR) && !said.contains("f3.ts") && !said.contains("but\n")
+}
+
+test "a circle goes on through a type inside one of its types" {
+    let said = in_every_order([
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: { deep: Group<T> } }",
+        "import type { Anchor } from \"./f0\";\nexport type Group<T> = { parent: Anchor<T[]> };",
+        ASK_ANCHOR,
+        ASK_GROUP,
+    ])
+    assert said.starts_with(ONLY_ANCHOR) && !said.contains("f3.ts") && !said.contains("but\n")
+}
+
+// An alias with a test type also stands in its circle as a reference, which is a test type too. Else `J` counts both ways.
+test "an alias that meets itself with a test type is compared by what it stands for" {
+    let said = in_every_order([
+        "import type { J } from \"./f1\";\nexport type A<T> = { value: T; take: (x: J<T>) => void };",
+        "import type { A } from \"./f0\";\nexport type J<T> = { to: A<T> };",
+        "import type { J } from \"./f1\";\ndeclare const j: J<\"ok\">;\nexport const one: J<string> = j;",
+        "import type { A } from \"./f0\";\ndeclare const a: A<\"ok\">;\nexport const two: A<string> = a;",
+    ])
+    assert said.contains("f2.ts:3:14: error TS2322") && said.contains("f3.ts:3:14: error TS2322") && !said.contains("but\n")
+}
+
+/// What is wrong when `Anchor` and `Group` are each asked whether a `number` passes for a `string`, `Anchor` declared in `f0`.
+fn asked_of_both(anchor: str, group: str) -> str {
+    in_every_order([anchor.clone(), group.clone(), ASK_ANCHOR, ASK_GROUP])
+}
+
+/// Only `Anchor` refuses: the circle was found, and counts as from `Anchor` on.
+fn only_anchor(said: str) -> bool { said.starts_with(ONLY_ANCHOR) && !said.contains("f3.ts") && !said.contains("but\n") }
+
+test "a circle goes on through a base class that a namespace of an import holds" {
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }\nexport class Base<T> { parent!: Anchor<{ at: T }> }",
+        "import * as space from \"./f0\";\nexport class Group<T> extends space.Base<T> {}",
+    ))
+}
+
+test "a circle goes on through a base that is named inside a namespace" {
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }",
+        "import type { Anchor } from \"./f0\";\nnamespace inside { export class Base<T> { parent!: Anchor<{ at: T }> } }\nexport class Group<T> extends inside.Base<T> {}",
+    ))
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }",
+        "import type { Anchor } from \"./f0\";\nnamespace inside { export interface Base<T> { parent: Anchor<{ at: T }> } }\nexport interface Group<T> extends inside.Base<T> {}",
+    ))
+}
+
+test "a circle goes on through a name with its module before it" {
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }",
+        "import type * as space from \"./f0\";\nexport interface Group<T> { parent: space.Anchor<{ at: T }> }",
+    ))
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport interface Anchor<T> { value: T; group: Group<T> }",
+        "export interface Group<T> { parent: import(\"./f0\").Anchor<{ at: T }> }",
+    ))
+}
+
+test "classes that hold each other are a circle" {
+    assert only_anchor(asked_of_both(
+        "import type { Group } from \"./f1\";\nexport class Anchor<T> { value!: T; group!: Group<T>; take(other: Group<T>): void {} }",
+        "import type { Anchor } from \"./f0\";\nexport class Group<T> { parent!: Anchor<{ at: T }> }",
+    ))
+}
+
+test "an interface that two files declare is in its circle with the members of both" {
+    assert only_anchor(asked_of_both(
+        "export interface Anchor<T> { value: T }",
+        "import type { Anchor } from \"./f0\";\ndeclare module \"./f0\" { interface Anchor<T> { group: Group<T> } }\nexport interface Group<T> { parent: Anchor<{ at: T }> }",
+    ))
+}
