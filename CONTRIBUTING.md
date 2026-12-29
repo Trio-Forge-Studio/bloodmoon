@@ -2,8 +2,8 @@
 
 Bloodmoon is right when the Luau does what the TypeScript does as JavaScript, but for the
 [list of differences](docs/differences.md), and when it allows the programs that TypeScript allows.
-"What is right" in [AGENTS.md](AGENTS.md) says it in full, and what waits for a later
-version that may break code. The scripts in `tests/reference/roblox-ts/` ask roblox-ts, from which Bloodmoon began.
+"What is right" in [AGENTS.md](AGENTS.md) says it in full, and what a change has to bring with it when people have to
+edit their code for it. Bloodmoon began as a copy of roblox-ts, and the scripts in `tests/reference/roblox-ts/` still ask it, as a second opinion.
 
 Read [AGENTS.md](AGENTS.md) before you start. Its rules apply to everyone who works on the
 compiler, people and agents alike. [docs/architecture.md](docs/architecture.md) explains how

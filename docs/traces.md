@@ -28,7 +28,7 @@ Stack End
 | 2 | `npx bloodmoon trace --save lines.json` when you publish, later `--map lines.json` | The same for the version that players have, however much you changed since | Done |
 | 3 | `npx bloodmoon -w --traces` | The game itself prints the error with its places in TypeScript, in Studio and on live servers | Done |
 
-Without these, nothing changes: the Luau is that of roblox-ts byte for byte, there are no more files, and a build does no more work.
+Without these, nothing changes: the Luau is the same as before, there are no more files, and a build does no more work.
 
 ## What Roblox gives
 
