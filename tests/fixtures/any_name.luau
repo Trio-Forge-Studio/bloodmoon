@@ -47,24 +47,30 @@ do
 		_tostring = tostring_1
 	end
 end
-TS.try(function()
+local _success, _error = pcall(function()
 	error({
 		why = "one",
 	})
-end, function(string_1)
-	print(string_1.why, string.sub("abc", 2, 2))
 end)
-TS.try(function()
+if not _success then
+	local string_1 = _error
+	print(string_1.why, string.sub("abc", 2, 2))
+end
+local _success_1, _error_1 = pcall(function()
 	error({ "two" })
-end, function(error_1)
-	TS.try(function()
+end)
+if not _success_1 then
+	local error_1 = _error_1
+	local _success_2, _error_2 = pcall(function()
 		error({
 			again = error_1,
 		})
-	end, function(pcall_1)
-		print(error_1[1], pcall_1.again[1])
 	end)
-end)
+	if not _success_2 then
+		local pcall_1 = _error_2
+		print(error_1[1], pcall_1.again[1])
+	end
+end
 -- ---- What is taken apart ----
 local function span()
 	return {

@@ -432,8 +432,8 @@ return function()
 				error(_result)
 			end)
 			if not _success then
-				_success, _left, _value = pcall(function(error)
-					expect(error).to.equal(failure)
+				_success, _left, _value = pcall(function(error_1)
+					expect(error_1).to.equal(failure)
 					-- ▼ Array.pop ▼
 					local _length = #values
 					local _result = values[_length]

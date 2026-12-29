@@ -23,13 +23,13 @@ local function read(enabled)
 		error(_result)
 	end)
 	if not _success then
-		local error = _left
+		local error_1 = _left
 		-- ▼ Array.pop ▼
 		local _length = #values
 		local _result = values[_length]
 		values[_length] = nil
 		-- ▲ Array.pop ▲
-		return error, _result
+		return error_1, _result
 	elseif _left then
 		return unpack(_value, 1, _value.n)
 	end
