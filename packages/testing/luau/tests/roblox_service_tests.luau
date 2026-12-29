@@ -644,10 +644,10 @@ tests["FontSize and TextSize are one value"] = function()
 		same(label.FontSize, sizes.Size12)
 		label.TextSize = 12
 		same(#seen, 4)
-		label.TextSize = 13
-		raises(function()
-			return label.FontSize
-		end, `{class}.FontSize for a TextSize of 13`)
+		for size, name in { [7] = "Size8", [13] = "Size14", [15] = "Size18", [50] = "Size60", [97] = "Size96" } do
+			label.TextSize = size
+			same(label.FontSize, sizes[name])
+		end
 	end
 end
 

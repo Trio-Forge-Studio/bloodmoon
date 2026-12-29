@@ -18,6 +18,8 @@ local make_spatial = require("@self/spatial")
 local make_text = require("@self/text")
 local make_httpservice = require("@self/httpservice")
 local make_players = require("@self/players")
+local make_character = require("@self/character")
+local make_visits = require("@self/visits")
 local make_reflection = require("@self/reflection")
 local make_input = require("@self/input")
 local make_tweens = require("@self/tween")
@@ -73,6 +75,8 @@ export type World = {
 	-- For what only Roblox itself does: a player joins, an event fires (`InputBegan`, `Touched`), an instance is made that
 	-- `Instance.new` refuses (`InputObject`).
 	add_player: (name: string?, user_id: number?) -> any,
+	-- What a test does with players, `visits.luau`.
+	visits: any,
 	fire: (object: any, event: string, ...any) -> (),
 	create: (class: string) -> any,
 	on_error: ((thrown: any, trace: string) -> ())?,
@@ -135,7 +139,14 @@ return function(options: Options): World
 	local spec = options.spec
 	-- An error of Roblox's that a spec gets because of its side.
 	local function by_side(text: string): string
-		return if spec then `{text}\n{spec.note}` else text
+		local player = clock.player()
+		return if player
+			then `{text}\nThis runs as {player.Name}, inside \`asPlayer\`.`
+			elseif spec then `{text}\n{spec.note}`
+			else text
+	end
+	local function at_server(): boolean
+		return is_server and clock.player() == nil
 	end
 	local function is_empty(class: string): boolean
 		return spec ~= nil
@@ -191,12 +202,13 @@ return function(options: Options): World
 	make_input({ instances = instances })
 	make_tweens({ instances = instances, clock = clock, on_frame = on_frame })
 	local players =
-		make_players({ instances = instances, on_frame = on_frame, is_server = is_server, is_client = is_client })
+		make_players({ instances = instances, clock = clock, on_frame = on_frame, is_server = at_server })
 	make_bindables({
 		instances = instances,
 		clock = clock,
 		is_server = is_server or spec ~= nil,
 		is_client = is_client or spec ~= nil,
+		all = players.all,
 		client = players.client,
 		sender = players.sender,
 	})
@@ -211,13 +223,21 @@ return function(options: Options): World
 		clock = clock,
 		cloud = options.cloud or make_cloud(),
 		pages = make_pages({ instances = instances }),
-		is_server = is_server,
+		is_server = at_server,
 		by_side = by_side,
 		player_count = players.count,
 	}
 	make_datastores(stores)
 	make_memorystores(stores)
 	datamodel = make_datamodel({ classes = classes, instances = instances, is_empty = is_empty })
+	local around = {
+		instances = instances,
+		clock = clock,
+		players = players,
+		character = nil :: any,
+		service = datamodel.get_service,
+	}
+	around.character = make_character(around)
 
 	local env: { [string]: any } = {}
 	for _, name in ABSENT do
@@ -296,12 +316,13 @@ return function(options: Options): World
 	world.wait_for = clock.wait_for :: any
 	world.waiting = clock.waiting
 	world.owner = function(): any
-		local owner = clock.owner()
-		return if owner == clock.nobody then nil else owner
+		local test = clock.owner().test
+		return if test == clock.nobody then nil else test
 	end
 	world.add_player = function(name: string?, user_id: number?): any
 		return players.add(name, user_id)
 	end
+	world.visits = make_visits(around)
 	world.fire = function(object: any, event: string, ...: any)
 		-- Raises for a name that is no event of it.
 		assert(kind.typeof(object[event]) == "RBXScriptSignal", `{event} is not an event`)

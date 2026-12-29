@@ -12,6 +12,7 @@
 --   waiting(): { string }          what the program's threads wait for, to say why a test is stuck
 --   expect: { begin: (name) -> (), finish: () -> { Failure } }   what `expect` keeps for one test
 --   chain: { enter: () -> (), leave: () -> () }   what TestEZ's `expect` keeps for a block or a test
+--   leave(test)?                   called after each test and its hooks, while it still counts as the one that runs
 --   show(value): string            writes a value in the title of a test
 --   env                            the globals of the program
 local new_failure = require("./failure").new
@@ -683,6 +684,9 @@ return function(host: any)
 					running = test
 					host.chain.enter()
 					result.failures = run_test(test, result.path, if style == "testez" then new_context(outer) else {})
+					if host.leave then
+						host.leave(test)
+					end
 					host.chain.leave()
 					running = nil
 					for _, wrong in stray do

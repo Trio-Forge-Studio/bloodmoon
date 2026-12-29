@@ -50,7 +50,9 @@ delete kept[0];
 const literal: O = { n: 1, xs: [], f: (x) => x, m() { return 1; }, [3]: "c" };
 print(literal, undefined?.[1]);
 
-// Parentheses hide the object from roblox-ts, so it is worked out twice.
+// Parentheses hide the object from roblox-ts, which works it out twice.
+kept[0] = 1;
+kept[1] = 2;
 (fo().z) ||= 1;
 print(++(fo().n), (fo().n)++, (kept[fn()])--, ((fo().o) = fo()));
 ++fo().n;

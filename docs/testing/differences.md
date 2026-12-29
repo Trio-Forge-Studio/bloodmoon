@@ -31,6 +31,15 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
   Then it sees all that is in there, or it could not be loaded.
 - A spec of one side sees `IsStudio()` and `IsRunning()` true, as in Play mode. As both, `IsRunning()` is false.
 
+- `addPlayer` gives the character at once, after `PlayerAdded`. In a game it takes a while, so code that connects
+  `CharacterAdded` too late is not found out. The character has the names of the parts of R15, but no joints, no looks and no `ForceField`.
+- `game.FindFirstChild("CoreGui")` finds it. In Studio a script of the game gets `nil`; only what runs with more rights finds it, as the runners of
+  some packages do.
+- A change of `Text` fires `Changed` for `Text` alone. Roblox fires it for `ContentText` too.
+- All players of a test share one tree with the server. Nothing has to be sent to them first, no part streams in or out, and a
+  player's code finds what is in `ServerStorage`. In a spec that itself runs as a player, that is empty.
+- A module is loaded once for all players, by whom asks first.
+
 ## Fails here, can pass on Roblox
 
 - An error in a thread that nobody waits for (`task.spawn`, a connection to a signal) fails the test that runs at that

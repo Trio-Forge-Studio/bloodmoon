@@ -176,7 +176,7 @@ local function macros(numbers, i)
 	local _arg0_1 = i
 	local _original_3 = i
 	i += 1
-	use(table.find(numbers, _arg0_1, _original_3 + 1) ~= nil)
+	use(table.find(numbers, _arg0_1, math.max(0, if _original_3 <= -1 then #numbers + math.ceil(_original_3) else math.min(_original_3, #numbers)) + 1) ~= nil)
 	local _exp_1 = list()
 	local _arg0_2 = function(n)
 		local _original_4 = i
@@ -291,4 +291,6 @@ local function chains(box, i)
 	return first
 end
 print(locals, captured, calls, macros, chains, parts)
-return nil
+return {
+	macros = macros,
+}

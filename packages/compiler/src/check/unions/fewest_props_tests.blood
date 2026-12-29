@@ -1,0 +1,46 @@
+namespace check
+
+/// The names of the member of the union `Asked` that has the fewest properties, and by member whether it counts by what is
+/// written in it or is listed. Asked with nothing listed yet, or with every member listed before.
+priv fn fewest_names(text: str, listed: bool) -> str fails { syntax.Syntax } {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", "interface B { q: 2; p: 1 }\n$text\ndeclare let it: Asked;\n")?
+    let c = start(a)
+    let ty = c.symbol_type(a, c.b.files[0].values.lookup("it") ?? NO_SYM)
+    let parts = c.t.parts(ty).clone()
+    let out = ""
+    for p in parts {
+        out.push(if c.has_members(a, p) { "written " } else { "listed " })
+        if listed { let _ = c.prop_names(a, p) }
+    }
+    let .Some(least) = c.with_fewest_props(a, parts) else { return out }
+    for p in c.prop_names(a, least) { out.push(p.name) }
+    out
+}
+
+/// The same whether the members were listed before or not.
+priv fn fewest_twice(text: str) -> str fails { syntax.Syntax } {
+    let before = fewest_names(text, false)?
+    let after = fewest_names(text, true)?
+    if after == before { before } else { "$before, but $after once listed" }
+}
+
+test "a type written in place is listed to count what it has" {
+    assert fewest_twice("type Asked = { p: 1; q: 2; x: 3 } | B;")? == "listed written qp"
+    assert fewest_twice("type A = { p: 1; q: 2; x: 3 }; type Asked = A | B;")? == "listed written qp"
+    assert fewest_twice("type A<T> = { p: T; q: 2; x: 3 }; type Asked = A<1> | B;")? == "listed written qp"
+}
+
+test "an interface and a class are counted by what is written in them, however they are declared" {
+    let three = "p: 1; q: 2; x: 3"
+    for text in [
+        "interface A { $three }",
+        "class A { p = 1; q = 2; x = 3 }",
+        "interface A { p: 1 } class A { q = 2; x = 3 }",
+        "class A { q = 2; x = 3 } interface A { p: 1 }",
+        "interface A { $three } declare const A: { new (): A };",
+        "declare const A: { new (): A }; interface A { $three }",
+        "interface A { $three } namespace A { export const z = 1 }",
+        "type W = { $three }; interface A extends W {}",
+        "interface A<T = { p: 1 }> { p: T; q: 2; x: 3 }",
+    ] { assert fewest_twice("$text type Asked = A | B;")? == "written written qp" }
+}

@@ -1,12 +1,13 @@
 // node tests/scripts/locals.mjs [--only TEXT] [--random N] [--seed N] [--theirs]
 // Holds the count of local variables of `packages/compiler/src/luau/places.blood` against Luau's own compiler. A file with a function
-// that has more than 200 at once does not load, so Bloodmoon refuses it, and must refuse no file that loads.
-// Each shape is a program with more and more variables: the files that stand first are found where Luau still takes
-// the Luau of roblox-ts and where it does no more, and for the sizes around them Bloodmoon must say the same, with
-// the same name.
+// that has more than 200 at once, or that uses more than 200 of the functions around it (its upvalues), does not load, so
+// Bloodmoon refuses it, and must refuse no file that loads.
+// Each shape is a program with more and more variables. It finds the last size where Luau still takes the Luau of
+// Bloodmoon and the first where it does no more, and for the sizes around them Bloodmoon must say the same, with the
+// same name. The Luau of a file that it refuses it gives with `--each … --anyway`.
 //   --only TEXT  the shapes whose name has TEXT
 //   --random N   as many programs of pieces drawn at random too (60), by --seed N (1)
-//   --theirs     only says where Luau's limit is in each shape, without Bloodmoon
+//   --theirs     only says where Luau's limit is in each shape with the Luau of roblox-ts, without Bloodmoon
 //   --lune       with --theirs: also where the limit is for `lune`, whose Luau is of another age, if it is elsewhere
 // $BLOODMOON is the binary, or ./bloodmoon.exe. $BLOODMOON_LUAU is `bloodmoon-luau`, of `apps/bloodmoon-luau/`.
 import fs from "node:fs";
@@ -15,7 +16,6 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { random } from "../fuzz/gen.mjs";
-import { compile } from "../fuzz/oracle.mjs";
 
 const { values } = parseArgs({ options: {
 	only: { type: "string", default: "" },
@@ -80,6 +80,15 @@ const times = (n, line) => Array.from({ length: n }, (_, i) => line(i)).join("\n
 const uses = (n, name = "v") => times(n, i => `f(${name}${i});`);
 /** `n` variables that all are in use at the same time. */
 const live = n => `${times(n, i => `const v${i} = f(${i});`)}\n${uses(n)}`;
+
+/** `n` variables, the first half in the file and the rest in a function around `inner`, which is how one can use them all. */
+const around = (n, inner, line = i => `const v${i} = f(${i});`) => {
+	const half = n >> 1;
+	return `${times(half, line)}\nfunction outer() {\n${times(n - half, i => line(half + i))}\n${inner}\n}\nf(outer);`;
+};
+/** A function that uses them all, and `more`. */
+const using = (n, more = "") => `f(() => {\n${uses(n)}\n${more}\n});`;
+const fields = "const t = { x: 1 };\n";
 
 const shapes = {
 	"file": live,
@@ -171,8 +180,48 @@ const shapes = {
 	"level 0, used once": n => times(n, i => `const v${i} = f(${i});\nf(v${i});`),
 	"level 0, numbers": n => `${times(n, i => `const v${i} = ${i};`)}\n${uses(n)}`,
 	"level 2, used once": n => times(n, i => `const v${i} = f(${i});\nf(v${i});`),
+	"upvalues": n => around(n, using(n)),
+	"upvalues, each used twice": n => around(n, using(n, uses(n))),
+	"upvalues, by two functions inside": n => around(n, `f(() => {\nf(() => {\n${times(n >> 1, i => `f(v${i});`)}\n});\nf(() => {\n${times(n - (n >> 1), i => `f(v${(n >> 1) + i});`)}\n});\n});`),
+	"upvalues, of a function further in": n => around(n, `f(() => () => {\n${uses(n)}\n});`),
+	"upvalues, written": n => around(n, `f(() => {\n${times(n, i => `v${i} = f();`)}\n});`, i => `let v${i} = f(${i});`),
+	"upvalues, counted up": n => around(n, `f(() => {\n${times(n, i => `v${i} += 1;`)}\n});`, i => `let v${i} = f(${i});`),
+	"upvalues, numbers": n => around(n, using(n), i => `const v${i} = ${i};`),
+	"upvalues, numbers and others": n => around(n, using(n), i => (i % 4 === 0 ? `const v${i} = ${i};` : `const v${i} = f(${i});`)),
+	"upvalues, numbers that are written": n => around(n, `${times(n >> 2, i => `v${i}++;`)}\n${using(n)}`, i => `let v${i} = ${i};`),
+	"upvalues, functions": n => around(n, `f(() => {\n${uses(n)}\n});`, i => `function v${i}() {}`),
+	"upvalues, method": n => around(n, `class C {\nm() {\n${uses(n)}\n}\n}\nf(C);`),
+	"upvalues, method that uses this": n => around(n - 1, `class C {\nx = f();\nm() {\nf(() => {\n${uses(n - 1)}\nf(this.x);\n});\n}\n}\nf(C);`),
+	"upvalues, try": n => around(n, `try {\n${uses(n)}\n} catch (e) {\nf(e);\n}`),
+	"upvalues, async": n => around(n, `f(async () => {\n${uses(n)}\n});`),
+	"upvalues, generator": n => around(n, `f(function* () {\n${uses(n)}\nyield 1;\n});`),
+	// With a parameter, a variable of a loop, an import and `TS`, in a file that declares few more than these.
+	"upvalues, of every kind": n => {
+		const m = n - 4;
+		const half = m >> 1;
+		return `import { sent } from "./sent";\n${times(half, i => `const v${i} = f(${i});`)}\nfunction outer(p: number) {\nfor (const x of list) {\n${times(m - half, i => `const v${half + i} = f(${half + i});`)}\nf(async () => {\n${uses(m)}\nf(sent, p, x);\nawait Promise.resolve(1);\n});\n}\n}\nf(outer);`;
+	},
+	"upvalues, never used by a branch": n => around(n, `f(() => {\nif (false) {\n${uses(n)}\n}\n});`),
+	"upvalues, after a return": n => around(n, `f(() => {\nif (f() > 1) return 1;\nelse return 2;\n${uses(n)}\n});`),
+	"upvalues, behind what is known": n => around(n, `const no = false;\nf(() => {\n${times(n, i => `f(no && v${i}, no ? v${i} : 1);\nif (v${i} && no) f();`)}\n});`),
+	"upvalues, a side that is never worked out": n => `const no = false;\nconst d = f();\n${around(n, `f(() => {\n${uses(n)}\nf(no ? d : f(), !no ? f() : d, \`a\${no ? d : 1}\`);\n});`)}`,
+	"upvalues, behind an and": n => `const no = false;\nconst d = f();\n${around(n, `f(() => {\n${uses(n)}\nif (f() > 1 && no) {\nf(d);\n}\nif (f() > 1 && no) {\nf(d);\n} else {\nf();\n}\nif (d && no) f(d);\n});`)}`,
+	"upvalues, behind an and in a while": n => `const no = false;\nconst d = f();\n${around(n, `f(() => {\n${uses(n)}\nwhile (f() > 1 && no) {\nf(d);\n}\n});`)}`,
+	"behind an and": n => `const no = false;\nif (f() > 1 && no) {\n${live(n)}\n}\nf();`,
+	"upvalues, fields of a table":n => around(n, using(n), i => `const v${i} = { x: ${i} };`),
+	"upvalues, what a table that is a constant says": n => fields + around(n, `f(() => {\n${times(n, i => `f(v${i});`)}\n});`, i => `const v${i} = t.x;`),
+	"upvalues, a function that is called": n => around(n - 1, `function h() {\nreturn 1;\n}\n${using(n - 1, "h();")}`),
+	"upvalues, level 0": n => around(n, using(n)),
+	"upvalues, level 0, numbers": n => around(n, using(n), i => `const v${i} = ${i};`),
+	"upvalues, level 2": n => around(n, using(n)),
+	"upvalues, level 2, numbers": n => around(n, using(n), i => `const v${i} = ${i};`),
+	"upvalues, level 2, what builtins make": n => around(n, using(n), i => (i % 2 ? `const v${i} = math.abs(${i});` : `const v${i} = math.pi;`)),
+	"upvalues, level 2, a function that is called": n => around(n - 1, `function h() {\nreturn 1;\n}\n${using(n - 1, "h();")}`),
 };
-const cases = Object.entries(shapes).map(([name, make]) => ({ name, make: n => `${/^level \d/.test(name) ? `//!optimize ${name[6]}\n` : ""}${HEAD}${make(n)}\nexport {};\n` }));
+const cases = Object.entries(shapes).map(([name, make]) => {
+	const level = /(?:^|, )level (\d)/.exec(name)?.[1];
+	return { name, make: n => `${level ? `//!optimize ${level}\n` : ""}${HEAD}${make(n)}\nexport {};\n` };
+});
 
 // Programs of pieces drawn at random. Each piece declares what its number names, or nothing.
 const PIECES = [
@@ -221,21 +270,23 @@ for (let k = 0; k < +values.random; k++) {
 // ---- The limit in each ----
 
 const chosen = cases.filter(c => c.name.includes(values.only));
-// What roblox-ts made of each size, as it is slow.
+/** What makes the Luau: Bloodmoon, or with --theirs roblox-ts. */
+const maker = values.theirs ? (await import("../fuzz/oracle.mjs")).compile : (await import("../fuzz/bloodmoon.mjs")).each;
+// What was made of each size, so that none is made twice.
 for (const c of chosen) c.made = new Map();
-const LOCALS = /Out of local registers when trying to allocate (\S+): /;
-/** Asks for the size `n` of each `[case, n]`, by roblox-ts and Luau. */
+const LOCALS = /Out of (?:local|upvalue) registers when trying to allocate (\S+): /;
+/** Asks for the size `n` of each `[case, n]`, by the compiler and then by Luau. */
 function ask(list) {
 	const out = [];
 	for (let i = 0; i < list.length; i += 100) {
 		const part = list.slice(i, i + 100);
 		const fresh = part.filter(([c, n]) => !c.made.has(n));
-		if (fresh.length > 0) compile(fresh.map(([c, n]) => c.make(n)), { modules }).forEach((m, k) => fresh[k][0].made.set(fresh[k][1], m));
+		if (fresh.length > 0) maker(fresh.map(([c, n]) => c.make(n)), { modules, anyway: true }).forEach((m, k) => fresh[k][0].made.set(fresh[k][1], m));
 		const made = part.map(([c, n]) => c.made.get(n));
 		const bad = made.findIndex(m => m.code === undefined);
 		if (bad >= 0) throw new Error(`${part[bad][0].name}, ${part[bad][1]}: ${made[bad].crash ?? made[bad].problems.map(p => p.text).join("; ")}`);
 		const said = refusals(made.map(m => m.code));
-		out.push(...said.map((why, k) => ({ why, code: made[k].code })));
+		out.push(...said.map((why, k) => ({ why, refused: made[k].refused })));
 	}
 	return out;
 }
@@ -270,12 +321,11 @@ if (values.theirs) {
 	chosen.forEach((c, i) => console.log(`${c.name}: ${first[i]}${told(c) === first[i] ? "" : `, in lune ${told(c)}`}`));
 	process.exit(0);
 }
-const theirs = ask(sizes);
+const judged = ask(sizes);
 /** Where a program is let through that Luau has no place for, and why: what may be a constant is not counted. */
 const LET_THROUGH = {
 	"what a table is or": "`t and 1` is a constant unless something gets `t` whole, which it does here, and `places.blood` does not look at that",
 };
-const { each } = await import("../fuzz/bloodmoon.mjs");
 let wrong = 0;
 const say = text => {
 	console.log(text);
@@ -284,25 +334,23 @@ const say = text => {
 let refused = 0;
 let others = 0;
 let through = 0;
-for (let i = 0; i < sizes.length; i += 100) {
-	const ours = each(sizes.slice(i, i + 100).map(([c, n]) => c.make(n)), { modules });
-	ours.forEach((y, k) => {
-		const [c, n] = sizes[i + k];
-		const { why, code } = theirs[i + k];
-		const at = `${c.name}, ${n}`;
-		const name = LOCALS.exec(why)?.[1];
-		if (y.crash) return say(`${at}: ${y.crash}`);
-		const said = /Luau allows 200 local variables at once in a (?:function|file), and (?:`([^`]+)` is|this needs) one more/.exec(y.refused ?? "");
-		if (y.refused !== undefined && !said) return say(`${at}: Bloodmoon refuses it for something else: ${y.refused}`);
-		if (why !== "" && name === undefined) {
-			others++;
-			return said ? undefined : console.log(`${at}: another limit: ${why}`);
-		}
-		if (!said) return name === undefined ? (y.code === code ? undefined : say(`${at}: other Luau`)) : LET_THROUGH[c.name] ? (through++, undefined) : say(`${at}: Luau has no place for ${name}, and Bloodmoon does not say so`);
-		refused++;
-		if (name === undefined) return say(`${at}: Luau takes it, and Bloodmoon does not: ${y.refused}`);
-		if (said[1] !== undefined ? said[1] !== name : !name.startsWith("_")) say(`${at}: Luau has no place for ${name}, Bloodmoon for ${said[1] ?? "one of its own"}`);
-	});
-}
+judged.forEach(({ why, refused: text }, k) => {
+	const [c, n] = sizes[k];
+	const at = `${c.name}, ${n}`;
+	const name = LOCALS.exec(why)?.[1];
+	const said =
+		/Luau allows 200 local variables at once in a (?:function|file), and (?:`([^`]+)` is|this needs) one more/.exec(text ?? "") ??
+		/Luau lets a function use 200 variables of the functions around it, and (?:`([^`]+)` is one too many for the function|the function) on line \d+/.exec(text ?? "");
+	if (text !== undefined && !said) return say(`${at}: Bloodmoon refuses it for something else: ${text}`);
+	if (why !== "" && name === undefined) {
+		others++;
+		return said ? undefined : console.log(`${at}: another limit: ${why}`);
+	}
+	if (!said) return name === undefined ? undefined : LET_THROUGH[c.name] ? (through++, undefined) : say(`${at}: Luau has no place for ${name}, and Bloodmoon does not say so`);
+	refused++;
+	if (name === undefined) return say(`${at}: Luau takes it, and Bloodmoon does not: ${text}`);
+	// What is `this` in TypeScript is `self` in Luau.
+	if (said[1] !== undefined ? said[1] !== (name === "self" ? "this" : name) : !name.startsWith("_") && name !== "TS") say(`${at}: Luau has no place for ${name}, Bloodmoon for ${said[1] ?? "one of its own"}`);
+});
 console.log(`${sizes.length} programs of ${chosen.length} shapes: ${refused} refused by both, ${others} beyond another limit of Luau's, ${through} let through as we know, ${wrong} wrong`);
 process.exitCode = wrong > 0 ? 1 : 0;
