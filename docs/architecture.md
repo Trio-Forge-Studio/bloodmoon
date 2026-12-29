@@ -58,6 +58,7 @@ also what its functions are called by: `check.`, `lower.`.
 | `packages/lint/` | `bloodmoon lint`; see `docs/lint.md`. `src/rules/` has the code of each rule, and `src/` what they share, the groups, the settings and the command |
 | `packages/testing/` | `bloodmoon test` and `bloodmoon trace`. `docs/testing.md` and `docs/traces.md` are their designs, `packages/testing/README.md` says how the parts meet |
 | `packages/tree/` | `bloodmoon tree`: the types of the instances in a game, from its Rojo project. `docs/rojo.md` says what is in the file. `keep.blood` keeps the file up to date beside `serve` |
+| `packages/start/` | `bloodmoon init`: the files of a new game. Those of the tutorial, `tests/fixtures/projects/moon/project/`, are the same, which a test holds |
 | `packages/editor/` | `bloodmoon lsp`, the language server; see `docs/editor.md` |
 | `packages/docs/` | `bloodmoon docs`: the pages of `apps/site/`, which `copy.mjs` writes to `src/pages.blood`, what finds things in them, and the reader for a terminal |
 
