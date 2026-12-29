@@ -58,6 +58,7 @@ also what its functions are called by: `check.`, `lower.`.
 | `packages/lint/` | `bloodmoon lint`; see `docs/lint.md`. `src/rules/` has the code of each rule, and `src/` what they share, the groups, the settings and the command |
 | `packages/testing/` | `bloodmoon test` and `bloodmoon trace`. `docs/testing.md` and `docs/traces.md` are their designs, `packages/testing/README.md` says how the parts meet |
 | `packages/tree/` | `bloodmoon tree`: the types of the instances in a game, from its Rojo project. `docs/rojo.md` says what is in the file. `keep.blood` keeps the file up to date beside `serve` |
+| `packages/start/` | `bloodmoon init`: the files of a new game. Those of the tutorial, `tests/fixtures/projects/moon/project/`, are the same, which a test holds |
 | `packages/editor/` | `bloodmoon lsp`, the language server; see `docs/editor.md` |
 | `packages/docs/` | `bloodmoon docs`: the pages of `apps/site/`, which `copy.mjs` writes to `src/pages.blood`, what finds things in them, and the reader for a terminal |
 
@@ -128,6 +129,11 @@ the files that a game gets, which GitHub does for every entry of the queue.
   module keeps while the game runs; a game gets it with a function that has the word `state`. A function is handed on only right before `,`
   or `)`, as in `task.spawn(deliver, value)`, since that is how the cut sees it; `return deliver` and `{ deliver }` it would miss. A parameter
   or a local of the same name is not taken for the function. Tests hold the modules to all of this.
+
+- `lower/kit_networking.blood` writes the messages of `bloodmoon/networking`. It gives each the name of its file and constant, and notes it in
+  `Done.takes` beside the functions, as `networking/init.shared/net.shoot=1a2b3c4d`, with a code of its types. So the notes of the whole game are
+  there at the end of every build, and `packages/library/src/messages.blood` makes the function `messages()` of the library's file from them: the sorted names, whose
+  places are the numbers on the wire, and one code of all.
 
 A project that imports nothing of it pays for one question to the file system: whether `include/bloodmoon` is there.
 

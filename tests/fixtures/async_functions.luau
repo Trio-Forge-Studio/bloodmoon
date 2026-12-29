@@ -20,11 +20,10 @@ again = TS.async(function(n)
 	end
 end)
 do
-	local early
-	early()
-	early = TS.async(function()
+	local early = TS.async(function()
 		TS.await(get(1))
 	end)
+	early()
 end
 -- Expressions.
 local arrow = TS.async(function(x)
