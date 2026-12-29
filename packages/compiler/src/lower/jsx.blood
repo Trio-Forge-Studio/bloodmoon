@@ -3,8 +3,8 @@ namespace lower
 /// `React.createElement`, from the dotted name `path`, which begins with the variable `sym`.
 priv fn Lower.entity(mut l: Lower, id: u32, path: str, sym: u32) -> luau.Expr {
     let parts = path.split(".")
-    if !luau.is_name(parts[0]) { l.refuse(id, rbxts.NO_INVALID_IDENTIFIER) }
-    if is_taken(parts[0]) { l.refuse(id, rbxts.NO_RESERVED_IDENTIFIER) }
+    if !luau.is_name(parts[0]) { l.refuse(id, rbxts.invalid_name(parts[0])) }
+    if is_taken(parts[0]) { l.refuse(id, rbxts.reserved_name(parts[0])) }
     let out = luau.name(l.apart.lookup(sym) ?? parts[0].clone())
     for i in 1..parts.len() { out = luau.prop(move out, parts[i]) }
     out
@@ -13,6 +13,7 @@ priv fn Lower.entity(mut l: Lower, id: u32, path: str, sym: u32) -> luau.Expr {
 /// `React.createElement(tag, attributes, ...children)`.
 pub fn Lower.jsx(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     let file = a.file_of(id)
+    if l.has_own_elements(a, file) { return l.element(a, mut out, id) }
     let names = l.c.b.jsx.lookup(id) ?? check.JsxNames {}
     let factory = l.entity(id, a.files[file].jsx_factory, names.root)
     let items: Vec<Operand> = []
@@ -175,8 +176,7 @@ priv fn Lower.jsx_attrs(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, at
         match a.nodes[attrs[i]].data {
             .JsxAttr { name, value } => {
                 let before: Vec<luau.Stmt> = []
-                let held: luau.Expr = .True
-                if value is .Some(v) { held = if a.nodes[v].data is .Str(raw) { l.jsx_string(v, decoded(syntax.cooked(raw)), a.text(v).byte(0)) } else { l.expr(a, mut before, v) } }
+                let held = l.jsx_given(a, mut before, value)
                 if before.len() > 0 {
                     if i > 0 { let _ = l.keep_attrs(mut out, fields, mut kept) }
                     out.append_move(move before)
@@ -189,7 +189,7 @@ priv fn Lower.jsx_attrs(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, at
             }
             .Spread(expr) => {
                 let ty = l.type_of(a, expr)
-                if l.macro_only(ty) { l.refuse(attrs[i], rbxts.NO_MACRO_OBJECT_SPREAD) }
+                l.refuse_macro_spread(a, attrs[i], ty)
                 let whole = l.is_object(ty) && !l.may_be_no_table(ty)
                 if i == 0 && whole {
                     let clone = luau.lib_call("table", "clone", [l.expr(a, mut out, expr)])
@@ -220,6 +220,12 @@ priv fn Lower.jsx_attrs(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, at
     kept ?? .Table(move fields)
 }
 
+/// What an attribute has after its `=`: `true` without one.
+pub fn Lower.jsx_given(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, value: Option<u32>) -> luau.Expr {
+    let .Some(v) = value else { return .True }
+    if a.nodes[v].data is .Str(raw) { l.jsx_string(v, decoded(syntax.cooked(raw)), a.text(v).byte(0)) } else { l.expr(a, mut out, v) }
+}
+
 /// The attributes' variable, holding `fields` when it is new.
 priv fn Lower.keep_attrs(mut l: Lower, mut out: Vec<luau.Stmt>, fields: Vec<luau.Field>, mut kept: Option<luau.Expr>) -> luau.Expr {
     if kept is .Some(table) { return table.clone() }
@@ -248,29 +254,8 @@ pub fn Lower.is_plain_object(l: Lower, ty: u32) -> bool {
     l.c.t.kinds[ty] is .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Space { .. } | .ClassOf { .. }
 }
 
-/// Library types roblox-ts refuses to spread: their members exist only as macros.
-const NO_SPREAD: [str; 9] = ["ReadonlyArray", "Array", "ReadonlyMap", "WeakMap", "Map", "ReadonlySet", "WeakSet", "Set", "String"]
-
-/// Whether `ty`, or the first member of it that is named, is one of the `NO_SPREAD` types.
-pub fn Lower.macro_only(l: Lower, ty: u32) -> bool {
-    let parts: Vec<u32> = if l.c.t.kinds[ty] is .Inter(items) { items.clone() } else { l.c.t.parts(ty) }
-    for part in parts {
-        match l.c.t.kinds[part] {
-            .Ref { sym, name, .. } => {
-                for m in NO_SPREAD {
-                    if m == name { return l.c.b.syms[sym].lib }
-                }
-                return false
-            }
-            .Object(_) => { return false }
-            _ => {}
-        }
-    }
-    false
-}
-
 /// The children that are passed on: not blank text, nor empty braces.
-priv fn Lower.jsx_children(mut l: Lower, a: syntax.Ast, children: Vec<u32>) -> Vec<u32> {
+pub fn Lower.jsx_children(mut l: Lower, a: syntax.Ast, children: Vec<u32>) -> Vec<u32> {
     let real: Vec<u32> = []
     for c in children {
         if !(a.nodes[c].data is .JsxText { blank: true, .. }) { real.push(c) }

@@ -5,10 +5,21 @@
 -- `make(host)` needs of the host:
 --   is_module(value): boolean      whether `require` can take it
 --   replaced(module): any?         what stands in the place of the module, if something does
---   load(module): (module) -> ...  its code, ready to be called
+--   load(module): (module, require) -> ...  its code, ready to be called; begins with what `opening` gives
 --   failure_of(thrown): Failure    runs where it was thrown
 --   spec                           the module of the spec, from where `jest.mock("./x")` looks
 --   env.game, task                 the world's
+
+-- What stands before the code of a module, on its first line. A path, as `./x`, begins at the module that requires it, so
+-- one with a path in it has a `require` of its own. The others go without, as Luau allows 200 locals.
+local function opening(text: string): string
+	local has_path = string.find(text, "[\"'`]%.%.?/")
+		or string.find(text, "[\"'`]%.%.[\"'`]")
+		or string.find(text, "[\"'`]@self")
+		or string.find(text, "[\"'`]@game")
+	return if has_path then "local script, require = ...; " else "local script = ...; "
+end
+
 type Entry = { state: "loading" | "loaded" | "failed", value: any, by: thread, waiting: { thread } }
 
 local function make(host: any)
@@ -18,13 +29,14 @@ local function make(host: any)
 	-- What the factories have given.
 	local mocked: { [any]: { value: any } } = {}
 	local is_isolated = false
+	local require_from: (from: any) -> (any) -> any
 
 	local function run(module: any): any
 		local replaced = host.replaced(module)
 		if replaced ~= nil then
 			return replaced
 		end
-		local answers = table.pack(host.load(module)(module))
+		local answers = table.pack(host.load(module)(module, require_from(module)))
 		if answers.n ~= 1 then
 			error(`{module:GetFullName()}: Module code did not return exactly one value`, 0)
 		end
@@ -56,10 +68,7 @@ local function make(host: any)
 		return entry.value
 	end
 
-	local function require_module(module: any): any
-		if not host.is_module(module) then
-			error("Attempted to call require with invalid argument(s).", 2)
-		end
+	local function mocked_or_actual(module: any): any
 		local factory = factories[module]
 		if not factory then
 			return actual(module)
@@ -67,7 +76,10 @@ local function make(host: any)
 		local known = mocked[module]
 		if not known then
 			if factory == true then
-				error(`jest.mock of {module:GetFullName()} needs a function that gives the mock: Jest on Roblox does not make one itself`, 0)
+				error(
+					`jest.mock of {module:GetFullName()} needs a function that gives the mock: Jest on Roblox does not make one itself`,
+					0
+				)
 			end
 			known = { value = factory() }
 			mocked[module] = known
@@ -75,7 +87,60 @@ local function make(host: any)
 		return known.value
 	end
 
-	-- A path starts at the spec, as those of `require` do: `./x` is beside it.
+	-- What a path leads to, or nil with the part that is not there. `./x` is beside the module it starts from.
+	local function follow(path: string, from: any): (any, string?)
+		local at = from
+		for i, part in string.split(path, "/") do
+			if i == 1 and part == "@game" then
+				at = host.env.game
+			elseif i == 1 and part == "." then
+				at = at.Parent
+			elseif i == 1 and part == ".." then
+				at = at.Parent and at.Parent.Parent
+			elseif part == ".." then
+				at = at.Parent
+			elseif part ~= "" and part ~= "." and not (i == 1 and part == "@self") then
+				at = at:FindFirstChild(part)
+			end
+			if not at then
+				return nil, part
+			end
+		end
+		return at
+	end
+
+	local function require_module(module: any): any
+		if type(module) == "string" then
+			error('a path only works in `require` when the file has one written out, as "./module"', 2)
+		elseif not host.is_module(module) then
+			error("Attempted to call require with invalid argument(s).", 2)
+		end
+		return mocked_or_actual(module)
+	end
+
+	-- The `require` of a module that has paths in it.
+	function require_from(from: any): (any) -> any
+		return function(module: any): any
+			if type(module) == "string" then
+				local first = string.split(module, "/")[1]
+				if first ~= "." and first ~= ".." and first ~= "@self" and first ~= "@game" then
+					error(`cannot require "{module}": a path begins with "./", "../", "@self/" or "@game/"`, 2)
+				end
+				local found, part = follow(module, from)
+				if not found then
+					error(`cannot require "{module}": there is no "{part}", seen from {from:GetFullName()}`, 2)
+				elseif not host.is_module(found) then
+					error(`cannot require "{module}": {found:GetFullName()} is not a ModuleScript`, 2)
+				end
+				module = found
+			elseif not host.is_module(module) then
+				error("Attempted to call require with invalid argument(s).", 2)
+			end
+			return mocked_or_actual(module)
+		end
+	end
+
+	-- A path starts at the spec, as if `require` had it there.
 	local function module_at(path: any, called: string): any
 		if type(path) ~= "string" then
 			if not host.is_module(path) then
@@ -83,22 +148,9 @@ local function make(host: any)
 			end
 			return path
 		end
-		local at = host.spec
-		for i, part in string.split(path, "/") do
-			if i == 1 and part == "@game" then
-				at = host.env.game
-			elseif i == 1 and part == "." then
-				at = at.Parent
-			elseif i == 1 and part == ".." then
-				at = at.Parent.Parent
-			elseif part == ".." then
-				at = at.Parent
-			elseif part ~= "" and not (i == 1 and part == "@self") then
-				at = at:FindFirstChild(part)
-			end
-			if not at then
-				error(`jest.{called}: there is no "{part}" of "{path}", seen from {host.spec:GetFullName()}`, 0)
-			end
+		local at, part = follow(path, host.spec)
+		if not at then
+			error(`jest.{called}: there is no "{part}" of "{path}", seen from {host.spec:GetFullName()}`, 0)
 		end
 		return at
 	end
@@ -152,4 +204,4 @@ local function make(host: any)
 	return { require = require_module, jest = jest }
 end
 
-return { make = make }
+return { make = make, opening = opening }

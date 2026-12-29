@@ -24,6 +24,13 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
 - `FireServer` and `InvokeServer` come from a player, as in a game: the first in `Players`, or `Player1`, who then joins.
   `Players.LocalPlayer` stays `nil`. In Studio, a place that is not playing has no player to give.
 
+- A spec runs as the server, as a player or as both, by its place in the game or by `// @test-side` (`packages/rojo/src/paths/sides.blood`).
+  Both is a state that no running game has: shared code finds data stores and `RenderStepped` in one spec.
+- Remotes go both ways for a spec of one side too, as its test plays the other: `FireServer` does not raise on the server.
+- A player finds `ServerStorage` and `ServerScriptService` empty, as in a game, but for the one that the spec itself stands in.
+  Then it sees all that is in there, or it could not be loaded.
+- A spec of one side sees `IsStudio()` and `IsRunning()` true, as in Play mode. As both, `IsRunning()` is false.
+
 ## Fails here, can pass on Roblox
 
 - An error in a thread that nobody waits for (`task.spawn`, a connection to a signal) fails the test that runs at that
@@ -32,9 +39,23 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
   What a place that is open in Studio and not playing does with it was never asked. `FireClient` and `FireAllClients` reach nobody there, and a line says so.
 - A TestEZ test that gives a promise, as an `async` function does, is waited for, and fails when the promise is rejected.
   TestEZ does not look at it, and the test passes before it has ended.
+- An error in a hook of `@rbxts/lunit` fails the test. lunit only warns.
 - A test that nothing can wake any more fails at once, with what it waits for, instead of after its timeout.
 - A TestEZ test may take 300 seconds of the test's time. TestEZ has no limit.
 - A spec that declares no tests at all is an error, when it is not a TestEZ spec.
+
+## Other for `@rbxts/lunit`
+
+- The tests of a class run in the order of `@Order`, then in that of the file. lunit leaves open which of two comes first.
+- `@Tag("Lune")` runs, as this is not Roblox. In Studio it is skipped, as lunit does it. `@Tag("Roblox")` and `@Tag("Studio")` run in both.
+- `@Only` counts within its file.
+- A test may take 300 seconds of its time. lunit has no limit.
+- `@Retry` and `@Repeat` raise, and so does a class behind `export default`.
+
+## Paths in `require`
+
+`require("./x")`, `"../x"`, `"@self/x"` and `"@game/x"` begin where Roblox's documentation says. A path that is put together
+from parts only works in a file that has one such path written out. What is wrong with a path is said in our own words.
 
 ## The same on both, and surprising
 
@@ -58,7 +79,8 @@ on Roblox. Its test fails with the line, and the others go on.
 ## In Roblox Studio
 
 - Time is real, and so is physics: on a busy computer it can lag behind. Wait for what should happen, not for a number of seconds.
-- `RunService:IsClient()` is false: a spec runs on the server, also in Play mode.
+- `RunService:IsClient()` is false: a spec runs on the server, also in Play mode, and also one that is a player's here. The
+  command says so for each.
 - A test that nothing can wake any more fails at its timeout, as nobody can know it before.
 - Modules run through `loadstring`, so `--!native` has no effect.
 - The place is what `bloodmoon pack` makes of the project: a property that only `serve` sets, such as the `CameraOffset` of a `Humanoid`, is not set. One that

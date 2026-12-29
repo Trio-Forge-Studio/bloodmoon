@@ -16,6 +16,7 @@ local ALWAYS = {
 	"StarterPlayer",
 	"Teams",
 	"SoundService",
+	"CoreGui",
 }
 
 -- Services whose name is not that of their class.
@@ -41,7 +42,7 @@ export type Node = {
 	properties: { [string]: any }?,
 }
 
--- parts: classes, instances
+-- parts: classes, instances, is_empty(class): whether this side sees nothing of what the tree has in that service
 return function(parts: any)
 	local classes, instances = parts.classes, parts.instances
 	local datamodel = {}
@@ -160,7 +161,9 @@ return function(parts: any)
 			if is_service(child.class) then
 				local service = get_service(child.class)
 				instances.set_node(service, child)
-				instances.adopt(service, child.children or {})
+				if not parts.is_empty(child.class) then
+					instances.adopt(service, child.children or {})
+				end
 			else
 				table.insert(others, child)
 			end

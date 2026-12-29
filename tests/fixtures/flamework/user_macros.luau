@@ -71,8 +71,13 @@ do
 		super.constructor(self, "after")
 	end
 end
+-- @metadata macro
+local function Named(id)
+	return function(target)
+		return print(target, id)
+	end
+end
 -- A class with a macro for a decorator is one itself.
-local Named
 local Listed
 do
 	Listed = setmetatable({}, {
@@ -89,12 +94,6 @@ do
 		self.id = id
 	end
 	Listed = Named("$p:string")(Listed) or Listed
-end
--- @metadata macro
-function Named(id)
-	return function(target)
-		return print(target, id)
-	end
 end
 local Tools
 do

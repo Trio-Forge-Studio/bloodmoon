@@ -5,12 +5,15 @@
 --
 -- The job: { tree = the file with the instances of the game, as `packages/testing/src/tree.blood` writes it, specs = { Luau files },
 -- name = text a test's name must have?, seconds = how long a test may take?, pause = how many real seconds may pass
--- without a wait?, coverage = { the Luau files whose lines are counted }? }. For each spec it tells lines of JSON: one per
+-- without a wait?, sides = { [a Luau file] = { side = "server" or "client", service = where its file is in the game, is_asked =
+-- whether its first lines say so } } for the specs that do not run as both, coverage = { the Luau files whose lines are counted }? }. For each spec it tells lines of JSON: one per
 -- test, then one for the file. At the end comes one for each file of `coverage`, with how often its lines ran. The Luau of
 -- the program under test is only loaded here, never changed.
 local failure = require("./failure")
 local json = require("./roblox/json")
 local make_world = require("./roblox")
+local missing = require("./roblox/missing")
+local opening = require("./modules").opening
 local spec = require("./spec")
 local machine = host
 
@@ -27,7 +30,7 @@ local LANGUAGE: { [string]: any } = {
 	-- Frozen, as in Roblox: what one spec changes would still be so in the next.
 	bit32 = table.freeze(table.clone(bit32)), buffer = table.freeze(table.clone(buffer)),
 	math = table.freeze(table.clone(math)), string = table.freeze(table.clone(string)),
-	table = table.freeze(table.clone(table)), utf8 = table.freeze(table.clone(utf8)),
+	table = table.freeze(table.clone(table)),
 }
 -- Roblox's own part of `debug` is for its profiler, where nothing is to be seen here.
 do
@@ -36,6 +39,14 @@ do
 		library[name] = function() end
 	end
 	LANGUAGE.debug = table.freeze(library)
+	-- These need the tables of Unicode, which Luau does not have.
+	library = table.clone(utf8)
+	for _, name in { "graphemes", "nfcnormalize", "nfdnormalize" } do
+		library[name] = function()
+			missing.raise(`utf8.{name}`, nil, 2)
+		end
+	end
+	LANGUAGE.utf8 = table.freeze(library)
 end
 
 -- Read when a spec first asks for it, and once. `false` is none.
@@ -75,12 +86,22 @@ end
 -- What the spec that runs has loaded of them: Luau keeps the counts with the function.
 local counted: { { run: any, source: Source } } = {}
 
+-- Why a spec runs as one side, and what to do when it should not.
+local function note_of(given: any): string
+	local who = if given.side == "client" then "a player" else "the server"
+	return if given.is_asked
+		then `This spec runs as {who}, as \`// @test-side {given.side}\` in its first lines asks. For a test of both sides, write \`both\` there.`
+		else `This spec runs as {who}, as its file ends up in {given.service}. If it tests both sides, write \`// @test-side both\` in its first line.`
+end
+
 local function place_of(path: string): spec.Place
 	local output: { any } = {}
+	local given = job.sides and job.sides[path]
 	local world = make_world({
-		-- As a place that is open in Studio and does not play, which is where most specs run: both sides at once.
-		is_server = true,
-		is_client = true,
+		-- Both sides at once is as a place that is open in Studio and does not play.
+		is_server = not given or given.side == "server",
+		is_client = not given or given.side == "client",
+		spec = given and { note = note_of(given), stands_in = given.service },
 		now = os.time,
 		print = function(kind: string, text: string)
 			table.insert(output, { kind = kind, text = text })
@@ -167,7 +188,7 @@ local function place_of(path: string): spec.Place
 				error(`cannot read {if type(source) == "string" then source else tree.code}`, 0)
 			end
 			-- On the first line, so that every line keeps its number.
-			compiled[source] = compiled[source] or machine.compile("local script = ...; " .. text, counts[source] ~= nil)
+			compiled[source] = compiled[source] or machine.compile(opening(text) .. text, counts[source] ~= nil)
 			local run, why = machine.load(compiled[source], "=" .. name, env)
 			if not run then
 				failure.raise(why, nil, nil, string.match(why, "^(.-:%d+): ") or `{name}:1`)

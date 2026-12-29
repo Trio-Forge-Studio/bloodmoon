@@ -7,10 +7,14 @@ priv struct Printer {
 }
 
 /// Prints a file as roblox-ts would.
-pub fn print(body: Vec<Stmt>) -> str {
+pub fn print(body: Vec<Stmt>) -> str { print_counted(body).0 }
+
+/// As [[print]], with [[Names.declared]] of the file.
+pub fn print_counted(body: Vec<Stmt>) -> (str, u64) {
     let p = Printer { out: "", depth: 0, names: solve(body) }
     p.stmts(body)
-    p.out
+    let declared = p.names.declared
+    (move p.out, declared)
 }
 
 priv fn Printer.indent(mut p: Printer) {
@@ -297,6 +301,14 @@ priv fn Printer.operand(mut p: Printer, e: Expr, outer: u64, is_right: bool) {
     }
 }
 
+/// What `.`, `[]` or `()` follows. Luau reads those after a name and after a bracket, and not after `nil`, `1` or `"a"`.
+priv fn Printer.base(mut p: Printer, e: Expr) {
+    let bare = literal(e)
+    if bare { p.out.push("(") }
+    p.expr(e)
+    if bare { p.out.push(")") }
+}
+
 priv fn Printer.expr(mut p: Printer, e: Expr) {
     match e {
         .None => {}
@@ -312,7 +324,7 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
             p.out.push(name)
         }
         .Prop { base, name, .. } => {
-            p.expr(base.view())
+            p.base(base.view())
             if is_name(name) {
                 p.out.push(".")
                 p.out.push(name)
@@ -323,17 +335,17 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
             }
         }
         .Index { base, index, .. } => {
-            p.expr(base.view())
+            p.base(base.view())
             p.key(index.view(), ".")
         }
         .Call { callee, args, .. } => {
-            p.expr(callee.view())
+            p.base(callee.view())
             p.out.push("(")
             p.list(args)
             p.out.push(")")
         }
         .Method { base, name, args, .. } => {
-            p.expr(base.view())
+            p.base(base.view())
             p.out.push(":")
             p.out.push(name)
             p.out.push("(")
@@ -386,10 +398,11 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
                 match part {
                     .Text(text) => p.interp_text(text)
                     .Value(expr) => {
-                        let table = expr is .Array(_) | .Table(_) | .Set(_)
-                        p.out.push(if table { "{(" } else { "{" })
+                        // Luau reads no two braces in a row.
+                        let apart = begins_with_brace(expr)
+                        p.out.push(if apart { "{(" } else { "{" })
                         p.expr(expr)
-                        p.out.push(if table { ")}" } else { "}" })
+                        p.out.push(if apart { ")}" } else { "}" })
                     }
                 }
             }
@@ -459,6 +472,13 @@ priv fn Printer.key(mut p: Printer, key: Expr, dot: str) {
     p.out.push("]")
 }
 
+priv fn literal(e: Expr) -> bool {
+    match e {
+        .Paren { expr, .. } => literal(expr.view())
+        _ => e.is_primitive()
+    }
+}
+
 /// Whether parentheses around `e` would hold nothing but a simple expression.
 priv fn innermost(e: Expr) -> bool {
     match e {
@@ -492,6 +512,15 @@ priv fn Printer.string(mut p: Printer, text: str, quote: u8, in_brackets: bool) 
     // `[[[` would open a different bracket.
     let space = if in_brackets { " " } else { "" }
     p.out.push("$space[$eq[$text]$eq]$space")
+}
+
+/// Whether the first thing in `e` is a table. What is called or indexed has parentheses then.
+priv fn begins_with_brace(e: Expr) -> bool {
+    match e {
+        .Array(_) | .Table(_) | .Set(_) => true
+        .Bin { left, .. } => begins_with_brace(left.view())
+        _ => false
+    }
 }
 
 /// Escapes braces and line breaks. What is escaped already stays, as do the braces of `\u{...}`.
@@ -540,6 +569,13 @@ test "temporaries avoid the names around them" {
         .Local { names: [.Temp { id: 3, name: "" }], values: [] }
     ]
     assert print(body) == "local _v_1 = 1\nlocal _v\ndo\n\tlocal _v_2 = _v_1\nend\nlocal _\n"
+}
+
+test "a value in a text does not begin with a brace" {
+    let made: Expr = .Array([])
+    assert one(.Interp([.Value(made.clone())])) == "return `{({})}`\n"
+    assert one(.Interp([.Value(binary(move made, "~=", .Nil))])) == "return `{({} ~= nil)}`\n"
+    assert one(.Interp([.Value(binary(name("a"), "~=", .Nil))])) == "return `{a ~= nil}`\n"
 }
 
 test "strings choose their quotes" {

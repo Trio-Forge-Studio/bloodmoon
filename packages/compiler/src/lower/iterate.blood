@@ -55,6 +55,7 @@ pub fn Lower.source_of(mut l: Lower, a: syntax.Ast, node: u32) -> Source {
     let ty = l.bound(l.type_of(a, node))
     let order: [Source; 8] = [.Array, .Set, .Map, .Str, .Tuples, .Func, .Generator, .Iterable]
     for source in order {
+        if source == Source.Tuples { l.c.read_given_rows(a, ty) }
         if !l.all_come_from(ty, source) { continue }
         if source == Source.Iterable {
             l.refuse(node, rbxts.NO_ITERABLE_ITERATION)
@@ -149,6 +150,8 @@ priv fn Lower.tuple_ids(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<lu
     let given = l.c.ret_of(a, sigs[0])
     let .Some(held) = l.c.t.row_of(given) else { return .None }
     let .Tuple { items, form } = l.c.t.kinds[held] else { return .None }
+    // Luau has room for 200 variables in a function.
+    if items.len() > 100 { return .None }
     let ids: Vec<luau.Expr> = []
     for i in 0..items.len() {
         if l.c.t.elem(form, i) is .Rest | .Variadic { return .None }
@@ -156,6 +159,33 @@ priv fn Lower.tuple_ids(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<lu
         ids.push(l.temp(if luau.is_name(label) { label } else { "element" }))
     }
     .Some(move ids)
+}
+
+/// The same for what a call gives, when it can be called in one way only. A `for` hands on all that `pairs` gives,
+/// which its `next` needs. Any other function is better called by us: a `for` gives it arguments.
+priv fn Lower.ids_of_call(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<luau.Expr>> {
+    if !is_bare_call(a, expr) { return .None }
+    if l.c.calls_of(a, l.bound(l.type_of(a, expr))).len() != 1 { return .None }
+    l.tuple_ids(a, expr)
+}
+
+/// The same for a loop that puts them into one table: into a variable of its own, or into one of before.
+priv fn Lower.whole_ids(mut l: Lower, a: syntax.Ast, init: u32, expr: u32) -> Option<Vec<luau.Expr>> {
+    if a.nodes[init].data is .Var { .. } { l.tuple_ids(a, expr) } else { l.ids_of_call(a, expr) }
+}
+
+/// Whether `expr` is a call, also behind a cast. Parentheses stay in Luau, and keep only the first of its values.
+priv fn is_bare_call(a: syntax.Ast, expr: u32) -> bool {
+    let at = expr
+    loop {
+        match a.nodes[at].data {
+            .Call { .. } => { return true }
+            .NonNull(inner) => { at = inner }
+            .As { expr: inner, .. } => { at = inner }
+            .Satisfies { expr: inner, .. } => { at = inner }
+            _ => { return false }
+        }
+    }
 }
 
 /// Goes over a function that gives several values at a time, until the first of them is `nil`.
@@ -207,7 +237,7 @@ pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: 
         .Tuples => {
             if l.inline_head(a, mut first, init) is .Some(ids) {
                 names = ids.clone()
-            } else if a.nodes[init].data is .Var { .. } && l.tuple_ids(a, expr) is .Some(ids) {
+            } else if l.whole_ids(a, init, expr) is .Some(ids) {
                 names = ids.clone()
                 l.loop_value(a, mut first, init, .Array(names.clone()))
             } else {
@@ -247,12 +277,17 @@ priv fn Lower.range_args(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<u
 priv fn Lower.range_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, args: Vec<u32>, body: u32) {
     let first: Vec<luau.Stmt> = []
     let id = l.loop_head(a, mut first, init)
-    let ends = l.in_order(a, mut out, args)
+    let ends = l.range_ends(a, mut out, args)
     first.append_move(l.nested(a, body))
+    if ends.len() < 2 {
+        l.report(if args.len() > 0 { a.parent(args[0]) } else { init }, "Bloodmoon does not support `$$range` with this spread yet")
+        return
+    }
     let step: Option<luau.Expr> = .None
     if ends.len() > 2 {
         // `for` fails on a `nil` step, which only something worked out can be.
-        let solid = is_number(ends[2]) || a.nodes[a.skip_down(args[2])].data is .Unary { op: .Minus, .. }
+        let written = args.len() > 2 && args.len() == ends.len() && a.nodes[a.skip_down(args[2])].data is .Unary { op: .Minus, .. }
+        let solid = is_number(ends[2]) || written
         step = .Some(if solid { ends[2].clone() } else { luau.binary(ends[2].clone(), "or", luau.number(1)) })
     }
     out.push(.NumFor { range: Box.new(luau.Range { name: move id, from: ends[0].clone(), to: ends[1].clone(), step: move step }), body: move first })
@@ -281,12 +316,14 @@ pub fn Lower.add_array(mut l: Lower, mut out: Vec<luau.Stmt>, move from: luau.Ex
     if more { out.push(set(length, "+=", move count)) }
 }
 
-/// The loop that adds what `from`, of the kind `source`, gives to the end of `list`.
-pub fn Lower.spread_loop(mut l: Lower, mut out: Vec<luau.Stmt>, source: Source, move from: luau.Expr, list: luau.Expr, length: luau.Expr) -> Option<luau.Stmt> {
+/// The loop that adds what `from`, the value of `expr` and of the kind `source`, gives to the end of `list`.
+pub fn Lower.spread_loop(mut l: Lower, a: syntax.Ast, expr: u32, mut out: Vec<luau.Stmt>, source: Source, move from: luau.Expr, list: luau.Expr, length: luau.Expr) -> Option<luau.Stmt> {
     let body: Vec<luau.Stmt> = []
     let names: Vec<luau.Expr> = []
     let item: luau.Expr = .None
     let of = move from
+    let ids: Option<Vec<luau.Expr>> = .None
+    if source == Source.Tuples { ids = l.ids_of_call(a, expr) }
     match source {
         .Str => {
             names = [l.temp("char")]
@@ -302,11 +339,17 @@ pub fn Lower.spread_loop(mut l: Lower, mut out: Vec<luau.Stmt>, source: Source, 
             item = .Array(names.clone())
         }
         .Tuples => {
-            let next = l.keep(mut out, move of, "iterFunc")
-            let whole = l.temp("results")
-            body = gather(next, whole)
-            body.append_move(append(list, length, whole))
-            return .Some(.While { cond: .True, body: move body })
+            if ids is .Some(found) {
+                // Only a `for` hands on what else `pairs` gives, which its `next` needs.
+                names = found.clone()
+                item = .Array(found.clone())
+            } else {
+                let next = l.keep(mut out, move of, "iterFunc")
+                let whole = l.temp("results")
+                body = gather(next, whole)
+                body.append_move(append(list, length, whole))
+                return .Some(.While { cond: .True, body: move body })
+            }
         }
         .Func => {
             names = [l.temp("result")]
@@ -363,7 +406,7 @@ pub fn Lower.array(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
             l.add_array(mut out, move from, target, length, since, i + 1 < items.len())
             continue
         }
-        let copies = l.spread_loop(mut out, source, move from, target, length)
+        let copies = l.spread_loop(a, expr, mut out, source, move from, target, length)
         if since > 0 { out.push(set(length, "+=", luau.number(since))) }
         since = 0
         if copies is .Some(code) { out.push(code.clone()) }
@@ -380,6 +423,6 @@ pub fn Lower.spread_arg(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, no
     if source == Source.Array || source == Source.Unknown { return luau.call(luau.name("unpack"), [move from]) }
     let list = l.keep(mut out, .Array([]), "array")
     let length = l.keep(mut out, luau.number(0), "length")
-    if l.spread_loop(mut out, source, move from, list, length) is .Some(code) { out.push(code.clone()) }
+    if l.spread_loop(a, node, mut out, source, move from, list, length) is .Some(code) { out.push(code.clone()) }
     luau.call(luau.name("unpack"), [move list])
 }

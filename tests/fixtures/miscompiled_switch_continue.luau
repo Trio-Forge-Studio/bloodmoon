@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- `continue` in a `switch` goes on with the loop around it. In Luau it only leaves the `switch`, and
 -- what stands after the `switch` runs. One line for each shape.
 local said = {}
@@ -87,26 +86,25 @@ for _, n in { 0, 1, 2 } do
 	repeat
 		local _fallthrough = false
 		if n == 0 then
-			local _exitType, _returns = TS.try(function()
-				return TS.TRY_CONTINUE
-			end, nil, function()
-				table.insert(said, "finally")
+			local _success, _left = pcall(function()
+				return true
 			end)
-			if _exitType then
+			table.insert(said, "finally")
+			if not _success then
+				error(_left, 0)
+			elseif _left then
 				_continue = true
 				break
 			end
 			_fallthrough = true
 		end
 		if _fallthrough or n == 1 then
-			local _exitType, _returns = TS.try(function()
+			local _success = pcall(function()
 				if n == 1 then
 					error("thrown", 0)
 				end
-			end, function()
-				return TS.TRY_CONTINUE
 			end)
-			if _exitType then
+			if not _success then
 				_continue = true
 				break
 			end

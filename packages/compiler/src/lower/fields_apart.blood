@@ -1,0 +1,59 @@
+namespace lower
+
+// The values of fields are worked out in the constructor. There its parameters hide what the class sees outside, and so do the
+// variables above `super(…)`. roblox-ts reads those in place of the ones outside.
+
+/// Gives a variable of the constructor `func` another name, when a field of the class `id` names something outside that is called the same.
+pub fn Lower.keep_from_fields(mut l: Lower, a: syntax.Ast, id: u32, func: u32) {
+    let .Class { base, members, .. } = a.nodes[id].data else { return }
+    let .Func { params, body: .Some(body), .. } = a.nodes[func].data else { return }
+    let .Block(stmts) = a.nodes[body].data else { return }
+    let held: Vec<u32> = []
+    for p in params {
+        if a.nodes[p].data is .Param { name, .. } { held.append_move(declared_names(a, name)) }
+    }
+    if base is .Some(_) { held.append_move(l.seen_after_super(a, stmts)) }
+    for name in held {
+        let .Ident(text) = a.nodes[name].data else { continue }
+        let sym = l.c.b.of[name]
+        if sym == check.NO_SYM || l.apart.contains(sym) { continue }
+        for m in members {
+            let .CField { key, init: .Some(value), mods, .. } = a.nodes[m].data else { continue }
+            if mods.is_static || !(l.names_outer(a, m, value, text) || (a.nodes[key].data is .Computed(_) && l.names_outer(a, m, key, text))) { continue }
+            l.apart.insert(sym, l.free_name(a, id, text))
+            break
+        }
+    }
+}
+
+/// What the statements `stmts` of a constructor declare that Luau sees where `super(…)` has run.
+priv fn Lower.seen_after_super(l: Lower, a: syntax.Ast, stmts: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let cut: u64 = 0
+    for i in 0..stmts.len() {
+        if cut == 0 && is_super_call(a, stmts[i]) { cut = i + 1 }
+    }
+    let above = stmts.slice(0, cut)
+    for i in 0..stmts.len() {
+        for name in names_of(a, stmts[i]) {
+            // One from below is declared above when a function there reads it.
+            if i < cut || above.any({ s => l.is_named_under(a, s, l.c.b.of[name]) }) { out.push(name) }
+        }
+    }
+    out
+}
+
+priv fn Lower.is_named_under(l: Lower, a: syntax.Ast, at: u32, sym: u32) -> bool {
+    (a.nodes[at].data is .Ident(_) && l.c.b.of[at] == sym) || a.children(at).any({ kid => l.is_named_under(a, kid, sym) })
+}
+
+/// Whether `at`, in the field `m`, has a variable called `text` that is declared outside of the field.
+priv fn Lower.names_outer(l: Lower, a: syntax.Ast, m: u32, at: u32, text: str) -> bool {
+    if a.nodes[at].data is .Ident(own) {
+        let sym = l.c.b.of[at]
+        if own != text || sym == check.NO_SYM || l.c.b.syms[sym].kind is .Interface | .Alias | .TypeParam { return false }
+        if l.c.b.uses.lookup(at) is .None && l.export_slot(sym) is .Some(_) { return false }
+        return !l.c.b.syms[sym].decls.any({ d => a.within(d, m) })
+    }
+    a.children(at).any { kid => l.names_outer(a, m, kid, text) }
+}

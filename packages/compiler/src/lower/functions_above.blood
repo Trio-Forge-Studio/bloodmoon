@@ -1,0 +1,156 @@
+namespace lower
+
+// JavaScript has every function of a list of statements from its start. In Luau one is there from its line on, as with
+// roblox-ts. So a function that something above its line can use stands right before the first statement that can.
+
+/// What keeps the code in it until its name is used: a function, a class or a constant that is a function.
+priv struct Holder {
+    node: u32
+    sym: u32
+    /// The number of the first statement that can use it. As many as there are statements when none can.
+    first: u64
+    /// Which others can use it once they are used.
+    users: Vec<u64>
+}
+
+/// The statements `ids` of `list` in the order in which Luau can run them. All but some functions stay.
+pub fn Lower.with_functions_first(mut l: Lower, a: syntax.Ast, list: u32, ids: Vec<u32>) -> Vec<u32> {
+    let all: Vec<Holder> = []
+    let own: Vec<u64> = []
+    let is_early = false
+    for i in 0..ids.len() {
+        let .Func { kind: .Decl, name: .Some(name), body: .Some(_), mods, .. } = a.nodes[ids[i]].data else { continue }
+        let sym = l.c.b.of[name]
+        if mods.declared || sym == check.NO_SYM { continue }
+        if i > 0 && l.uses(a, sym, list).any({ r => a.nodes[r].start < a.nodes[ids[i]].start }) { is_early = true }
+        all.push(Holder { node: ids[i], sym, first: ids.len(), users: [] })
+        own.push(i)
+    }
+    if !is_early { return ids.clone() }
+    l.find_first_uses(a, list, ids, mut all)
+    // The functions that move, with the statement each goes before.
+    let moved: Vec<(u32, u64)> = []
+    for n in 0..own.len() {
+        if all[n].first < own[n] { moved.push((all[n].node, all[n].first)) }
+    }
+    if moved.len() == 0 { return ids.clone() }
+    let out: Vec<u32> = Vec.with_capacity(ids.len())
+    let placed: Set<u32> = Set.new()
+    for i in 0..ids.len() {
+        for m in moved {
+            if m.1 == i { l.put_function(a, mut out, mut placed, m.0, i, moved) }
+        }
+        if placed.insert(ids[i]) { out.push(ids[i]) }
+    }
+    for i in 0..out.len() { l.order.insert(out[i], i) }
+    out
+}
+
+/// How many comments of the first of `ids` have to stay at the top of the file when another statement comes first: Luau reads
+/// `--!native` and the like only there.
+pub fn Lower.directives_first(l: Lower, a: syntax.Ast, list: u32, ids: Vec<u32>, ordered: Vec<u32>) -> u64 {
+    if ids.len() == 0 || ordered[0] == ids[0] || !(a.nodes[list].data is .File(_)) { return 0 }
+    let found: u64 = 0
+    let i: u64 = 0
+    for c in syntax.leading_comments(a.files[a.file_of(ids[0])].text, a.nodes[ids[0]].full) {
+        i += 1
+        if !c.block && c.text.starts_with("!") { found = i }
+    }
+    found
+}
+
+/// Whether the statement `id` stands after `other`, of the same list, in the Luau.
+pub fn Lower.stands_after(l: Lower, a: syntax.Ast, id: u32, other: u32) -> bool {
+    if l.order.lookup(id) is .Some(i) && l.order.lookup(other) is .Some(n) { return i > n }
+    a.nodes[id].start > a.nodes[other].start
+}
+
+/// Puts the function `f` into `out`, after those that it uses and that go before the same statement `at`.
+priv fn Lower.put_function(mut l: Lower, a: syntax.Ast, mut out: Vec<u32>, mut placed: Set<u32>, f: u32, at: u64, moved: Vec<(u32, u64)>) {
+    if !placed.insert(f) { return }
+    for m in moved {
+        if m.1 != at || placed.contains(m.0) { continue }
+        let .Func { name: .Some(name), .. } = a.nodes[m.0].data else { continue }
+        if l.uses(a, l.c.b.of[name], f).any({ r => runs_as_value(a, r) }) { l.put_function(a, mut out, mut placed, m.0, at, moved) }
+    }
+    // Its other signatures stand before it.
+    let .Func { name: .Some(own), .. } = a.nodes[f].data else { return }
+    for d in l.c.b.syms[l.c.b.of[own]].decls {
+        if d == f || a.parent(d) != a.parent(f) { continue }
+        if a.nodes[d].data is .Func { body: .None, .. } && placed.insert(d) { out.push(d) }
+    }
+    out.push(f)
+}
+
+/// Finds the first statement that can use each of `all`, and adds what else holds a use of one of them.
+priv fn Lower.find_first_uses(mut l: Lower, a: syntax.Ast, list: u32, ids: Vec<u32>, mut all: Vec<Holder>) {
+    let numbers: Map<u32, u64> = Map.new()
+    for i in 0..ids.len() { numbers.insert(ids[i], i) }
+    let known: Map<u32, u64> = Map.new()
+    for i in 0..all.len() { known.insert(all[i].node, i) }
+    let n: u64 = 0
+    while n < all.len() {
+        for r in l.uses(a, all[n].sym, list) {
+            if !runs_as_value(a, r) { continue }
+            let at = r
+            let holder: Option<(u32, u32)> = .None
+            while a.parent(at) != list && holder is .None {
+                holder = holder_of(a, a.parent(at), at, r)
+                at = a.parent(at)
+            }
+            if holder is .Some(h) {
+                let sym = l.c.b.of[h.1]
+                if h.0 == all[n].node || sym == check.NO_SYM { continue }
+                let by = known.lookup(h.0) ?? all.len()
+                if by == all.len() {
+                    known.insert(h.0, by)
+                    all.push(Holder { node: h.0, sym, first: ids.len(), users: [] })
+                }
+                all[n].users.push(by)
+            } else if numbers.lookup(at) is .Some(i) && i < all[n].first {
+                all[n].first = i
+            }
+        }
+        n += 1
+    }
+    let is_changed = true
+    while is_changed {
+        is_changed = false
+        for i in 0..all.len() {
+            for by in all[i].users.clone() {
+                if all[by].first < all[i].first {
+                    all[i].first = all[by].first
+                    is_changed = true
+                }
+            }
+        }
+    }
+}
+
+/// Whether `id` is read where the program runs. What `export { f }` names is read once the file has ended.
+priv fn runs_as_value(a: syntax.Ast, id: u32) -> bool { reads_value(a, id) && !(a.nodes[a.parent(id)].data is .Specifier { .. }) }
+
+/// What `at` keeps until its name is used, when the use `id` is in its child `part`: the node, and the name.
+priv fn holder_of(a: syntax.Ast, at: u32, part: u32, id: u32) -> Option<(u32, u32)> {
+    match a.nodes[at].data {
+        .Func { kind: .Decl, name: .Some(name), .. } => .Some((at, name))
+        .Func { kind: .Arrow | .Expr, .. } => {
+            let top = a.skip_up(at)
+            let decl = a.parent(top)
+            let .Decl { name, init: .Some(init), .. } = a.nodes[decl].data else { return .None }
+            if init != top || !(a.nodes[name].data is .Ident(_)) || !(a.nodes[a.parent(decl)].data is .Var { kind: .Const, .. }) { return .None }
+            .Some((at, name))
+        }
+        .Class { is_expr: false, name: .Some(name), .. } => if waits_for_class(a, part, id) { .Some((at, name)) } else { .None }
+        _ => .None
+    }
+}
+
+/// Whether `id` in the member `part` of a class runs only once something uses the class.
+priv fn waits_for_class(a: syntax.Ast, part: u32, id: u32) -> bool {
+    match a.nodes[part].data {
+        .CMethod { key, decorators, .. } => !a.within(id, key) && !decorators.any({ d => a.within(id, d) })
+        .CField { key, decorators, mods, .. } => !mods.is_static && !a.within(id, key) && !decorators.any({ d => a.within(id, d) })
+        _ => false
+    }
+}

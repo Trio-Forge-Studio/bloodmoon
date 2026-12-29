@@ -74,12 +74,13 @@ pub fn Lower.class(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
 
 /// The table a class is, and how `new` makes an instance of it.
 priv fn Lower.class_table(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, own: luau.Expr, inner_name: bool) {
-    let .Class { base, mods, .. } = a.nodes[id].data else { return }
+    let .Class { name, base, mods, .. } = a.nodes[id].data else { return }
     if mods.is_abstract && base is .None {
         out.push(.Assign { target: own.clone(), op: "=", value: .Table([]) })
         return
     }
-    let shown = if own is .Name { name: text, .. } { text.clone() } else { "Anonymous" }
+    let is_apart = l.apart.contains(l.c.b.of[id])
+    let shown = if name is .Some(n) && is_apart { a.text(n).clone() } else if own is .Name { name: text, .. } { text.clone() } else { "Anonymous" }
     let fields: Vec<luau.Field> = [luau.Field {
         key: luau.string("__tostring"), value: .Func { params: [], varargs: false, body: [.Return([luau.string(shown)])] }
     }]
@@ -118,6 +119,7 @@ priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
     }
     let head: (Vec<luau.Expr>, bool) = ([], base is .Some(_))
     if made is .Some(func) && a.nodes[func].data is .Func { params, body: .Some(body), .. } && a.nodes[body].data is .Block(stmts) {
+        l.keep_from_fields(a, id, func)
         let given: Vec<luau.Stmt> = []
         head = l.params(a, func, mut given)
         let set: Vec<luau.Stmt> = []
@@ -126,10 +128,12 @@ priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
         code.append_move(move given)
         // Fields are set once `super(...)` has run.
         let cut: u64 = 0
-        for i in 0..stmts.len() {
-            if cut == 0 && is_super_call(a, stmts[i]) { cut = i + 1 }
+        // What the arguments of `super` call has to stand before it.
+        let ordered = l.with_functions_first(a, body, stmts)
+        for i in 0..ordered.len() {
+            if cut == 0 && is_super_call(a, ordered[i]) { cut = i + 1 }
         }
-        code.append_move(l.statements(a, body, stmts.slice(0, cut)))
+        code.append_move(l.statements(a, body, ordered.slice(0, cut)))
         for p in params {
             if a.nodes[p].data is .Param { name, is_prop: true, .. } && a.nodes[name].data is .Ident(text) {
                 code.push(.Assign { target: luau.prop(me.clone(), text), op: "=", value: l.declared(a, name) })
@@ -137,7 +141,7 @@ priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
         }
         if base is .Some(_) { l.fields(a, mut code, members) }
         code.append_move(move set)
-        code.append_move(l.statements(a, body, stmts.slice(cut, stmts.len())))
+        code.append_move(l.statements(a, body, ordered.slice(cut, ordered.len())))
     } else {
         if base is .Some(_) { code.push(.Call(luau.call(luau.prop(luau.name("super"), "constructor"), [me.clone(), .VarArgs]))) }
         l.fields(a, mut code, members)
@@ -145,7 +149,7 @@ priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
     out.push(.Func { name: own.clone(), method: .Some("constructor"), is_local: false, params: head.0.clone(), varargs: head.1, body: move code })
 }
 
-priv fn is_super_call(a: syntax.Ast, id: u32) -> bool {
+pub fn is_super_call(a: syntax.Ast, id: u32) -> bool {
     let .Eval(expr) = a.nodes[id].data else { return false }
     let .Call { callee, .. } = a.nodes[expr].data else { return false }
     a.nodes[callee].data is .Super
@@ -204,7 +208,7 @@ priv fn Lower.check_member(mut l: Lower, a: syntax.Ast, id: u32, m: u32) {
         _ => { return }
     }
     if !(a.nodes[m].data is .Accessor { .. }) && plain_key(a, key) is .Some(name) && (name == "__index" || name == "new") {
-        l.refuse(key, rbxts.NO_RESERVED_CLASS_FIELDS)
+        l.refuse(key, rbxts.reserved_member(name))
     }
     l.check_bases(a, id, m, key)
     if a.nodes[m].data is .Accessor { .. } { l.refuse(m, rbxts.NO_GETTER_SETTER) }
@@ -277,7 +281,7 @@ pub fn Lower.this_value(l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     luau.name("self")
 }
 
-/// `super(...)`, `super.name(...)` and `super[key](...)`, which pass `self` by hand to what takes it.
+/// `super(...)`, `super.name(...)` and `super[key](...)`, which pass what `this` is by hand to what takes it.
 pub fn Lower.super_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, callee: u32, args: Vec<u32>) -> luau.Expr {
     let from = luau.name("super")
     let func = match a.nodes[callee].data {
@@ -287,7 +291,7 @@ pub fn Lower.super_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     }
     let all: Vec<luau.Expr> = []
     let is_member = !(a.nodes[callee].data is .Super)
-    if !is_member || l.takes_self(a, callee, l.type_of(a, callee)) { all.push(luau.name("self")) }
+    if !is_member || l.takes_self(a, callee, l.type_of(a, callee)) { all.push(l.this_value(a, callee)) }
     // roblox-ts keeps fewer of these in variables than for other calls: only what statements go before.
     l.check_spreads(a, args)
     all.append_move(l.in_order(a, mut out, args))

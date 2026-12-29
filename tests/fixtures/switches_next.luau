@@ -257,21 +257,7 @@ repeat
 		print(4)
 	end
 until true
-local return_
-repeat
-	local _fallthrough = false
-	if v == 1 then
-		if c ~= 0 and c == c and c then
-			break
-		end
-		print(1)
-		_fallthrough = true
-	end
-	if _fallthrough or v == 2 then
-		return_()
-	end
-until true
-function return_()
+local function return_()
 	repeat
 		if v == 1 then
 			return 1
@@ -285,6 +271,19 @@ function return_()
 	until true
 	return 3
 end
+repeat
+	local _fallthrough = false
+	if v == 1 then
+		if c ~= 0 and c == c and c then
+			break
+		end
+		print(1)
+		_fallthrough = true
+	end
+	if _fallthrough or v == 2 then
+		return_()
+	end
+until true
 local function param(p, q)
 	repeat
 		local _fallthrough = false

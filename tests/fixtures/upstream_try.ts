@@ -17,17 +17,29 @@ export function cast() {
 		return (() => 2)!;
 	}
 }
-export function object() {
+export function object(broken?: boolean) {
 	try {
+		if (broken) error("broken", 0);
 		return { f: () => 1 };
 	} catch {
 		return class { x = 1; };
 	}
 }
-export function either(a: boolean) {
+export function either(a: boolean, broken?: boolean) {
 	try {
+		if (broken) error("broken", 0);
 		return a ? () => 1 : () => 2;
 	} catch {
 		return a && (() => 3);
 	}
+}
+export function called() {
+	for (const f of several(true)) print(f());
+	print(cast()());
+	const two = either(false);
+	if (two) print(two());
+	const made = object();
+	print("f" in made ? made.f() : 0);
+	const other = object(true);
+	print("f" in other ? 0 : new other().x);
 }

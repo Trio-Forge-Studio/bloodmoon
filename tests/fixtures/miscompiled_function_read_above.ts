@@ -1,4 +1,4 @@
-// The value of a function that is read above its line, and not called there: it is nothing in Luau, and nothing says so.
+// The value of a function that is read above its line, and not called there. It is nothing with roblox-ts, and nothing says so.
 const kept: unknown = below;
 const list: Array<unknown> = [below];
 const box: { f?: unknown } = { f: below };

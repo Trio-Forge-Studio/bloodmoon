@@ -1,4 +1,5 @@
 // The fixtures whose expected Luau is Bloodmoon's own and not stock roblox-ts's, with the reason: `ours.txt`.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,6 +25,10 @@ export function reasons(file = path.join(here, "ours.txt")) {
 
 /** Where the Luau that stock roblox-ts makes of a listed fixture stands. */
 export const stockOf = name => path.join(here, "stock", `${name}.luau`);
+
+/** What stands there for a fixture that stock has no Luau of, as it refuses it or stops. Its line in `ours.txt` is `NAME.ts: alone: why`. */
+export const NONE = "-- Stock roblox-ts makes no Luau of it.\n";
+export const isAlone = (file, all = reasons()) => all.get(file)?.startsWith("alone: ") ?? false;
 
 /**
  * What is wrong with the list itself, a line each: a fixture that is not there, one without stock's Luau
@@ -186,6 +191,60 @@ export function suite(name) {
 				fs.mkdirSync(path.dirname(at(p)), { recursive: true });
 				fs.writeFileSync(at(p), luau);
 			}
+		},
+	};
+}
+
+/**
+ * The same for the files of public projects, of which this repository may keep no code: `ours/public.txt` has a line for
+ * each, `REPO FILE: FIXTURE HASH`, or `REPO FILE: FIXTURE, FIXTURE HASH`. The hash is of what Bloodmoon makes of the file.
+ * Someone who adds a line leaves it out, and `node tests/scripts/public.mjs --keep` writes it.
+ */
+export function ofProjects(repos) {
+	const file = path.join(here, "ours/public.txt");
+	const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+	const shown = new Set([...reasons().keys()].map(f => path.parse(f).name));
+	const all = new Map();
+	const wrong = [];
+	for (const [n, line] of lines.entries()) {
+		if (line === "" || line.startsWith("#")) continue;
+		const [, repo, f, fixtures, hash] = /^(\S+\/\S+) (.+): (\w+(?:, \w+)*)(?: ([0-9a-f]{12}))?$/.exec(line) ?? [];
+		if (!repo) throw new Error(`tests/fixtures/ours/public.txt: a line has to be \`REPO FILE: FIXTURE HASH\`, not: ${line}`);
+		const key = `${repo} ${f}`;
+		if (all.has(key)) throw new Error(`tests/fixtures/ours/public.txt has ${key} twice`);
+		all.set(key, { n, repo, f, fixtures, hash });
+		if (!repos.includes(repo)) wrong.push(`${key}: tests/fixtures/public.json has no such project`);
+		for (const fixture of fixtures.split(", ")) if (!shown.has(fixture)) wrong.push(`${key}: ${fixture} is no fixture in tests/fixtures/ours.txt`);
+	}
+	return {
+		/** The fixtures that show why the file is not as stock has it. */
+		why: (repo, f) => all.get(`${repo} ${f}`)?.fixtures,
+		/** Whether `text`, which is not what stock makes of the file, is what is meant. With `keep` it is so from now on, for a listed file. */
+		fits(repo, f, text, keep) {
+			const line = all.get(`${repo} ${f}`);
+			if (!line) return false;
+			line.differs = true;
+			const hash = createHash("sha256").update(text).digest("hex").slice(0, 12);
+			if (keep) line.hash = hash;
+			return (line.fits = line.hash === hash);
+		},
+		/** What is wrong with the list, a line each, after `results` of `public.mjs`: those of the projects that were compared. */
+		wrong(results) {
+			const out = [...wrong];
+			for (const [key, { repo, hash, differs, fits }] of all) {
+				const r = results.find(r => r.p.repo === repo);
+				if (!r) continue;
+				if (!r.right.ok || !r.ours.ok) out.push(`${key}: its project is refused, so nothing is compared`);
+				else if (!differs) out.push(`${key}: it is as stock has it, or no longer there: take the line out`);
+				else if (!hash) out.push(`${key}: it has no hash yet: \`node tests/scripts/public.mjs --keep ${repo}\` writes it`);
+				else if (!fits) out.push(`${key}: our Luau is another than the one that is meant`);
+			}
+			return out;
+		},
+		/** Writes the hashes. */
+		save() {
+			for (const { n, repo, f, fixtures, hash } of all.values()) lines[n] = `${repo} ${f}: ${fixtures}${hash ? ` ${hash}` : ""}`;
+			fs.writeFileSync(file, lines.join("\n"));
 		},
 	};
 }

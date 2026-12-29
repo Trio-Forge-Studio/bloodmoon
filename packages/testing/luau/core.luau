@@ -306,7 +306,7 @@ return function(host: any)
 		end
 	end
 
-	local function add_test(of: Style, how: How, title: any, body: any, args: any, milliseconds: number?)
+	local function add_test(of: Style, how: How, title: any, body: any, args: any, milliseconds: number?, trace: string?)
 		local name = tostring(title)
 		declare(of, "it", name)
 		if is_around then
@@ -331,7 +331,7 @@ return function(host: any)
 			run = body,
 			args = args,
 			seconds = if milliseconds then milliseconds / 1000 else nil,
-			trace = debug.traceback(),
+			trace = trace or debug.traceback(),
 		} :: Test)
 	end
 
@@ -736,6 +736,10 @@ return function(host: any)
 		run = run,
 		failure_of = failure_of,
 		thrown_aside = thrown_aside,
+		-- A test of Jest's kind that some other library has declared, at the place `trace`.
+		add_test = function(how: How, name: string, body: () -> any, milliseconds: number?, trace: string)
+			add_test("jest", how, name, body, nil, milliseconds, trace)
+		end,
 		-- The test that runs, for the world to keep with each thread that it starts.
 		running = function(): Test?
 			return running

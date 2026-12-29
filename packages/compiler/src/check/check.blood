@@ -52,10 +52,9 @@ pub struct Checker {
     pub jsx_asked: Set<u32> = Set.new()
     /// By property of an object literal: the type its context wants there.
     pub node_want: Map<u32, u32>
-    /// By enum member: its value. `valued` holds the enums whose members are all there.
+    /// By enum member: its value, unknown while it is worked out. A `const` is here only while it is read for one.
     pub constants: Map<u32, Const>
-    pub valued: Set<u32>
-    /// By enum: what is wrong with its members.
+    /// By enum member: what is wrong with it.
     pub enum_said: Map<u32, Vec<Diag>>
     /// What evaluating types remembers.
     pub ops: Ops
@@ -130,7 +129,7 @@ pub fn start(a: syntax.Ast) -> Checker {
         fl: FlowState.new(move graph, a.nodes.len()), sym_ty: Map.new(), declared: Set.new(), done: Set.new(), entered: Map.new(), busy: Set.new(), shapes: Map.new(),
         bases: Bases {}, statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), funcs: [],
         chained: Map.new(), auto_array: ANY,
-        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), valued: Set.new(), enum_said: Map.new()
+        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), enum_said: Map.new()
     }
     for f in a.files {
         if f.origin == syntax.Origin.Module && f.rules.unchecked { c.unchecked = true }
@@ -221,6 +220,7 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
     for d in c.later.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     c.check_signatures(a)
     c.repeat_at_ends(a)
+    for d in c.r.gave_up.clone() { c.report(d.node, d.code, d.text.clone()) }
     c.diags.sort_by { x, y => x.node.cmp(y.node) }
 }
 
@@ -625,9 +625,10 @@ priv fn Checker.is_array_by(c: Checker, ty: u32, mut seen: Set<u32>) -> bool {
     if c.t.kinds[ty] is .Tuple { .. } { return true }
     let .Ref { name, sym, .. } = c.t.kinds[ty] else { return false }
     if c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "TemplateStringsArray" || name == "ReadVoxelsArray") { return true }
-    let bases = c.bases.lookup(sym) ?? []
-    if c.forks(bases) && !seen.insert(ty) { return false }
-    for base in bases {
+    let .Some(bases) = c.bases.get_view(sym) else { return false }
+    if c.forks(bases[0..bases.len()]) && !seen.insert(ty) { return false }
+    for n in 0..bases.len() {
+        let base = bases[n]
         if c.is_array_by(base, mut seen) { return true }
         let .Inter(items) = c.t.kinds[base] else { continue }
         for i in items {
@@ -752,6 +753,8 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Switch { expr, cases } => c.switch_statement(a, expr, cases)
         .Try { body, handler, last } => c.try_statement(a, body, handler, last)
         .Interface { bases, members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
+            // What it extends is asked for here, before any class that comes later: in a circle that tells who loses its base.
+            if a.list(bases).len() > 0 && c.b.of[a.children(id)[0]] != NO_SYM { let _ = c.listed_bases(a, c.b.of[a.children(id)[0]]) }
             for b in a.list(bases) { c.meet_base(a, b) }
             let sym = c.b.of[a.children(id)[0]]
             // TypeScript looks at a member with all that is written in it before the next one. Only where

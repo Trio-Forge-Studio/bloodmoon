@@ -7,12 +7,10 @@ namespace lower
 /// Goes on with the loop around `id`, a `continue` or a statement that has one in it.
 pub fn Lower.go_on(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
     let at = a.parent(id)
+    let from = id
     loop {
         match a.nodes[at].data {
-            .Try { .. } => {
-                l.mark(TryUses { continues: true })
-                return [.Return([l.ts(id, "TRY_CONTINUE")])]
-            }
+            .Try { .. } => { if l.continue_after(a, at, from) is .Some(asked) { return [move asked] } }
             .Switch { .. } => {
                 if !l.chains.contains(at) {
                     if ends_turn(a, at) { return [.Continue] }
@@ -29,6 +27,7 @@ pub fn Lower.go_on(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
             }
             _ => {}
         }
+        from = at
         at = a.parent(at)
     }
 }
@@ -145,9 +144,9 @@ pub fn Lower.is_chain(l: Lower, a: syntax.Ast, id: u32, cases: Vec<u32>) -> bool
 }
 
 /// The `switch` `id`, which `is_chain`, as an `if`.
-pub fn Lower.chain_of_cases(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, id: u32, subject: luau.Expr, cases: Vec<u32>) {
+pub fn Lower.chain_of_cases(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, id: u32, subject: luau.Expr, cases: Vec<u32>, ahead: Ahead) {
     let _ = l.chains.insert(id)
-    let shared: Vec<luau.Stmt> = []
+    let shared = l.start_clauses(a, ahead)
     let tests: Vec<luau.Expr> = []
     let bodies: Vec<Vec<luau.Stmt>> = []
     let rest: Vec<luau.Stmt> = []
@@ -162,7 +161,7 @@ pub fn Lower.chain_of_cases(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>
         let (block, own) = clause_body(a, cases[i])
         if own.len() == 0 { continue }
         if a.nodes[own[own.len() - 1]].data is .Break { own.truncate(own.len() - 1) }
-        let body = l.statements(a, block, own)
+        let body = l.statements(a, block, ahead.others(own))
         l.push_hoists(mut shared, cases[i])
         if cond is .None {
             rest = move body

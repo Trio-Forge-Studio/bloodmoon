@@ -6,4 +6,7 @@ local at = 1
 print(like[0], like[at])
 print(like[#like - 1])
 print(list[1], list[at + 1], list[#list], #like)
+-- Nor is there anything left here that only a list has.
+local bare = list
+print(bare[0], bare[at])
 return nil

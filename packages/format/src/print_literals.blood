@@ -65,6 +65,9 @@ pub fn string_text(raw: str, single: bool) -> str {
     quoted(inner, quote)
 }
 
+/// A string literal in double quotes, whatever it holds.
+pub fn in_double_quotes(raw: str) -> str { if raw.starts_with("\"") { raw.clone() } else { quoted(raw[1..raw.len() - 1], '"') } }
+
 /// `makeString`
 pub fn quoted(inner: str, quote: u8) -> str {
     let other: u8 = if quote == '"' { '\'' } else { '"' }
@@ -113,10 +116,15 @@ pub fn Printer.literal(mut p: Printer, t: Tree, id: u32) -> u32 {
                 }
                 return p.s(raw)
             }
-            p.verbatim(string_text(raw.clone(), p.o.single_quote))
+            p.verbatim(if p.wants_double_quotes() { in_double_quotes(raw.clone()) } else { string_text(raw.clone(), p.o.single_quote) })
         }
         _ => p.s(raw)
     }
+}
+
+/// Whether strings are in double quotes whatever they hold.
+priv fn Printer.wants_double_quotes(p: Printer) -> bool {
+    p.o.language is .Json | .Jsonc || (p.o.language == Language.Json5 && p.o.quote_props == QuoteProps.Preserve && !p.o.single_quote)
 }
 
 pub fn Printer.identifier(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
@@ -174,12 +182,15 @@ pub fn Printer.key(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
     let key = t.key_of(id)
     if t.has(id, COMPUTED) && t.kind(id) != Kind.TSEnumMember { return p.cat([p.s("["), p.print(t, key)?, p.s("]")]) }
     let consistent = p.o.quote_props == QuoteProps.Consistent
-    if consistent && t.kind(key) == Kind.Identifier && t.siblings_need_quotes(id) {
-        let quote = if p.o.single_quote { "'" } else { "\"" }
-        let doc = p.s("$quote${t.name(key)}$quote")
+    let always = p.o.language is .Json | .Jsonc
+    let name = t.name(key).clone()
+    if p.o.language.is_json() && t.kind(key) == Kind.NumericLiteral && is_plain_number(number_text(t.raw(key).clone())) { name = number_text(t.raw(key).clone()) }
+    if name != "" && t.kind(key) is .Identifier | .NumericLiteral && (always || (consistent && t.siblings_need_quotes(id))) {
+        let quote = if p.o.single_quote && !always { "'" } else { "\"" }
+        let doc = p.s("$quote$name$quote")
         return p.with_comments(t, key, doc)
     }
-    if p.o.quote_props != QuoteProps.Preserve && t.can_unquote(id) && (!consistent || !t.siblings_need_quotes(id)) {
+    if !always && p.o.quote_props != QuoteProps.Preserve && t.can_unquote(id) && (!consistent || !t.siblings_need_quotes(id)) {
         let raw = t.raw(key)
         let doc = p.s(raw[1..raw.len() - 1])
         return p.with_comments(t, key, doc)

@@ -16,8 +16,8 @@ export function value(n: number) {
 export function both(xs: Array<number>) {
 	for (const x of xs) {
 		try {
-			if (x > 1) return x;
 			if (x > 2) break;
+			if (x > 1) return x;
 			continue;
 		} finally {
 			print(x);

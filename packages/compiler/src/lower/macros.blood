@@ -25,6 +25,11 @@ const PRIMITIVES: [str; 10] = ["nil", "boolean", "string", "number", "table", "u
 /// The macro a member access names, if it is one.
 pub fn Lower.macro_of(l: Lower, a: syntax.Ast, access: u32) -> Option<Macro> {
     let .Some(decl) = l.c.node_prop.lookup(access) else { return .None }
+    l.macro_from(a, decl)
+}
+
+/// The macro that `decl` declares, if it is one.
+pub fn Lower.macro_from(l: Lower, a: syntax.Ast, decl: u32) -> Option<Macro> {
     let .Interface { name: owner, .. } = a.nodes[a.parent(decl)].data else { return .None }
     let .MMethod { key, .. } = a.nodes[decl].data else { return .None }
     // For roblox-ts `"size"()` is none, and keeps its quotes here.
@@ -36,8 +41,7 @@ pub fn Lower.macro_of(l: Lower, a: syntax.Ast, access: u32) -> Option<Macro> {
     .Some(Macro { owner: text.clone(), name: name.clone() })
 }
 
-/// Whether nothing around `id` casts it to another type: a macro seen as one is an ordinary
-/// function.
+/// Whether nothing around `id` casts it to another type.
 pub fn Lower.seen_as_is(l: Lower, a: syntax.Ast, id: u32) -> bool {
     let at = id
     loop {
@@ -51,15 +55,11 @@ pub fn Lower.seen_as_is(l: Lower, a: syntax.Ast, id: u32) -> bool {
     true
 }
 
-/// The macro a call of `access` runs.
-pub fn Lower.called_macro(l: Lower, a: syntax.Ast, access: u32) -> Option<Macro> {
-    if l.seen_as_is(a, access) { l.macro_of(a, access) } else { .None }
-}
-
 /// Whether `access`, which nothing calls, names a macro for roblox-ts. It looks at the first of
 /// several types that has a symbol, and an intersection among them has none.
 pub fn Lower.names_macro(l: Lower, a: syntax.Ast, access: u32) -> bool {
-    if l.called_macro(a, access) is .None { return false }
+    let .Some(m) = l.macro_of(a, access) else { return false }
+    if l.is_kept_method(a, access, m) { return false }
     let .Union(items) = l.c.t.kinds[l.type_of(a, access)] else { return true }
     items.any { i => !(l.c.t.kinds[i] is .Inter(_)) && l.c.t.kinds[i] is .Object(_) | .Ref { .. } }
 }
@@ -86,7 +86,7 @@ pub fn Lower.call_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, na
     if name == "classIs" { return luau.binary(luau.prop(luau.indexable(values[0].clone()), "ClassName"), "==", values[1].clone()) }
     if name == "assert" {
         let all = values.clone()
-        if args.len() > 0 { all[0] = l.truthy(a, mut out, values[0].clone(), args[0]) }
+        if given.len() > 0 { all[0] = l.truthy_as(mut out, values[0].clone(), l.first_type(a, args[0]), args[0], false) }
         return luau.call(luau.name("assert"), move all)
     }
     if name == "typeOf" { return luau.call(luau.name("typeof"), values.clone()) }
@@ -165,13 +165,15 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
             luau.lib_call("table", "move", move given)
         }
         "includes" => {
+            let from = l.search_from(a, mut out, id, list, args)
             let given: Vec<luau.Expr> = [move list, luau.take(mut args[0])]
-            if args.len() > 1 { given.push(luau.offset(args[1], 1)) }
+            if from is .Some(place) { given.push(place.clone()) }
             luau.binary(luau.lib_call("table", "find", move given), "~=", .Nil)
         }
         "indexOf" => {
+            let from = l.search_from(a, mut out, id, list, args)
             let given: Vec<luau.Expr> = [move list, luau.take(mut args[0])]
-            if args.len() > 1 { given.push(luau.offset(args[1], 1)) }
+            if from is .Some(place) { given.push(place.clone()) }
             luau.offset(luau.binary(luau.lib_call("table", "find", move given), "or", luau.number(0)), -1)
         }
         "every" | "some" => {
@@ -277,9 +279,7 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
             if used { value } else { .None }
         }
         "sort" => {
-            let given: Vec<luau.Expr> = [list.clone()]
-            given.append_move(std.mem.take(mut args))
-            out.push(.Call(luau.lib_call("table", "sort", move given)))
+            out.push(.Call(l.sorted(id, list.clone(), std.mem.take(mut args))))
             if used { list } else { .None }
         }
         "clear" => {

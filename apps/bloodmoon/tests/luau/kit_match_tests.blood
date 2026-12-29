@@ -1,0 +1,111 @@
+namespace bloodmoon
+
+/// A build of a game with `text` for its file `a.ts`, which can use `bloodmoon`. Answers its Luau, or what it said.
+priv fn matched(shared: syntax.Ast, types: str, text: str) -> str needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs } {
+        lay()?
+        write_at("$HOME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
+        write_at("$HOME/node_modules/bloodmoon/index.d.ts", types)?
+        write_at("$HOME/src/a.ts", text)?
+        write_at("$HOME/src/b.ts", "export {};\n")?
+        let said = again(shared).text
+        if said != "" { said } else { out_of("a")? }
+    }
+}
+
+const SHAPES: str = "interface Circle { kind: \"circle\"; r: number }\ninterface Box { kind: \"box\"; w: number; h: number }\ndeclare const shape: Circle | Box;\ndeclare const state: \"idle\" | \"walk\" | \"run\";\ndeclare const n: number;\n"
+
+/// The rule of every macro: where TypeScript can say the same in plain words, the Luau is the same.
+test "`match` becomes what the same program without it does" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/index.d.ts")? }
+    let wrong: u64 = 0
+    for (with, plain) in [
+        (
+            "export const a = match(state, { idle: 0, walk: 16, run: 24 });",
+            "export const a = state === \"idle\" ? 0 : state === \"walk\" ? 16 : state === \"run\" ? 24 : error(`match: no case for $${state}`);",
+        ),
+        (
+            "export const a = match(state, { run: 24, _: 0 });",
+            "export const a = state === \"run\" ? 24 : 0;",
+        ),
+        (
+            "export const a = match(tostring(n), { a: 1, \"_\": 2 });\nexport const b = match(state, { [\"_\"]: v => v, run: 1 });",
+            "export const a = tostring(n) === \"a\" ? 1 : 2;\nexport const b = state === \"run\" ? 1 : state;",
+        ),
+        (
+            "export const a = match(tostring(n), { a: 1, _: 2 });",
+            "export const a = tostring(n) === \"a\" ? 1 : 2;",
+        ),
+        (
+            "export const a = match(shape, \"kind\", { circle: s => math.pi * s.r ** 2, box: s => s.w * s.h });",
+            "export const a = shape.kind === \"circle\" ? math.pi * shape.r ** 2 : shape.kind === \"box\" ? shape.w * shape.h : error(`match: no case for $${(shape as Circle).kind}`);",
+        ),
+        (
+            "export const a = match(n, { 1: \"one\", _: v => `$${v} of them` });",
+            "export const a = n === 1 ? \"one\" : `$${n} of them`;",
+        ),
+        (
+            "match(shape, \"kind\", { circle: s => { const d = 2 * s.r; print(d); }, box: s => print(s.w) });",
+            "if (shape.kind === \"circle\") {\n\tconst d = 2 * shape.r;\n\tprint(d);\n} else if (shape.kind === \"box\") print(shape.w);\nelse error(`match: no case for $${(shape as Circle).kind}`);",
+        ),
+        (
+            "declare const later: Promise<number>;\nexport async function f() { return await match(state, { idle: () => later, _: 1 }); }",
+            "declare const later: Promise<number>;\nexport async function f() { return await (state === \"idle\" ? later : 1); }",
+        ),
+        (
+            "export const a = match(state, { idle: async s => s, _: 1 });",
+            "export const a = state === \"idle\" ? (async (s: \"idle\") => s)(state) : 1;",
+        ),
+    ] {
+        let (one, other) = provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            (matched(shared, types, "import { match } from \"bloodmoon\";\n$SHAPES$with\n")?, matched(shared, types, "$SHAPES$plain\n")?)
+        }
+        if one == other && one.starts_with("-- Compiled") { continue }
+        wrong += 1
+        provide { std.sys.Host } { std.sys.Stdio.eprintln("$with\n$one\nand without it\n$other") }
+    }
+    assert wrong == 0
+}
+
+test "what `match` cannot write out is refused" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/index.d.ts")? }
+    let wrong: u64 = 0
+    for (text, wanted) in [
+        ("const all = { idle: 1, walk: 2, run: 3 };\nmatch(state, all);", "a.ts:8:14: error bloodmoon: The cases of `match` have to be written in the call"),
+        ("const some = { idle: 1, walk: 2 };\nmatch(state, { ...some, run: 3 });", "a.ts:8:16: error bloodmoon: The cases of `match` have to be written in the call"),
+        ("match(state, { idle() { return 1; }, walk: 2, run: 3 });", "a.ts:7:16: error bloodmoon: The cases of `match` have to be written in the call"),
+        ("const f = match;\nf(state, { _: 1 });", "a.ts:7:11: error bloodmoon: `match` of `bloodmoon` can only be called"),
+        ("const kind = \"kind\";\nmatch(shape, kind, { circle: 1, box: 2 });", "a.ts:8:14: error bloodmoon: The property that tells the objects apart has to be written in the call"),
+        ("const idle = \"idle\";\nmatch(state, { [idle]: 1, _: 2 });", "a.ts:8:16: error bloodmoon: The name of a case of `match` has to be written out"),
+        ("declare const two: 1 | \"1\";\nmatch(two, { 1: \"a\" });", "a.ts:8:14: error bloodmoon: Bloodmoon cannot tell which value the case `1` of `match` is for"),
+        ("declare const maybe: number | (() => number);\nmatch(state, { idle: maybe, _: 2 });", "a.ts:8:22: error bloodmoon: This case of `match` can be a function or another value"),
+        ("match(state, { idle: () => $$tuple(1, 2), _: () => $$tuple(3, 4) });", "a.ts:7:1: error bloodmoon: `match` cannot give a `LuaTuple`"),
+        ("match(state, { idle: 1, walk: 2 });", "Property 'run' is missing in type"),
+        ("type Later = typeof state | \"swim\";\nmatch(state as Later, { idle: 1, walk: 2, run: 3 });", "Property 'swim' is missing in type"),
+        ("for (const i of [1, 2]) match(state, { idle: () => { break; }, _: i });", "a.ts:7:54: error TS1107: Jump target cannot cross function boundary."),
+        ("declare const later: Promise<number>;\nasync function f() { match(state, { idle: () => await later, _: 1 }); }", "a.ts:8:49: error TS1308"),
+        ("function* f() { match(state, { idle: () => { yield 1; }, _: 1 }); }", "a.ts:7:46: error TS1163"),
+        ("match(state, { idle: 1, walk: 2, run: 3, fly: 4 });", "'fly' does not exist in type"),
+        ("match(shape, \"kind\", { circle: s => s.r });", "Property 'box' is missing in type"),
+        ("match(n, { 1: 2 });", "Property '_' is missing in type"),
+        ("declare const some: \"a\" | undefined;\nmatch(some, { a: 2 });", "Property '_' is missing in type"),
+    ] {
+        let said = provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { matched(shared, types, "import { match } from \"bloodmoon\";\n$SHAPES$text\nexport {};\n")? }
+        if said.contains(wanted) { continue }
+        wrong += 1
+        provide { std.sys.Host } { std.sys.Stdio.eprintln("$text\n$said") }
+    }
+    assert wrong == 0
+}
+
+test "`match` takes as many cases as Luau can read" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/index.d.ts")? }
+    for (count, wanted) in [(400u64, "-- Compiled"), (401, "a.ts:2:33: error bloodmoon: `match` takes at most 400 cases")] {
+        let cases = std.text.join(["$i: $i" for i in 0..count], ", ")
+        let said = provide { std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } { matched(shared, types, "import { match } from \"bloodmoon\";\nexport const a = (n: number) => match(n, { $cases, _: 0 });\n")? }
+        assert said.contains(wanted)
+    }
+}

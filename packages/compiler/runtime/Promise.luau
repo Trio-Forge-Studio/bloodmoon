@@ -710,8 +710,11 @@ function Promise.allSettled(promises)
 		end
 	end
 
+	-- The list may change before the last promise has settled.
+	local count = #promises
+
 	-- If there are no values then return an already resolved promise.
-	if #promises == 0 then
+	if count == 0 then
 		return Promise.resolve({})
 	end
 
@@ -730,7 +733,7 @@ function Promise.allSettled(promises)
 
 			fates[i] = ...
 
-			if finishedCount >= #promises then
+			if finishedCount >= count then
 				resolve(fates)
 			end
 		end
@@ -747,6 +750,8 @@ function Promise.allSettled(promises)
 			newPromises[i] = promise:finally(function(...)
 				resolveOne(i, ...)
 			end)
+			-- It passes a rejection on, and the list of fates already tells of that.
+			newPromises[i]._unhandledRejection = false
 		end
 	end)
 end

@@ -1,0 +1,363 @@
+namespace lower
+
+// `match(state, { idle: 0, walk: 16 })` and `match(shape, "kind", { circle: s => s.r })` of `bloodmoon`. Each call
+// becomes the `if` that a person would write: only the case that fits is worked out, and nothing is loaded for it.
+
+/// How a case gets its value.
+priv enum MatchForm {
+    /// It is written there.
+    Value
+    /// A function written there, whose body can stand in its place.
+    Written
+    /// Another function, which is called with the value.
+    Called
+}
+
+priv struct MatchCase {
+    /// What the value has to be, or nothing for `_`.
+    key: luau.Expr
+    node: u32
+    form: MatchForm
+    /// What runs when it fits, and what it gives.
+    body: Vec<luau.Stmt> = []
+    value: luau.Expr = .None
+}
+
+/// Luau reads no chain of 1000 `elseif`, and counts what is around it too. This leaves room for a `match` in a case.
+const MOST_CASES: u64 = 400
+
+const UNWRITTEN_CASES: str = "The cases of `match` have to be written in the call, each as `name: value`"
+
+pub fn Lower.kit_match(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, args: Vec<u32>) -> luau.Expr {
+    // Anything else is a type error already.
+    if args.len() < 2 || args.len() > 3 { return .None }
+    for g in args {
+        if a.nodes[g].data is .Spread(_) {
+            l.report(g, UNWRITTEN_CASES)
+            return .None
+        }
+    }
+    if l.c.has_lua_tuple(l.type_of(a, id)) {
+        l.report(id, "`match` cannot give a `LuaTuple`")
+        return .None
+    }
+    l.not_any(a, args[0])
+    let types = l.bounded_parts(l.type_of(a, args[0]))
+    let tag = ""
+    if args.len() == 3 {
+        let none: Vec<luau.Stmt> = []
+        let at = a.skip_down(args[1])
+        if !(a.nodes[at].data is .Str(_) | .TplText(_)) || !(l.expr(a, mut none, at) is .Str { text, .. } && luau.is_name(text)) {
+            l.report(args[1], "The property that tells the objects apart has to be written in the call of `match`, as in `match(shape, \"kind\", { ... })`")
+            return .None
+        }
+        if l.expr(a, mut none, at) is .Str { text, .. } { tag = text.clone() }
+        let held: Vec<u32> = []
+        for part in types {
+            if l.c.prop(a, part, tag) is .Some(p) { held.append_move(l.bounded_parts(l.c.read_type(p))) }
+        }
+        types = move held
+    }
+    let .Some(cases) = l.match_cases(a, args[args.len() - 1], types) else { return .None }
+    let tests = cases.len()
+    if cases[tests - 1].key is .None { tests -= 1 }
+    let is_complete = tests < cases.len()
+    if tests > MOST_CASES {
+        l.report(id, "`match` takes at most $MOST_CASES cases, as Luau cannot read a much longer `if`. Look the value up in an object or a `Map` instead")
+        return .None
+    }
+
+    // The value is read once, or as often as a variable may be.
+    let given = l.expr(a, mut out, args[0])
+    let needs_whole = cases.any { c => c.form is .Called || c.form is .Written && takes_value(a, c.node) }
+    let keeps_tag = tag != "" && tests > 2
+    let reads = (if keeps_tag { 1u64 } else if is_complete { tests } else { tests + 1 }) + (if needs_whole { 1u64 } else { 0 })
+    // Without a case to compare with, nothing else says that it is read at all, and before what `_` does.
+    if !given.is_simple() && (reads > 1 || tests == 0) { given = l.keep(mut out, move given, "value") }
+    let read = if tag == "" { given.clone() } else { luau.prop(given.clone(), tag) }
+    if keeps_tag { read = l.keep(mut out, move read, tag) }
+
+    let is_plain = true
+    let is_fixed = l.stays_same(a, given)
+    for i in 0..cases.len() {
+        let body: Vec<luau.Stmt> = []
+        let value = match cases[i].form {
+            .Value => l.expr(a, mut body, cases[i].node)
+            .Written => l.match_body(a, mut body, cases[i].node, given, is_fixed)
+            .Called => l.match_called(a, mut body, cases[i].node, given, is_fixed)
+        }
+        if body.len() > 0 { is_plain = false }
+        cases[i].body = move body
+        cases[i].value = move value
+    }
+    let wrong = luau.call(luau.name("error"), [.Interp([.Text("match: no case for "), .Value(read.clone())])])
+
+    if is_statement(a, id) {
+        let chain: Vec<luau.Stmt> = if is_complete { l.match_done(mut cases[tests]) } else { [.Call(move wrong)] }
+        chain = l.match_chain(mut cases, tests, read, move chain, .None)
+        out.append_move(move chain)
+        return .None
+    }
+    if is_plain {
+        let value = if is_complete { luau.take(mut cases[tests].value) } else { move wrong }
+        let i = tests
+        while i > 0 {
+            i -= 1
+            value = .If { cond: Box.new(luau.binary(read.clone(), "==", luau.take(mut cases[i].key))), yes: Box.new(luau.take(mut cases[i].value)), no: Box.new(move value) }
+        }
+        return value
+    }
+    let result = l.temp("result")
+    out.push(.Local { names: [result.clone()], values: [] })
+    let chain: Vec<luau.Stmt> = if is_complete { match_given(mut cases[tests], result) } else { [.Call(move wrong)] }
+    chain = l.match_chain(mut cases, tests, read, move chain, .Some(result.clone()))
+    out.append_move(move chain)
+    result
+}
+
+/// The first `tests` cases as an `if` with `elseif`, and `rest` for all others. `result` gets the values, if anybody wants them.
+priv fn Lower.match_chain(mut l: Lower, mut cases: Vec<MatchCase>, tests: u64, read: luau.Expr, move rest: Vec<luau.Stmt>, result: Option<luau.Expr>) -> Vec<luau.Stmt> {
+    // Without a case to compare with, the names of `_` still need a block of their own.
+    if tests == 0 { return if rest.len() > 1 { [.Do(move rest)] } else { move rest } }
+    let chain = move rest
+    let i = tests
+    while i > 0 {
+        i -= 1
+        let yes = if result is .Some(to) { match_given(mut cases[i], to) } else { l.match_done(mut cases[i]) }
+        chain = [.If { cond: luau.binary(read.clone(), "==", luau.take(mut cases[i].key)), yes: move yes, no: move chain, chained: i + 1 < tests }]
+    }
+    chain
+}
+
+/// What a case runs, with its value in `to`, which is `nil` before.
+priv fn match_given(mut c: MatchCase, to: luau.Expr) -> Vec<luau.Stmt> {
+    let body = std.mem.take(mut c.body)
+    let value = luau.take(mut c.value)
+    if !(value is .None | .Nil) { body.push(.Assign { target: to.clone(), op: "=", value: move value }) }
+    body
+}
+
+/// What a case runs when nobody wants its value.
+priv fn Lower.match_done(mut l: Lower, mut c: MatchCase) -> Vec<luau.Stmt> {
+    let body = std.mem.take(mut c.body)
+    let value = luau.take(mut c.value)
+    if !value.is_simple() { body.append_move(l.dropped(move value)) }
+    body
+}
+
+/// The cases of the object at `given`, with `_` as the last. `types` are those of the values.
+priv fn Lower.match_cases(mut l: Lower, a: syntax.Ast, given: u32, types: Vec<u32>) -> Option<Vec<MatchCase>> {
+    let .Object(props) = a.nodes[a.skip_down(given)].data else {
+        l.report(given, UNWRITTEN_CASES)
+        return .None
+    }
+    let cases: Vec<MatchCase> = []
+    let others: Option<MatchCase> = .None
+    for p in props {
+        let (key, node) = match a.nodes[p].data {
+            .Prop { key, value } => (key, value)
+            .Short(name) => (name, name)
+            _ => (p, p)
+        }
+        if key == p {
+            l.report(p, UNWRITTEN_CASES)
+            return .None
+        }
+        let .Some(form) = l.match_form(a, node) else { return .None }
+        if l.names_others(a, key) {
+            others = .Some(MatchCase { key: .None, node, form })
+            continue
+        }
+        let .Some(wanted) = l.match_key(a, key, types) else { return .None }
+        cases.push(MatchCase { key: move wanted, node, form })
+    }
+    if move others is .Some(last) { cases.push(move last) }
+    if cases.len() == 0 {
+        l.report(given, UNWRITTEN_CASES)
+        return .None
+    }
+    .Some(cases)
+}
+
+/// Whether `key` is `_`, which can also be written as `"_"` and `["_"]`.
+priv fn Lower.names_others(mut l: Lower, a: syntax.Ast, key: u32) -> bool {
+    if a.nodes[key].data is .Ident(text) { return text == "_" }
+    let at = if a.nodes[key].data is .Computed(inner) { a.skip_down(inner) } else { key }
+    if !(a.nodes[at].data is .Str(_) | .TplText(_)) { return false }
+    let none: Vec<luau.Stmt> = []
+    l.expr(a, mut none, at) is .Str { text, .. } && text == "_"
+}
+
+/// What a value is compared with for the case under `key`. A property's name is always a string, so the types of the
+/// values say whether `1` and `true` are more than that.
+priv fn Lower.match_key(mut l: Lower, a: syntax.Ast, key: u32, types: Vec<u32>) -> Option<luau.Expr> {
+    let none: Vec<luau.Stmt> = []
+    let at = if a.nodes[key].data is .Computed(inner) { a.skip_down(inner) } else { key }
+    if l.is_enum_read(a, at) { return .Some(l.expr(a, mut none, at)) }
+    let name = ""
+    match a.nodes[at].data {
+        .Ident(text) if at == key => { name = text.clone() }
+        .Str(_) | .TplText(_) => {
+            if l.expr(a, mut none, at) is .Str { text, .. } { name = text.clone() }
+        }
+        .Num(_) | .Unary { op: .Minus, .. } => {
+            if luau.literal_value(l.expr(a, mut none, at)) is .Some(n) { name = syntax.number_text(n) }
+        }
+        _ => {
+            l.report(key, "The name of a case of `match` has to be written out: a string, a number or a member of an enum")
+            return .None
+        }
+    }
+    let number: Option<f64> = if name.starts_with("-") { if syntax.number_value(name[1..].clone()) is .Some(n) { .Some(0.0 - n) } else { .None } } else { syntax.number_value(name) }
+    let ways: Vec<luau.Expr> = []
+    let has_string = false
+    let has_number = false
+    for part in types {
+        match l.c.t.plain(part) {
+            .BoolLit { value, .. } => {
+                if name == (if value { "true" } else { "false" }) { ways.push(luau.boolean(value)) }
+            }
+            .StrLit { value, .. } => { if value == name { has_string = true } }
+            .NumLit { text, .. } => { if number is .Some(n) && text == syntax.number_text(n) { has_number = true } }
+            .Num => { if number is .Some(_) { has_number = true } }
+            _ => { if l.c.t.is_stringy(part) || l.c.t.kinds[part] is .Inter(_) { has_string = true } }
+        }
+    }
+    if has_string { ways.push(luau.string(name)) }
+    if has_number && number is .Some(n) { ways.push(luau.float(n)) }
+    if ways.len() == 1 { return .Some(ways[0].clone()) }
+    l.report(key, "Bloodmoon cannot tell which value the case `$name` of `match` is for")
+    .None
+}
+
+/// How the case at `node` gets its value.
+priv fn Lower.match_form(mut l: Lower, a: syntax.Ast, node: u32) -> Option<MatchForm> {
+    if a.nodes[a.skip_down(node)].data is .Func { kind, params, mods, .. } {
+        let is_open = kind == syntax.FuncKind.Arrow && !mods.is_async && !mods.is_gen && params.len() < 2
+        return .Some(if is_open { .Written } else { .Called })
+    }
+    l.not_any(a, node)
+    let calls: u64 = 0
+    let parts = l.bounded_parts(l.type_of(a, node))
+    for part in parts {
+        if l.c.calls_of(a, part).len() > 0 { calls += 1 }
+    }
+    if calls == 0 { return .Some(.Value) }
+    if calls == parts.len() { return .Some(.Called) }
+    l.report(node, "This case of `match` can be a function or another value, and only a function is called. Write `() => value` to give it as it is")
+    .None
+}
+
+/// Whether the function written at `node` has a parameter.
+priv fn takes_value(a: syntax.Ast, node: u32) -> bool { a.nodes[a.skip_down(node)].data is .Func { params, .. } && params.len() > 0 }
+
+/// Whether `given` is the same for as long as a case runs, also in the functions that it makes.
+priv fn Lower.stays_same(mut l: Lower, a: syntax.Ast, given: luau.Expr) -> bool {
+    match given {
+        .Name { sym, .. } => sym != luau.FREE && (l.is_constant(sym) || l.is_never_written(a, sym))
+        _ => given.is_simple()
+    }
+}
+
+priv fn Lower.is_never_written(mut l: Lower, a: syntax.Ast, sym: u32) -> bool {
+    let .Some(decl) = value_node(l.c.b, sym) else { return false }
+    if decl < l.usage.first || decl > l.usage.root { return false }
+    !l.uses(a, sym, l.usage.root).any({ at => is_target(a, a.skip_up(at)) })
+}
+
+/// Whether something under `root` declares `name` anew.
+priv fn Lower.declares_anew(l: Lower, a: syntax.Ast, root: u32, at: u32, name: str) -> bool {
+    if a.nodes[at].data is .Ident(text) && text == name {
+        let sym = l.c.b.of[at]
+        if sym != check.NO_SYM && l.c.b.syms[sym].decls.any({ d => a.within(d, root) }) { return true }
+    }
+    a.children(at).any { c => l.declares_anew(a, root, c, name) }
+}
+
+/// Calls the function at `node` with the value.
+priv fn Lower.match_called(mut l: Lower, a: syntax.Ast, mut body: Vec<luau.Stmt>, node: u32, given: luau.Expr, is_fixed: bool) -> luau.Expr {
+    if l.takes_self(a, node, l.type_of(a, node)) { l.report(node, "A case of `match` cannot be a method: write `value => object.method(value)`") }
+    let before: Vec<luau.Stmt> = []
+    let callee = l.expr(a, mut before, node)
+    let value = given.clone()
+    if !is_fixed && !(callee.is_id() && before.len() == 0) { value = l.keep(mut body, move value, "value") }
+    body.append_move(move before)
+    luau.call(luau.indexable(move callee), [move value])
+}
+
+/// Puts the body of the function at `node` in its place: `s => s.r` for `shape` is `shape.r`.
+priv fn Lower.match_body(mut l: Lower, a: syntax.Ast, mut body: Vec<luau.Stmt>, node: u32, given: luau.Expr, is_fixed: bool) -> luau.Expr {
+    let func = a.skip_down(node)
+    let .Func { params, body: .Some(inner), .. } = a.nodes[func].data else { return .None }
+    // Its parameter can go by the name of the value, unless that means something else in there.
+    let is_clear = is_fixed && !(given is .Name { name, .. } && l.declares_anew(a, func, func, name))
+    let renamed = check.NO_SYM
+    let is_used = params.len() > 0
+    if params.len() == 1 && a.nodes[params[0]].data is .Param { name, init: .None, rest: false, .. } && a.nodes[name].data is .Ident(text) {
+        let sym = l.c.b.of[name]
+        let uses = l.uses(a, sym, func)
+        is_used = uses.len() > 0
+        if uses.any({ at => is_target(a, a.skip_up(at)) }) { is_clear = false }
+        if is_clear {
+            renamed = sym
+            l.renamed.insert(sym, l.temp(text))
+        }
+    }
+    let code: Vec<luau.Stmt> = []
+    let head = l.params(a, func, mut code)
+    let opening = code.len()
+    if a.nodes[inner].data is .Block(stmts) {
+        code.append_move(l.statements(a, inner, stmts))
+    } else {
+        let values = l.returned(a, mut code, inner)
+        code.push(.Return(move values))
+    }
+    if renamed != check.NO_SYM { let _ = l.renamed.remove(renamed) }
+    if is_clear && is_used && !head.1 && head.0.len() == 1 && head.0[0] is .Temp { id, .. } {
+        let known: Map<u32, luau.Expr> = Map.new()
+        known.insert(id, given.clone())
+        code = luau.replaced_body(move code, known)
+        head.0 = []
+    }
+
+    // A `return` anywhere but at the end needs a function to leave. Only comments can come after the last one.
+    let value: luau.Expr = .Nil
+    let can_stay = !head.1 && head.0.len() < 2
+    let last = code.len()
+    while last > 0 && code[last - 1] is .Comment(_) { last -= 1 }
+    if last > 0 && code[last - 1] is .Return(values) {
+        last -= 1
+        if values.len() == 1 { value = values[0].clone() }
+        if values.len() > 1 { can_stay = false }
+    } else {
+        last = code.len()
+    }
+    if !can_stay || returns_in(code, last) {
+        let passed: Vec<luau.Expr> = if head.0.len() == 0 && !head.1 { [] } else { [given.clone()] }
+        let whole = l.wrapped(a, func, move head, opening, move code)
+        return luau.call(luau.paren(move whole), move passed)
+    }
+    if last < code.len() { code = code.slice(0, last) }
+    if head.0.len() == 0 || !is_used {
+        body.append_move(move code)
+        return value
+    }
+    body.push(.Local { names: [luau.take(mut head.0[0])], values: [given.clone()] })
+    body.append_move(move code)
+    value
+}
+
+/// Whether one of the first `count` statements leaves the function they are in.
+priv fn returns_in(body: Vec<luau.Stmt>, count: u64) -> bool {
+    for i in 0..count {
+        let found = match body[i] {
+            .Return(_) => true
+            .Do(inner) => returns_in(inner, inner.len())
+            .While { body: inner, .. } | .Repeat { body: inner, .. } | .NumFor { body: inner, .. } | .For { body: inner, .. } => returns_in(inner, inner.len())
+            .If { yes, no, .. } => returns_in(yes, yes.len()) || returns_in(no, no.len())
+            _ => false
+        }
+        if found { return true }
+    }
+    false
+}

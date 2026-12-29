@@ -1,0 +1,636 @@
+namespace luau
+
+// Luau lets a function have 200 local variables at once, and does not load a file with a function that has
+// more. A file is a function too. What counts is Luau's own to say: `Compiler.cpp`, `ValueTracking.cpp` and
+// `ConstantFolding.cpp` of `apps/bloodmoon-luau/luau`, 0.751, whose rules these are. At the levels Roblox compiles at, 1
+// and 2, two things leave a variable without a place:
+// - it always holds a constant;
+// - nothing uses it any more. It then gives its place back before the next statement of its own block, unless
+//   a function inside uses it.
+//
+// A function may also use no more than 200 variables of the functions around it, its upvalues. Each counts once, also
+// when only a function inside uses it, which gets it through this one. A constant is none, and what Luau leaves out
+// uses none. Where that cannot be told, a variable is not counted, so that no file that loads is refused.
+// `tests/scripts/locals.mjs` holds both against Luau itself.
+
+/// How many local variables Luau lets a function have at once.
+pub const MOST_LOCALS: u32 = 200
+
+/// How many variables of the functions around it Luau lets a function use.
+pub const MOST_UPVALUES: u64 = 200
+
+/// Whether a variable gives its place back once nothing uses it, as Luau does since 0.748. Before, each kept it to the
+/// end of its block. Without it, `tests/scripts/locals.mjs` needs an older Luau to agree.
+const GIVES_BACK: bool = true
+
+/// The variable that is one too many.
+pub struct Extra {
+    /// Its name, or "" when it is one of the compiler's own.
+    pub name: str
+    /// What the last comment before it says that starts with the text asked for, after that text. When it is one too
+    /// many for `used_by`, the comment before its declaration.
+    pub mark: str
+    /// Whether it is the file that has too many, and no function in it.
+    pub is_file: bool
+    /// When it is not a place that is missing: the comment before the function that uses too many of those around it.
+    pub used_by: Option<str> = .None
+}
+
+/// What Luau knows of a value before anything runs. `Some` is for a constant of which this does not tell more, and
+/// for what may be none: then nothing is counted that Luau might not count.
+///
+/// A `Table` holds only constants under names. Luau reads its fields as constants as long as nothing changes it or
+/// gets it whole, which is not looked at. A variable with it has a place all the same, and it decides no `if`.
+@derive(Copy, Eq)
+priv enum Known { Nothing, Falsy, Truthy, Number, Text, Table, Some }
+
+/// The block of parameters and of the variables of loops, which keep their places to the end.
+const NO_BLOCK: u32 = 4294967295
+
+priv struct Local {
+    /// The block and the function that declare it.
+    block: u32
+    func: u32
+    /// Its name, or "" when it is one of the compiler's own, and the comment before its declaration.
+    name: str
+    mark: str
+    /// The statement that uses it last, or 0.
+    last: u32 = 0
+    is_written: bool = false
+    /// Whether another function uses it.
+    is_shared: bool = false
+    known: Known = .Nothing
+    /// What is known of the fields of the table it holds. Under "" is one whose name is not known.
+    fields: Map<str, Known> = Map.new()
+    has_place: bool = false
+}
+
+/// Goes through a file twice in the same way: first for how each variable is used, and then to count.
+priv struct Count {
+    locals: Vec<Local> = []
+    /// By the names in sight, from the outermost block in.
+    scopes: Vec<Map<str, u32>> = []
+    counts: bool = false
+    /// The variable that is declared next.
+    next: u32 = 0
+    /// Statements, blocks and functions so far.
+    now: u32 = 0
+    blocks: u32 = 0
+    funcs: u32 = 0
+    /// The function that is being gone through, those of its variables that are in sight, and how many have a place.
+    func: u32 = 0
+    open: Vec<u32> = []
+    taken: u32 = 0
+    /// Whether Luau leaves out what is being gone through, as it can never run.
+    is_dead: bool = false
+    /// Whether the file asks for level 0, at which every variable has a place to the end of its block.
+    is_plain: bool = false
+    /// Whether it asks for level 2, at which Luau also folds what builtins make, and puts functions where they are called.
+    is_bold: bool = false
+    /// The variables of other functions that the function being gone through uses, as they are met, and the comment
+    /// before it.
+    upvalues: Vec<u32> = []
+    met: Set<u32> = Set.new()
+    started: str = ""
+    prefix: str
+    mark: str = ""
+    found: Option<Extra> = .None
+}
+
+/// The first variable of `body`, a file, that Luau has no place for. `mark` is how the comments start that tell
+/// where the code after them is from.
+pub fn one_too_many(body: Vec<Stmt>, mark: str) -> Option<Extra> {
+    let level = level_asked(body)
+    let c = Count { prefix: mark.clone(), is_plain: level == 0, is_bold: level >= 2 }
+    c.block(body)
+    c.counts = true
+    c.next = 0
+    c.now = 0
+    c.blocks = 0
+    c.funcs = 0
+    c.mark = ""
+    c.block(body)
+    move c.found
+}
+
+/// The level that a comment above all code asks for with `--!optimize`, or 1.
+priv fn level_asked(body: Vec<Stmt>) -> u64 {
+    let out: u64 = 1
+    for s in body {
+        let .Comment(text) = s else { return out }
+        if text.starts_with("!optimize ") { out = std.num.parse_u64(text["!optimize ".len()..].trim()) ?? 0 }
+    }
+    out
+}
+
+priv fn key_of(e: Expr) -> str {
+    match e {
+        .Name { name, .. } => name.clone()
+        .Temp { id, .. } => "#$id"
+        _ => ""
+    }
+}
+
+priv fn Count.find(c: Count, e: Expr) -> Option<u32> {
+    if !(e is .Name { .. } | .Temp { .. }) { return .None }
+    let key = key_of(e)
+    let i = c.scopes.len()
+    while i > 0 {
+        i -= 1
+        if c.scopes[i].lookup(key) is .Some(at) { return .Some(at) }
+    }
+    .None
+}
+
+// ---- Declaring ----
+
+/// Declares `key` in the innermost scope. It has no place yet.
+priv fn Count.declare(mut c: Count, key: str, block: u32) -> u32 {
+    let at = c.next
+    c.next += 1
+    if !c.counts {
+        let name = if key.starts_with("#") { "" } else { key.clone() }
+        c.locals.push(Local { block, func: c.func, name: move name, mark: c.mark.clone() })
+    }
+    let top = c.scopes.len() - 1
+    c.scopes[top].insert(key.clone(), at)
+    at
+}
+
+/// Gives variable `at`, called `e`, a place.
+priv fn Count.take_place(mut c: Count, at: u32, e: Expr) {
+    if !c.counts || c.is_dead { return }
+    if c.taken >= MOST_LOCALS && c.found is .None {
+        c.found = .Some(Extra { name: if e is .Name { name, .. } { name.clone() } else { "" }, mark: c.mark.clone(), is_file: c.func == 0 })
+    }
+    c.taken += 1
+    c.locals[at].has_place = true
+    c.open.push(at)
+}
+
+/// Takes the places back of what `block` declared and no statement from this one on uses.
+priv fn Count.free_unused(mut c: Count, block: u32) {
+    if c.is_plain || !GIVES_BACK { return }
+    for at in c.open {
+        let l: view Local = c.locals[at]
+        if !l.has_place || l.block != block || l.is_shared || l.last >= c.now { continue }
+        c.locals[at].has_place = false
+        c.taken -= 1
+    }
+}
+
+/// Ends the innermost scope, before which `open` had `from` variables.
+priv fn Count.leave(mut c: Count, from: u64) {
+    for i in from..c.open.len() {
+        if !c.locals[c.open[i]].has_place { continue }
+        c.locals[c.open[i]].has_place = false
+        c.taken -= 1
+    }
+    c.open.truncate(from)
+    c.scopes.truncate(c.scopes.len() - 1)
+}
+
+// ---- Statements ----
+
+priv fn Count.block(mut c: Count, body: Vec<Stmt>) {
+    let block = c.blocks
+    c.blocks += 1
+    let from = c.open.len()
+    let mark = c.mark.clone()
+    let was_dead = c.is_dead
+    c.scopes.push(Map.new())
+    for s in body {
+        if s is .Comment(text) {
+            if c.prefix != "" && text.starts_with(c.prefix) { c.mark = text[c.prefix.len()..].clone() }
+            continue
+        }
+        if s is .Call(expr) && expr is .None { continue }
+        c.now += 1
+        if c.counts { c.free_unused(block) }
+        c.stmt(s, block)
+        if c.counts && c.ends(s) { c.is_dead = true }
+    }
+    c.is_dead = was_dead
+    c.mark = move mark
+    c.leave(from)
+}
+
+/// Goes through `body`, which Luau leaves out if `is_dead`.
+priv fn Count.branch(mut c: Count, body: Vec<Stmt>, is_dead: bool) {
+    let was_dead = c.is_dead
+    if is_dead { c.is_dead = true }
+    c.block(body)
+    c.is_dead = was_dead
+}
+
+/// Whether nothing after `s` in its block runs, as far as Luau looks.
+priv fn Count.ends(c: Count, s: Stmt) -> bool {
+    match s {
+        .Return(_) | .Break | .Continue => true
+        .Do(body) => c.any_ends(body)
+        .If { cond, yes, no, .. } => {
+            match c.known(cond) {
+                .Some => c.any_ends(yes) || c.any_ends(no)
+                .Truthy | .Number | .Text => c.any_ends(yes)
+                .Falsy => c.any_ends(no)
+                .Nothing | .Table => c.any_ends(yes) && c.any_ends(no)
+            }
+        }
+        _ => false
+    }
+}
+
+priv fn Count.any_ends(c: Count, body: Vec<Stmt>) -> bool { body.any({ s => c.ends(s) }) }
+
+priv fn Count.function(mut c: Count, params: Vec<Expr>, has_self: bool, body: Vec<Stmt>) {
+    let open = std.mem.take(mut c.open)
+    let (func, taken, is_dead, mark) = (c.func, c.taken, c.is_dead, c.mark.clone())
+    let started = std.mem.replace(mut c.started, c.mark.clone())
+    let upvalues = std.mem.take(mut c.upvalues)
+    let met = std.mem.replace(mut c.met, Set.new())
+    c.funcs += 1
+    c.func = c.funcs
+    c.taken = 0
+    // Luau compiles it wherever it stands.
+    c.is_dead = false
+    c.scopes.push(Map.new())
+    if has_self {
+        let at = c.declare("self", NO_BLOCK)
+        c.take_place(at, name("self"))
+    }
+    for p in params {
+        let at = c.declare(key_of(p), NO_BLOCK)
+        c.take_place(at, p)
+    }
+    c.block(body)
+    c.leave(0)
+    c.open = move open
+    c.func = func
+    c.taken = taken
+    c.is_dead = is_dead
+    c.mark = move mark
+    c.started = move started
+    let inner = std.mem.replace(mut c.upvalues, move upvalues)
+    c.met = move met
+    // Those of further out it gets through this one.
+    for at in inner { c.reach(at) }
+}
+
+/// Notes that the function being gone through uses variable `at`, if that is one of another function.
+priv fn Count.reach(mut c: Count, at: u32) {
+    // The file has no functions around it.
+    if !c.counts || c.is_dead || c.func == 0 || c.locals[at].func == c.func { return }
+    let known = c.locals[at].known
+    if known != Known.Nothing && known != Known.Table || !c.met.insert(at) { return }
+    if c.upvalues.len() == MOST_UPVALUES && c.found is .None {
+        let l: view Local = c.locals[at]
+        c.found = .Some(Extra { name: l.name.clone(), mark: l.mark.clone(), is_file: false, used_by: .Some(c.started.clone()) })
+    }
+    c.upvalues.push(at)
+}
+
+priv fn Count.looped(mut c: Count, names: Vec<Expr>, body: Vec<Stmt>) {
+    let from = c.open.len()
+    c.scopes.push(Map.new())
+    for n in names {
+        let at = c.declare(key_of(n), NO_BLOCK)
+        c.take_place(at, n)
+    }
+    c.block(body)
+    c.leave(from)
+}
+
+priv fn Count.stmt(mut c: Count, s: Stmt, block: u32) {
+    match s {
+        .Local { names, values } => c.local(names, values, block)
+        .Assign { target, value, .. } => {
+            c.write(target)
+            c.expr(value)
+        }
+        .AssignAll { targets, values } => {
+            for t in targets { c.write(t) }
+            c.all(values)
+        }
+        .Call(expr) => c.expr(expr)
+        .Return(values) => c.all(values)
+        .Do(body) => c.block(body)
+        .While { cond, body } => {
+            c.condition(cond)
+            c.branch(body, c.known(cond) is .Falsy | .Some)
+        }
+        .Repeat { body, cond } => c.repeat(body, cond)
+        .If { cond, yes, no, chained } => {
+            let is_never = c.if_condition(cond)
+            let known = c.known(cond)
+            c.branch(yes, is_never || known is .Falsy | .Some)
+            if no.len() > 0 {
+                let was_dead = c.is_dead
+                if known is .Truthy | .Number | .Text | .Some { c.is_dead = true }
+                // An `elseif` is a statement in no block of its own.
+                if chained && no.len() == 1 { c.stmt(no[0], NO_BLOCK) } else { c.block(no) }
+                c.is_dead = was_dead
+            }
+        }
+        .NumFor { range, body } => {
+            let r = range.view()
+            c.expr(r.from)
+            c.expr(r.to)
+            if r.step is .Some(e) { c.expr(e) }
+            // At level 2 Luau writes a loop between constants out, and one that runs no time is nothing.
+            let was_dead = c.is_dead
+            if c.is_bold && c.known(r.from) != Known.Nothing && c.known(r.to) != Known.Nothing { c.is_dead = true }
+            c.looped([r.name.clone()], body)
+            c.is_dead = was_dead
+        }
+        .For { names, expr, body } => {
+            c.expr(expr)
+            c.looped(names, body)
+        }
+        .Func { name, method, is_local, params, body, .. } => {
+            if is_local {
+                let at = c.declare(key_of(name), block)
+                c.take_place(at, name)
+            } else if method is .Some(_) {
+                c.expr(name)
+            } else {
+                c.write(name)
+            }
+            c.function(params, method is .Some(_), body)
+        }
+        .Break | .Continue | .Comment(_) => {}
+    }
+}
+
+/// The condition of a `repeat` sees what its body declares.
+priv fn Count.repeat(mut c: Count, body: Vec<Stmt>, cond: Expr) {
+    let whole = body.clone()
+    // It is read last, after every statement of the body, as one more would be.
+    whole.push(.Call(cond.clone()))
+    c.block(whole)
+}
+
+priv fn Count.local(mut c: Count, names: Vec<Expr>, values: Vec<Expr>, block: u32) {
+    c.all(values)
+    let known: Vec<Known> = []
+    let is_open = values.len() > 0 && values[values.len() - 1] is .Call { .. } | .Method { .. } | .VarArgs
+    for i in 0..names.len() { known.push(if i < values.len() { c.known(values[i]) } else if is_open { .Nothing } else { .Falsy }) }
+    let first = c.next
+    for n in names { let _ = c.declare(key_of(n), block) }
+    if !c.counts { return }
+    let is_free = !c.is_plain && values.len() <= names.len()
+    for i in 0..names.len() {
+        let at = first + i.to_u32()
+        if c.locals[at].is_written { known[i] = .Nothing }
+        c.locals[at].known = known[i]
+        if known[i] == Known.Nothing || known[i] == Known.Table { is_free = false }
+        if i < values.len() && !c.locals[at].is_written { c.locals[at].fields = c.fields_of(values[i]) }
+    }
+    if is_free { return }
+    for i in 0..names.len() { c.take_place(first + i.to_u32(), names[i]) }
+}
+
+// ---- Expressions ----
+
+priv fn Count.all(mut c: Count, items: Vec<Expr>) {
+    for e in items { c.expr(e) }
+}
+
+/// Notes that the statement being gone through uses variable `at`.
+priv fn Count.use_of(mut c: Count, at: u32) {
+    if c.counts {
+        c.reach(at)
+        return
+    }
+    c.locals[at].last = c.now
+    if c.locals[at].func != c.func { c.locals[at].is_shared = true }
+}
+
+priv fn Count.write(mut c: Count, target: Expr) {
+    if c.find(target) is .Some(at) {
+        c.use_of(at)
+        c.locals[at].is_written = true
+    } else {
+        c.expr(target)
+    }
+}
+
+priv fn Count.expr(mut c: Count, e: Expr) {
+    // What Luau folds away it does not compile, so that nothing in it is used.
+    if c.is_folded(e) { c.left_out(e) } else { c.read(e) }
+}
+
+priv fn Count.is_folded(c: Count, e: Expr) -> bool {
+    // Only a function has variables around it.
+    if !c.counts || c.is_dead || c.func == 0 { return false }
+    let known = c.known(e)
+    known != Known.Nothing && known != Known.Table
+}
+
+priv fn Count.left_out(mut c: Count, e: Expr) {
+    let was_dead = c.is_dead
+    c.is_dead = true
+    c.read(e)
+    c.is_dead = was_dead
+}
+
+/// The condition of an `if` or a `while`. A table that is a constant decides it, and Luau reads no variable for that.
+priv fn Count.condition(mut c: Count, e: Expr) {
+    if c.counts && c.known(e) == Known.Table { c.left_out(e) } else { c.expr(e) }
+}
+
+/// The condition of an `if`, and whether it has a `false` behind an `and`: then Luau leaves out the body, though the
+/// whole is no constant, and runs what is before the `and` only for what that does. A `while` has no such short way.
+priv fn Count.if_condition(mut c: Count, e: Expr) -> bool {
+    if c.counts && e is .Bin { op: "and", left, right, .. } && c.known(right.view()) is .Falsy | .Some {
+        // A name or a function does nothing by itself, so it is not run either.
+        c.side(left.view(), left.view() is .Name { .. } | .Temp { .. } | .Func { .. })
+        c.expr(right.view())
+        return true
+    }
+    c.condition(e)
+    false
+}
+
+/// Goes through `e`, which Luau leaves out if `is_never`.
+priv fn Count.side(mut c: Count, e: Expr, is_never: bool) {
+    if is_never { c.left_out(e) } else { c.expr(e) }
+}
+
+priv fn Count.read(mut c: Count, e: Expr) {
+    match e {
+        .Name { .. } | .Temp { .. } => {
+            if c.find(e) is .Some(at) { c.use_of(at) }
+        }
+        .Prop { base, .. } => c.expr(base.view())
+        .Index { base, index, .. } => {
+            c.expr(base.view())
+            c.expr(index.view())
+        }
+        .Call { callee, args, .. } => {
+            // At level 2 a function that is called can be put where the call is, and is then not used.
+            if !(c.counts && c.is_bold && c.stays(callee.view())) { c.expr(callee.view()) }
+            c.all(args)
+        }
+        .Method { base, args, .. } => {
+            c.expr(base.view())
+            c.all(args)
+        }
+        .Paren { expr, .. } => c.expr(expr.view())
+        .Func { params, body, .. } => c.function(params, false, body)
+        .Bin { left, right, .. } => {
+            c.expr(left.view())
+            c.expr(right.view())
+        }
+        .Un { expr, .. } => c.expr(expr.view())
+        .If { cond, yes, no, .. } => {
+            c.condition(cond.view())
+            // With a constant for a condition, Luau compiles one side only.
+            let known = c.known(cond.view())
+            c.side(yes.view(), known is .Falsy | .Some)
+            c.side(no.view(), known is .Truthy | .Number | .Text | .Some)
+        }
+        .Interp(parts) => {
+            for p in parts {
+                if p is .Value(expr) { c.expr(expr) }
+            }
+        }
+        .Array(items) | .Set(items) => c.all(items)
+        .Table(fields) => {
+            for f in fields {
+                c.expr(f.key)
+                c.expr(f.value)
+            }
+        }
+        .None | .Nil | .True | .False | .Num(_) | .Str { .. } | .VarArgs => {}
+    }
+}
+
+/// Whether `e` is a variable that is never written, so that Luau knows what it holds.
+priv fn Count.stays(c: Count, e: Expr) -> bool {
+    let .Some(at) = c.find(e) else { return false }
+    !c.locals[at].is_written
+}
+
+// ---- Constants ----
+
+/// Whether `e` is a library of Luau's, whose constants and functions level 2 folds.
+priv fn Count.is_library(c: Count, e: Expr) -> bool {
+    let .Name { name, .. } = e else { return false }
+    (name == "math" || name == "bit32" || name == "vector" || name == "string") && c.find(e) is .None
+}
+
+/// Whether level 2 may work out a call of `callee` before anything runs, when what it gets is known.
+priv fn Count.is_builtin(c: Count, callee: Expr) -> bool {
+    match callee {
+        .Prop { base, .. } => c.is_library(base.view())
+        .Name { name, .. } => (name == "type" || name == "typeof") && c.find(callee) is .None
+        _ => false
+    }
+}
+
+/// What Luau knows of `e`, as `ConstantFolding.cpp` finds it out at level 1, and with `is_bold` what level 2 may add.
+priv fn Count.known(c: Count, e: Expr) -> Known {
+    if !c.counts || c.is_plain { return .Nothing }
+    match e {
+        .Nil | .False => .Falsy
+        .True => .Truthy
+        .Num(_) => .Number
+        .Str { .. } => .Text
+        .Paren { expr, .. } => c.known(expr.view())
+        .Name { .. } | .Temp { .. } => if c.find(e) is .Some(at) { c.locals[at].known } else { .Nothing }
+        .Un { op, expr, .. } => {
+            let of = c.known(expr.view())
+            if of == Known.Nothing || of == Known.Some { return of }
+            if op == "not" { return if of == Known.Table { .Some } else if of == Known.Falsy { .Truthy } else { .Falsy } }
+            if op == "-" && of == Known.Number || op == "#" && of == Known.Text { .Number } else { .Nothing }
+        }
+        .Bin { op, left, right, .. } => joined(op, c.known(left.view()), c.known(right.view()))
+        .If { cond, yes, no, .. } => {
+            let (y, n) = (c.known(yes.view()), c.known(no.view()))
+            match c.known(cond.view()) {
+                .Nothing => .Nothing
+                .Falsy => n
+                .Some | .Table => if y == Known.Nothing && n == Known.Nothing { .Nothing } else { .Some }
+                _ => y
+            }
+        }
+        .Interp(parts) => {
+            let out = Known.Text
+            for p in parts {
+                let .Value(expr) = p else { continue }
+                match c.known(expr) {
+                    .Text => {}
+                    .Some => { out = .Some }
+                    _ => { return .Nothing }
+                }
+            }
+            out
+        }
+        .Prop { base, name, .. } => if c.is_bold && c.is_library(base.view()) { .Some } else { c.known_field(base.view(), name) }
+        .Call { callee, args, .. } => {
+            if c.is_bold && c.is_builtin(callee.view()) && args.all({ x => c.known(x) != Known.Nothing }) { .Some } else { .Nothing }
+        }
+        .Index { base, index, .. } => {
+            if index.view() is .Str { text, .. } { return c.known_field(base.view(), text) }
+            if c.known(index.view()) is .Text | .Some && c.fields_of(base.view()).len() > 0 { .Some } else { .Nothing }
+        }
+        .Array(items) => if items.len() == 0 { .Table } else { .Nothing }
+        .Set(items) => if items.len() == 0 || c.fields_of(e).len() > 0 { .Table } else { .Nothing }
+        .Table(fields) => if fields.len() == 0 || c.fields_of(e).len() > 0 { .Table } else { .Nothing }
+        _ => .Nothing
+    }
+}
+
+priv fn joined(op: str, a: Known, b: Known) -> Known {
+    if a == Known.Nothing { return .Nothing }
+    if op == "and" || op == "or" {
+        if a == Known.Some || a == Known.Table { return .Some }
+        return if (a == Known.Falsy) == (op == "and") { a } else { b }
+    }
+    if b == Known.Nothing { return .Nothing }
+    if op == "==" || op == "~=" || a == Known.Some || b == Known.Some { return .Some }
+    let are_numbers = a == Known.Number && b == Known.Number
+    match op {
+        "<" | "<=" | ">" | ">=" => if are_numbers { .Some } else { .Nothing }
+        ".." => if a == Known.Text && b == Known.Text { .Text } else { .Nothing }
+        _ => if are_numbers { .Number } else { .Nothing }
+    }
+}
+
+priv fn Count.known_field(c: Count, base: Expr, name: str) -> Known {
+    let fields = c.fields_of(base)
+    if fields.contains(name) || fields.contains("") { .Some } else { .Nothing }
+}
+
+/// What is known of the fields of `e`, if it is a table with only constants under names, or a variable with one.
+priv fn Count.fields_of(c: Count, e: Expr) -> Map<str, Known> {
+    let out: Map<str, Known> = Map.new()
+    match e {
+        .Paren { expr, .. } => { return c.fields_of(expr.view()) }
+        .Name { .. } | .Temp { .. } => { if c.find(e) is .Some(at) { return c.locals[at].fields.clone() } }
+        .Table(fields) => {
+            for f in fields {
+                let known = c.known(f.value)
+                if known == Known.Nothing || known == Known.Table || !c.names(f.key, mut out, known) { return Map.new() }
+            }
+        }
+        .Set(items) => {
+            for item in items {
+                if !c.names(item, mut out, .Truthy) { return Map.new() }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Whether `key` is a text that Luau knows. Then `out` has it, with `known`.
+priv fn Count.names(c: Count, key: Expr, mut out: Map<str, Known>, known: Known) -> bool {
+    if key is .Str { text, .. } {
+        out.insert(text.clone(), known)
+        return true
+    }
+    if !(c.known(key) is .Text | .Some) { return false }
+    out.insert("", known)
+    true
+}

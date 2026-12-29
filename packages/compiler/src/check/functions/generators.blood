@@ -1,0 +1,311 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Generators: what `yield` takes and gives, and the `Generator<Y, R, N>` a call returns.
+
+/// What iterating a value gives, what it returns at its end, and what its `next` takes.
+@derive(Copy)
+pub struct Iteration {
+    pub yields: u32
+    pub returns: u32
+    pub next: u32
+}
+
+/// What the `yield`s of a generator without a return type have added up to.
+pub struct Yielded {
+    pub yields: Vec<u32> = []
+    pub nexts: Vec<u32> = []
+}
+
+pub fn is_generator(a: syntax.Ast, func: u32) -> bool { a.nodes[func].data is .Func { mods, .. } && mods.is_gen }
+
+/// The three types of something that can be iterated, as TypeScript's `getIterationTypesOfIterable`.
+pub fn Checker.iteration(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Iteration> {
+    if c.t.is_any(ty) { return .Some(Iteration { yields: ANY, returns: ANY, next: ANY }) }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(_) => {
+            let all: Vec<Option<Iteration>> = []
+            for i in c.sorted_parts(a, ty) { all.push(c.iteration(a, i)) }
+            c.joined(all)
+        }
+        .Param { .. } => {
+            let bound = c.bound(a, ty)
+            let .Some(b) = bound else { return c.plain_iteration(a, ty) }
+            if c.iterates_itself(b) && c.own_iteration(a, ty) is .Some(own) { return .Some(own) }
+            c.iteration(a, b)
+        }
+        .Ref { sym, name, args } => {
+            if c.b.syms[sym].lib && name == "Generator" { return .Some(Iteration { yields: args[0], returns: args[1], next: args[2] }) }
+            if c.knows_none("iteration", ty, 0) { return .None }
+            // Before the bases: `this` in what a base returns is this type here, and it may have an iterator of its own.
+            if !c.b.syms[sym].lib && c.own_iteration(a, ty) is .Some(own) { return .Some(own) }
+            for base in c.bases_of(a, sym, args) {
+                if c.iteration(a, base) is .Some(found) { return .Some(found) }
+            }
+            let own = c.plain_iteration(a, ty)
+            if own is .None { c.found_none("iteration", ty, 0) }
+            own
+        }
+        _ => c.plain_iteration(a, ty)
+    }
+}
+
+/// An `Iterable<T>` returns nothing and is sent nothing.
+priv fn Checker.plain_iteration(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Iteration> {
+    let .Some(yields) = c.iterated(a, ty) else { return .None }
+    if c.own_iteration(a, ty) is .Some(own) { return .Some(Iteration { yields, returns: own.returns, next: own.next }) }
+    .Some(Iteration { yields, returns: VOID, next: UNDEFINED })
+}
+
+/// The types of a union of iterables; `.None` when one of them is not.
+pub fn Checker.joined(mut c: Checker, all: Vec<Option<Iteration>>) -> Option<Iteration> {
+    let yields: Vec<u32> = []
+    let returns: Vec<u32> = []
+    let nexts: Vec<u32> = []
+    for one in all {
+        let .Some(found) = one else { return .None }
+        yields.push(found.yields)
+        returns.push(found.returns)
+        nexts.push(found.next)
+    }
+    .Some(Iteration { yields: c.t.union(yields), returns: c.t.union(returns), next: c.t.union(nexts) })
+}
+
+/// The same for a generator's return type, which may be an `Iterator` too. With `waits` the generator is
+/// an `async` one, and only what is iterated by waiting will do.
+pub fn Checker.generated(mut c: Checker, a: syntax.Ast, ty: u32, waits: bool) -> Option<Iteration> {
+    if (if waits { c.waited_generator(a, ty) } else { c.iteration(a, ty) }) is .Some(found) { return .Some(found) }
+    let asked = Asked { waits, at: .None }
+    c.iterator_types(a, ty, mut asked)
+}
+
+/// `generated`, of the members of a union that a generator can be.
+priv fn Checker.generated_part(mut c: Checker, a: syntax.Ast, ty: Option<u32>, waits: bool) -> Option<Iteration> {
+    let .Some(whole) = ty else { return .None }
+    let all: Vec<Option<Iteration>> = []
+    for part in c.sorted_parts(a, whole) {
+        let one = c.generated(a, part, waits)
+        if one is .Some(_) { all.push(one) }
+    }
+    if all.len() == 0 { .None } else { c.joined(all) }
+}
+
+/// `generated`, of the return type `ty` that a generator has written. Of a union only the members that a
+/// generator can be count, and they are asked together.
+priv fn Checker.generated_written(mut c: Checker, a: syntax.Ast, ty: u32, waits: bool) -> Option<Iteration> {
+    if !c.t.is_union(ty) { return c.generated(a, ty, waits) }
+    let kept: Vec<u32> = []
+    for part in c.t.parts(ty).clone() {
+        if c.takes_generator(a, part, waits) { kept.push(part) }
+    }
+    if kept.len() == 0 { return .None }
+    let whole = c.t.union(kept)
+    c.generated(a, whole, waits)
+}
+
+/// Reports an iterable whose `next` must be given a value, where nothing gives one.
+/// Says too what is wrong with its iterator.
+pub fn Checker.check_sent(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, code: u32) {
+    c.check_iterator(a, node, ty)
+    let .Some(found) = c.iteration(a, ty) else { return }
+    c.takes_sent(a, node, found.next, UNDEFINED, code)
+}
+
+/// Reports at `node` that a `next` that takes `wanted` is given `sent`.
+pub fn Checker.takes_sent(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32, sent: u32, code: u32) {
+    if c.assignable(a, sent, wanted) { return }
+    let why = c.explain(a, sent, wanted, code)
+    c.report(node, why.0, why.1.clone())
+}
+
+/// The first line of `takes_sent`, for its codes.
+pub fn not_sent(code: u32, sent: str, wanted: str) -> Option<str> {
+    let who = match code {
+        2763 => "for-of"
+        2764 => "array spread"
+        2765 => "array destructuring"
+        2766 => "the containing generator"
+        _ => { return .None }
+    }
+    let start = if code == 2766 { "Cannot delegate iteration to value" } else { "Cannot iterate value" }
+    .Some("$start because the 'next' method of its iterator expects type '$wanted', but $who will always send '$sent'.")
+}
+
+/// `Generator<yields, returns, next>`, or the `AsyncGenerator` of an `async` function.
+priv fn Checker.generator_of(mut c: Checker, a: syntax.Ast, of: Iteration, waits: bool) -> u32 {
+    if !waits { return c.t.reference(c.b.lib_type("Generator"), "Generator", [of.yields, of.returns, of.next]) }
+    let yields = c.waited_for(a, of.yields, .None, AWAITED) ?? UNKNOWN
+    let returns = c.waited_for(a, of.returns, .None, AWAITED) ?? UNKNOWN
+    c.t.reference(c.b.lib_type("AsyncGenerator"), "AsyncGenerator", [yields, returns, of.next])
+}
+
+/// Reports a return type that no generator fits.
+pub fn Checker.check_generator_type(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, waits: bool) {
+    if ty == VOID {
+        c.report(node, 2505, "A generator cannot have a 'void' type annotation.")
+        return
+    }
+    let made = c.generator_for(a, ty, waits)
+    if !c.assignable(a, made, ty) { c.blame(a, node, made, ty, 2322) }
+}
+
+/// The generator that goes through what `ty` does.
+priv fn Checker.generator_for(mut c: Checker, a: syntax.Ast, ty: u32, waits: bool) -> u32 {
+    let of = c.generated(a, ty, waits) ?? Iteration { yields: ANY, returns: ANY, next: UNKNOWN }
+    c.generator_of(a, of, waits)
+}
+
+/// Whether a generator can be a `ty`.
+pub fn Checker.takes_generator(mut c: Checker, a: syntax.Ast, ty: u32, waits: bool) -> bool {
+    let made = c.generator_for(a, ty, waits)
+    c.assignable(a, made, ty)
+}
+
+/// What a call of the generator `func` gives, when its body returns `returns`.
+pub fn Checker.generator_type(mut c: Checker, a: syntax.Ast, func: u32, returns: u32) -> u32 {
+    let had = c.f.yielded.remove(func) ?? Yielded {}
+    let waits = mods_of(a, func).is_async
+    let whole = c.context_return(a, func)
+    let asked = c.asked_generator(a, func, whole)
+    // Literals stay when all of what the place allows says so.
+    let kept: Option<Iteration> = if whole is .Some(to) { c.generated(a, to, waits) } else { .None }
+    let yields: u32 = NEVER
+    if had.yields.len() > 0 { yields = c.returned(a, c.t.union(had.yields), if kept is .Some(of) { .Some(of.yields) } else { .None }) }
+    let next: u32 = if asked is .Some(of) { of.next } else { UNKNOWN }
+    if had.nexts.len() > 0 { next = c.returned(a, c.t.intersection(had.nexts), if kept is .Some(of) { .Some(of.next) } else { .None }) }
+    c.generator_of(a, Iteration { yields, returns, next }, waits)
+}
+
+/// The return type the place `func` was written in asks for.
+priv fn Checker.context_return(mut c: Checker, a: syntax.Ast, func: u32) -> Option<u32> {
+    let sig = c.f.sigs.lookup(func) ?? c.signature(a, func)
+    if c.f.made.get_view(sig) is .Some(made) { made.wanted } else { .None }
+}
+
+/// What TypeScript says of what an `async` generator yields, when it has a method `then` and is no promise.
+priv const YIELDED: (u32, str) = (1321, "Type of 'yield' operand in an async generator must either be a valid promise or must not contain a callable 'then' member.")
+priv const YIELDED_ITEM: (u32, str) = (1322, "Type of iterated elements of a 'yield*' operand must either be a valid promise or must not contain a callable 'then' member.")
+
+/// What is asked of what `yield*` goes through: in an `async` generator either kind will do.
+priv fn Checker.delegate_wanted(mut c: Checker, a: syntax.Ast, of: Iteration, waits: bool) -> u32 {
+    let plain = c.generator_of(a, of, false)
+    if !waits { return plain }
+    let waiting = c.generator_of(a, of, true)
+    c.t.union([plain, waiting])
+}
+
+/// What the place of the generator `func`, which wants it to return `whole`, asks of its parts.
+/// One that wants `any` asks nothing.
+priv fn Checker.asked_generator(mut c: Checker, a: syntax.Ast, func: u32, whole: Option<u32>) -> Option<Iteration> {
+    let .Some(to) = whole else { return .None }
+    if c.t.is_any(to) { return .None }
+    c.generated_part(a, c.returnable(a, func, to), mods_of(a, func).is_async)
+}
+
+/// Types `yield expr` and `yield* expr`.
+pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Option<u32>, all: bool, wanted: Option<u32>) -> u32 {
+    let func = func_of(a, id)
+    let .Func { ret, mods, .. } = a.nodes[func].data else { return ANY }
+    // The parser has reported it.
+    if !mods.is_gen { return ANY }
+    let waits = mods.is_async
+    let written: Option<u32> = if ret is .Some(r) { .Some(c.type_node(a, r)) } else { .None }
+    let place = c.context_return(a, func)
+    let asked = if written is .Some(to) { c.generated_written(a, to, waits) } else { c.asked_generator(a, func, place) }
+    let given: u32 = UNDEFINED
+    if expr is .Some(e) {
+        let want: Option<u32> = if asked is .Some(of) { .Some(of.yields) } else { .None }
+        if all && asked is .Some(of) {
+            let whole = if a.nodes[a.skip_down(e)].data is .Array(_) { c.array_of(of.yields) } else { c.delegate_wanted(a, Iteration { yields: of.yields, returns: wanted ?? NEVER, next: of.next }, waits) }
+            want = .Some(whole)
+        }
+        given = c.expr(a, e, want)
+    }
+    let at = expr ?? id
+    let inner: Option<Iteration> = if !all { .None } else if waits { c.check_waited(a, at, given, false) } else { c.iteration(a, given) }
+    let yielded = given
+    if all {
+        if inner is .Some(of) {
+            yielded = of.yields
+            if !waits { c.check_iterator(a, at, given) }
+            c.takes_sent(a, at, of.next, if written is .Some(_) && asked is .Some(to) { to.next } else { ANY }, 2766)
+        } else if waits {
+            yielded = ANY
+        } else {
+            c.no_iterator(a, at, given)
+            yielded = ANY
+        }
+    }
+    if waits { yielded = c.waited_for(a, yielded, .Some(at), if all { YIELDED_ITEM } else { YIELDED }) ?? ANY }
+    let next: Option<u32> = if inner is .Some(of) { .Some(of.next) } else if all { .None } else { wanted }
+    if written is .None && c.f.yielded.remove(func) is .Some(had) {
+        let so_far = had.clone()
+        so_far.yields.push(yielded)
+        if next is .Some(n) { so_far.nexts.push(n) }
+        c.f.yielded.insert(func, move so_far)
+    }
+    if written is .Some(_) && asked is .Some(of) {
+        if all {
+            if !c.assignable(a, yielded, of.yields) { c.misfit(a, at, .None, yielded, of.yields, 2322) }
+        } else {
+            c.expect_assignable(a, at, at, yielded, of.yields, 2322)
+        }
+    }
+    if all { return if inner is .Some(of) { of.returns } else { ANY } }
+    if asked is .Some(of) { return of.next }
+    if written is .None && !is_dropped(a, id) && c.t.is_any(wanted ?? ANY) {
+        c.report(id, 7057, "'yield' expression implicitly results in an 'any' type because its containing generator lacks a return-type annotation.")
+    }
+    ANY
+}
+
+/// Reads every `yield` under `id` for what it gives, as TypeScript does before it knows what
+/// the generator returns. `yield_expression` notes them.
+pub fn Checker.read_yields(mut c: Checker, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Func { .. } => { return }
+        // The `return`s have been read.
+        .Return(_) => { return }
+        .Eval(expr) => {
+            if has_yield(a, expr) { let _ = c.expr(a, expr, .None) }
+            return
+        }
+        .Var { .. } => {
+            if has_yield(a, id) { c.statement(a, id) }
+            return
+        }
+        _ => {}
+    }
+    for child in a.children(id) {
+        if is_statement(a, child) { c.read_yields(a, child) } else if has_yield(a, child) { let _ = c.expr(a, child, .None) }
+    }
+}
+
+/// Whether what is under `id` is read one by one: a statement, or a part of a class.
+priv fn is_statement(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[id].data is .Block(_) | .If { .. } | .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } | .Case { .. } | .Try { .. } | .Catch { .. } | .Eval(_) | .Var { .. } | .Return(_) | .Throw(_) | .Class { .. } | .CField { .. } | .CMethod { .. } | .Accessor { .. } | .Computed(_)
+}
+
+priv fn has_yield(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .Func { .. } { return false }
+    if a.nodes[id].data is .Yield { .. } { return true }
+    for child in a.children(id) {
+        if has_yield(a, child) { return true }
+    }
+    false
+}
+
+/// Whether nothing takes the value of `id`: TypeScript's `expressionResultIsUnused`.
+priv fn is_dropped(a: syntax.Ast, id: u32) -> bool {
+    // Only parentheses are looked through: `(yield 1)!` takes the value.
+    let at = id
+    while a.nodes[a.parent(at)].data is .Paren(_) { at = a.parent(at) }
+    let up = a.parent(at)
+    match a.nodes[up].data {
+        .Eval(_) | .Unary { op: .Void, .. } => true
+        .For { init, update, .. } => init == Option<u32>.Some(at) || update == Option<u32>.Some(at)
+        .Binary { op: .Comma, left, .. } => left == at || is_dropped(a, up)
+        _ => false
+    }
+}

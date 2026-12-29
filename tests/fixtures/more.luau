@@ -97,9 +97,7 @@ local _exp_4 = grid[#grid]
 local _original = _exp_4[1]
 _exp_4[1] += 1
 print(_exp_2, _exp_3, _original)
-local outer
-outer()
-function outer()
+local function outer()
 	local inner = function()
 		local deep = function()
 			return #grid
@@ -108,6 +106,7 @@ function outer()
 	end
 	return inner()
 end
+outer()
 local who = dog.name
 local age = dog.age
 if age == nil then

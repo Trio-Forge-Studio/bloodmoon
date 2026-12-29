@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- What a pattern takes out of a parameter can be assigned to, as the parameter itself can, and so can what `catch` is given.
 local function label(_param)
 	local x = _param[1]
@@ -55,9 +54,11 @@ local function deep(_param)
 	return "none"
 end
 local function caught()
-	local _exitType, _returns = TS.try(function()
+	local _success, _error = pcall(function()
 		error(1)
-	end, function(e)
+	end)
+	if not _success then
+		local e = _error
 		local change = function()
 			e = 2
 			return 2
@@ -66,13 +67,10 @@ local function caught()
 		repeat
 			local _caseValue = change()
 			if _exp == _caseValue then
-				return TS.TRY_RETURN, table.pack("changed")
+				return "changed"
 			end
-			return TS.TRY_RETURN, table.pack("kept")
+			return "kept"
 		until true
-	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
 	end
 end
 local function first(_param)

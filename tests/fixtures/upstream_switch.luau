@@ -65,24 +65,24 @@ local function closure(n)
 	local get
 	repeat
 		local _fallthrough = false
+		local later
 		if n == 1 then
 			get = function()
 				return later .. tostring(1)
 			end
 			_fallthrough = true
 		end
-		local later
 		if _fallthrough or n == 2 then
 			later = "l"
 			return if get then get() else later
 		end
+		local other
 		if n == 3 then
 			run(function()
 				return print(other)
 			end)
 			_fallthrough = true
 		end
-		local other
 		if _fallthrough or n == 4 then
 			other = 1
 			other += 1
@@ -94,11 +94,19 @@ end
 local function declares(n)
 	repeat
 		local _fallthrough = false
+		local function make()
+			return "made"
+		end
+		local wait = TS.async(function()
+			return 1
+		end)
+		local function count()
+			return TS.generator(function()
+				coroutine.yield(1)
+			end)
+		end
+		local Held, Kind
 		if n == 1 then
-			local function make()
-				return "made"
-			end
-			local Held
 			do
 				Held = setmetatable({}, {
 					__tostring = function()
@@ -114,7 +122,6 @@ local function declares(n)
 					self.value = 1
 				end
 			end
-			local Kind
 			do
 				local _inverse = {}
 				Kind = setmetatable({}, {
@@ -132,14 +139,6 @@ local function declares(n)
 			return make()
 		end
 		if n == 3 then
-			local wait = TS.async(function()
-				return 1
-			end)
-			local function count()
-				return TS.generator(function()
-					coroutine.yield(1)
-				end)
-			end
 			_fallthrough = true
 		end
 		if _fallthrough or n == 4 then
@@ -150,13 +149,13 @@ local function declares(n)
 end
 local function before(n)
 	repeat
+		local function hoisted()
+			return 1
+		end
 		if n == 1 then
 			return hoisted()
 		end
 		if n == 2 then
-			local function hoisted()
-				return 1
-			end
 		end
 	until true
 	return 0
@@ -164,26 +163,27 @@ end
 -- 3147: a clause that declares the name of what is switched over.
 local function shadow(value, count)
 	local key = value
+	local _exp = key
 	repeat
 		local _fallthrough = false
 		local key
-		if key == "a" then
+		if _exp == "a" then
 			key = "inner"
 			_fallthrough = true
 		end
-		if _fallthrough or key == "b" then
+		if _fallthrough or _exp == "b" then
 			return key
 		end
 	until true
-	local _exp = count
+	local _exp_1 = count
 	repeat
 		local count
-		if _exp == 1 then
+		if _exp_1 == 1 then
 			count = 5
 			print(count)
 			break
 		end
-		if _exp == 2 then
+		if _exp_1 == 2 then
 			print(count)
 		end
 	until true
@@ -194,8 +194,8 @@ local function forward(n)
 	local it = 1
 	repeat
 		local _fallthrough = false
+		local it
 		if n == 0 then
-			local it
 			local read = function()
 				return it
 			end
@@ -287,14 +287,14 @@ local function goes_on(list)
 		end
 	until not (left < 3)
 	for _, n in list do
-		local _exitType, _returns = TS.try(function()
+		local _success, _left = pcall(function()
 			if n == 1 then
-				return TS.TRY_CONTINUE
+				return true
 			elseif n == 2 then
 			end
 			print(n)
-		end, function() end)
-		if _exitType then
+		end)
+		if _success and _left then
 			continue
 		end
 	end

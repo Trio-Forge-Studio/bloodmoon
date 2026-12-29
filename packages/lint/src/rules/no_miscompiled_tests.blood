@@ -1,0 +1,396 @@
+namespace lint
+
+// What `bloodmoon/no-miscompiled` finds, case by case. That each of the first list goes wrong and none of the second does
+// was seen by running them beside JavaScript, as `tests/fixtures/miscompiled_*.ts` does for the plain ones.
+
+const MISCOMPILED: str = "bloodmoon/no-miscompiled"
+
+const FAST: str = "const enum Fast { One = 7, Text = \"abc\" }\nnamespace N { export const enum Inner { Text = \"abc\" } }\nenum Slow { Text = \"abc\" }\n"
+
+test "a method called on a member of a const enum is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        assert tells(l, MISCOMPILED, [
+            "$FAST use(Fast.Text.upper());",
+            "$FAST use(Fast[\"Text\"].size());",
+            "$FAST use(N.Inner.Text.upper());",
+            "$FAST use(Fast.Text[\"upper\"]());",
+            "$FAST use(Fast.Text?.upper());",
+            "$FAST use(Fast.One.idiv(2));"
+        ], [
+            "$FAST use((Fast.Text as string).upper());",
+            "$FAST use((Fast.Text).upper());",
+            "$FAST use(Fast.Text!.upper());",
+            "$FAST const text = Fast.Text; use(text.upper());",
+            "$FAST use(Slow.Text.upper());",
+            "$FAST use(Fast.Text, tostring(Fast.One));",
+            "declare const enum Given { Text = \"abc\" } use(Given.Text.upper());"
+        ])
+        // No other rule asks to take the cast out again.
+        assert counts(l, "@typescript-eslint/no-unnecessary-type-assertion", ["$FAST use((Fast.Text as string).upper(), (Fast.One as number).idiv(2));"]) == [0]
+        assert repairs(l, MISCOMPILED, "$HEAD$FAST\nexport function f() {", [
+            pair("use(Fast.Text.upper());", "use((Fast.Text as string).upper());"),
+            pair("use(Fast[\"Text\"]?.upper());", "use((Fast[\"Text\"] as string)?.upper());"),
+            pair("use(1)\nN.Inner.Text.upper()", "use(1)\n;(N.Inner.Text as string).upper()"),
+            pair("use(Fast.One.idiv(2));", "use((Fast.One as number).idiv(2));")
+        ])
+    }
+}
+
+test "a member of an enum that is named without its enum is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        assert tells(l, MISCOMPILED, [
+            "enum Kind { First = numbers.size(), Second = First + 1 }",
+            "enum Kind { First = 4, Second = math.max(First, 1) }",
+            "enum Kind { First = 4, Second = math.max((First), 1) }",
+            "enum Kind { \"First\" = 4, Second = math.max(First, 1) }",
+            "enum Kind { First = 4, Second = [1].map(() => First)[0] }"
+        ], [
+            "enum Kind { First = numbers.size(), Second = Kind.First + 1, Third = Kind[\"First\"] }",
+            "enum Kind { First = 4, Second = First + 1, Third = (First) }",
+            "enum Kind { First = \"a\", Second = First }",
+            "const enum Kind { First = 4, Second = First * 2 }",
+            "const First = 1; enum Kind { Zeroth = 4, Second = math.max(First, 1) }",
+            "declare enum Kind { First = 4, Second = First }"
+        ])
+        assert repairs(l, MISCOMPILED, "$HEAD{", [
+            pair("enum Kind { First = 4, Second = math.max(First, 1) } use(Kind);", "enum Kind { First = 4, Second = math.max(Kind.First, 1) } use(Kind);"),
+            left("enum Inner { First = 4, Second = [1].map(() => First)[0] } use(Inner);"),
+            left("enum Own { Own = 4, Second = math.max(Own, 1) } use(Own);")
+        ])
+    }
+}
+
+test "a namespace of types before the value of its name is said of" {
+    provide { std.sys.Host } {
+        let types = "export namespace A { export type Id = number }"
+        assert tells(bloodmoon.installed()?, MISCOMPILED, [
+            "namespace N { $types export class A { id: A.Id = 1 } }",
+            "namespace N { $types export const A: A.Id = 1; }",
+            "namespace N { $types export enum A { One } }",
+            "namespace N { $types export namespace A { export const one = 1; } }",
+            "namespace N { $types } namespace N { export const A = 1; }",
+            "namespace N.M { $types export const A = 1; }",
+            "namespace N { export type A = 2; $types export const A = 1; }"
+        ], [
+            "namespace N { export class A { id: A.Id = 1 } $types }",
+            "namespace N { export const A: A.Id = 1; $types }",
+            "namespace N { $types export function A(): A.Id { return 1; } }",
+            "namespace N { $types export let A: A.Id = 1; }",
+            "namespace N { $types export const B = 1; }",
+            "namespace N { $types export declare const A: number; export const B = 1; }",
+            "namespace N { namespace A { export type Id = number } const A: A.Id = 1; export const B = A; }",
+            "declare namespace N { $types export const A: A.Id; }",
+            "$types export const A: A.Id = 1;"
+        ])
+    }
+}
+
+test "an exported let that is taken out of a list is said of" {
+    provide { std.sys.Host } {
+        let pair = "declare function pair(): LuaTuple<[number, number]>;"
+        assert tells(bloodmoon.installed()?, MISCOMPILED, [
+            "export let [a] = [1];",
+            "let [a] = [1]; export { a };",
+            "let [a] = [1]; export { a as b };",
+            "export let [a = 2] = [1];",
+            "export let [, a] = [1, 2];",
+            "export let [a] = [1] as number[];",
+            "$pair export let [a] = pair();",
+            "$pair export let [a] = pair()!;",
+            "namespace N { export let [a] = [1]; }",
+            "let [a, b] = [1, 2]; export { a }; use(b);",
+            "export let [a, { b }] = [1, { b: 2 }];"
+        ], [
+            "$pair const [value] = pair(); export let a = value;",
+            "export let { a } = { a: 1 };",
+            "export let [{ a }] = [{ a: 1 }];",
+            "export let [[a]] = [[1]];",
+            "export let [a, ...others] = [1, 2];",
+            "export let [a] = numbers;",
+            "export let [a] = [...numbers];",
+            "export const [a] = [1];",
+            "let [a] = [1]; use(a);",
+            "function early() { return b; } let [a, b] = [1, 2]; export { a, early };"
+        ])
+    }
+}
+
+test "a let that is exported by two names is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        assert tells(l, MISCOMPILED, [
+            "let count = 1; export { count, count as total };",
+            "export let count = 1; export { count as total };",
+            "let count = 1; export { count as total }; export { count as default };"
+        ], [
+            "let count = 1; export { count };",
+            "let count = 1; export { count as total };",
+            "const count = 1; export { count, count as total };",
+            "function count() {} export { count, count as total };",
+            "let count = 1; export { count }; export type { count as Count };",
+            "let count = 1; const total = count; export { count, total };"
+        ])
+        assert said_of(l, MISCOMPILED, "let count = 1; export { count, count as total };").contains("here total, so count is nil")
+    }
+}
+
+test "a function that is assigned and reads this is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let run = "interface Run { value: number; run(): number; field?: () => number; own?(this: Run): number }\nconst made: Run = { value: 1, run() { return this.value; } };"
+        assert tells(l, MISCOMPILED, [
+            "$run made.run = function () { return this.value; };",
+            "$run made[\"run\"] = function () { return this.value; };",
+            "$run made.field = function () { return this.value; };",
+            "$run made.run = (function () { return this.value; });",
+            "$run made.run = function () { const f = () => this.value; return f(); };",
+            "$run function set(of: Run) { of.run = function () { return this.value + this.value; }; }"
+        ], [
+            "$run made.run = function () { return made.value; };",
+            "$run made.run = function (this: Run) { return this.value; };",
+            "$run made.own = function () { return this.value; };",
+            "$run made.run = () => 1;",
+            "$run made.run = function () { const other = { value: 2, get() { return this.value; } }; return other.get(); };",
+            "$run const other = { value: 1, run: function () { return this.value; } }; use(other);",
+            // There is a `self`, which may be the right one.
+            "class Box { value = 1; run = () => 1; constructor() { this.run = function () { return this.value; }; } }"
+        ])
+        assert said_of(l, MISCOMPILED, "$run made.run = function () { return this.value; };").ends_with("Use made.")
+    }
+}
+
+test "an alias from a namespace of types is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let types = "namespace Types { export type Id = number; export interface Box<T> { of: T } export namespace Inner { export type Id = string } }\nconst enum Fast { One = 1 }\nnamespace Kept { export const one = 1; export type Id = number; export namespace Inner { export type Id = string } }\n"
+        assert tells(l, MISCOMPILED, [
+            "$types import Id = Types.Id; const one: Id = 1; use(one);",
+            "$types import Id = Types.Inner.Id; const one: Id = \"a\"; use(one);",
+            "$types import Id = Kept.Inner.Id; const one: Id = \"a\"; use(one);",
+            "$types import Inner = Types.Inner; const one: Inner.Id = \"a\"; use(one);",
+            "$types import One = Fast.One; use(One);",
+            "$types import Whole = Types; import Id = Whole.Id; const one: Id = 1; use(one);",
+            "$types namespace N { export const one = 1; export import Id = Types.Id; }",
+            "declare namespace Given { type Id = number } import Id = Given.Id; const one: Id = 1; use(one);"
+        ], [
+            "$types type Id = Types.Id; const one: Id = 1; use(one);",
+            "$types import Id = Kept.Id; const one: Id = 1; use(one);",
+            "$types import one = Kept.one; use(one);",
+            "$types import Whole = Types; const one: Whole.Id = 1; use(one);",
+            "enum Slow { One = 1 } import One = Slow.One; use(One);",
+            "import KeyCode = Enum.KeyCode; use(KeyCode.A);"
+        ])
+        assert repairs(l, MISCOMPILED, "$HEAD$types\nnamespace Own { export const one = 1;", [
+            pair("import Id = Types.Id;", "type Id = Types.Id;"),
+            pair("export import Other = Types.Id;", "export type Other = Types.Id;"),
+            left("import Box = Types.Box;"),
+            left("import Inner = Types.Inner;")
+        ])
+    }
+}
+
+/// What the rule says of a project of `files`, a line each, as `FILE:LINE text`.
+priv fn project_says(files: Vec<(str, str)>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, settings.Bad, project.Refused } {
+    set_up("\"recommended\": false, \"rules\": { \"$MISCOMPILED\": \"warn\" }")?
+    for f in files { put("src/${f.0}.ts", f.1)? }
+    let done = run(Asked { dir: "/work/game" })?
+    let lines = ["${rojo.base_name(done.files[f.file].path)}:${syntax.line_col(done.files[f.file].text, f.start).0} ${f.text}" for f in done.found]
+    std.text.join(lines, "\n")
+}
+
+test "a let of another file that is exported again is said of" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let state = ("state", "export let count = 1;\nexport const fixed = 2;\nexport namespace Inner { export let deep = 3; }\n")
+        for (text, way) in [
+            ("import { count } from \"./state\";\nexport { count };\n", "count } from \"./state\"`."),
+            ("import { count } from \"./state\";\nexport { count as total };\n", "count as total } from \"./state\"`."),
+            ("import { count as own } from \"./state\";\nexport default own;\n", "count as default } from \"./state\"`."),
+            ("import { count } from \"./passed\";\nexport { count };\n", "count } from \"./passed\"`."),
+            ("import { Inner } from \"./state\"; import deep = Inner.deep;\nexport { deep };\n", "where it is declared.")
+        ] {
+            let said = project_says([state.clone(), ("passed", "export * from \"./state\";\n"), ("a", text.clone())])?
+            assert said.lines().len() == 1 && said.starts_with("a.ts:2 Luau does not export ") && said.ends_with(way)
+        }
+        for text in [
+            "export { count } from \"./state\";\n",
+            "export * from \"./state\";\n",
+            "import { fixed } from \"./state\";\nexport { fixed };\n",
+            "import { count } from \"./state\";\nconst total = count;\nexport { total };\n",
+            "import { count } from \"./state\";\nexport default (count);\n",
+            "import type { count } from \"./state\";\nexport { count };\n"
+        ] { assert project_says([state.clone(), ("a", text.clone())])? == "" }
+    }
+}
+
+test "a key that is a number in one place and a string in the other is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let of = "const labels = { \"16\": \"a\", \"1.5\": \"b\", [\"18\"]: \"c\", 17: \"d\", \"01\": \"e\" };"
+        let slots = "class Slots { \"3\" = 1; 4 = 2; \"5\"() { return 1; } static \"6\" = 1; own() { return this[4]; } }"
+        assert tells(l, MISCOMPILED, [
+            "$of use(labels[16]);",
+            "$of use(labels[1.5]);",
+            "$of use(labels[18]);",
+            "$of use(labels[\"17\"]);",
+            "$of use((labels)[16]);",
+            "$of const { 16: found } = labels; use(found);",
+            "const all = { labels: { \"16\": 1 } }; use(all.labels[16]);",
+            "const run = { \"16\"() { return 1; } }; use(run[16]());",
+            "$slots use(new Slots()[3]);",
+            "$slots const one = new Slots(); use(one[\"4\"]);",
+            "$slots use(new Slots()[5]());",
+            "$slots use(Slots[6]);",
+            "class Own { \"3\" = 1; get() { return this[3]; } } use(new Own());",
+            "const byNumber: Record<number, string> = { \"1\": \"a\", 2: \"b\" }; use(byNumber);",
+            "function take(of: { [n: number]: string }) { use(of); } take({ \"1\": \"a\" });"
+        ], [
+            "$of use(labels[\"16\"], labels[17], labels[\"01\"], labels[\"1.5\"], labels[\"18\"]);",
+            "$of const { \"16\": found } = labels; use(found);",
+            "$slots use(new Slots()[\"3\"], new Slots()[4], new Slots().own());",
+            "const labels: { 16: string } = { \"16\": \"a\" }; labels[16] = \"b\"; use(labels[16]);",
+            "const labels: Record<string, string> = { \"1\": \"a\", 2: \"b\" }; use(labels);",
+            "const labels: Record<string | number, string> = { \"1\": \"a\" }; use(labels);",
+            "const byNumber: Record<number, string> = { 1: \"a\" }; use(byNumber[1]);",
+            "let labels = { \"16\": \"a\" }; labels = { 16: \"b\" }; use(labels[16]);",
+            "function f(labels: { \"16\": string }) { return labels[16]; }",
+            "const rows = [\"a\", \"b\"]; use(rows[1]);"
+        ])
+        assert repairs(l, MISCOMPILED, "$HEAD$of\nexport function f() {", [
+            pair("use(labels[16]);", "use(labels[\"16\"]);"),
+            pair("use(labels[\"17\"]);", "use(labels[17]);"),
+            pair("use(labels[18]);", "use(labels[\"18\"]);")
+        ])
+    }
+}
+
+test "an alias of a type that hides a value is said of" {
+    provide { std.sys.Host } {
+        let types = "namespace Kept { export const one = 1; export type Id = number }\nnamespace Types { export type Id = number }\n"
+        assert tells(bloodmoon.installed()?, MISCOMPILED, [
+            "$types const Id = 1; import Id = Kept.Id; use(Id);",
+            "$types const Id = 1; import Id = Types; use(Id);",
+            "$types function Id() {} import Id = Kept.Id; Id();",
+            "$types export const Id = 1; import Id = Kept.Id;",
+            "$types namespace N { export const Id = 1; import Id = Kept.Id; export const other: Id = Id; }"
+        ], [
+            "$types const Id = 1; import Own = Kept.Id; use(Id);",
+            "$types const Id = 1; type Id = Kept.Id; use(Id);",
+            "$types import Id = Kept.Id; const Id = 1; use(Id);",
+            "$types const Id = 1; use(Id); import Id = Kept.Id;",
+            "$types let Id = 1; import Id = Kept.Id; Id = 2; use(Id);"
+        ])
+    }
+}
+
+test "an exported alias of a let is said of" {
+    provide { std.sys.Host } {
+        let inner = "namespace Inner { export let count = 1; export const fixed = 2; export namespace Deep { export let more = 3; } }"
+        assert tells(bloodmoon.installed()?, MISCOMPILED, [
+            "$inner export import count = Inner.count;",
+            "$inner namespace Outer { export import count = Inner.count; }",
+            "$inner namespace Outer { export import more = Inner.Deep.more; }",
+            "$inner import Deep = Inner.Deep; export import more = Deep.more;",
+            "$inner import count = Inner.count; export { count };"
+        ], [
+            "$inner export import fixed = Inner.fixed;",
+            "$inner export import Deep = Inner.Deep;",
+            "$inner import count = Inner.count; use(count);",
+            "$inner use(Inner.count);"
+        ])
+    }
+}
+
+test "values that a circle with an export type * loses are said of" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let main = ("main", "import { own } from \"./a\";\nimport { count } from \"./b\";\nexport const both = [own, count];\n")
+        let types = "export type * from \"./b\";\nexport const own = 1;\nexport type Own = number;\n"
+        let two = project_says([("a", types.clone()), ("b", "export const count = 2;\nexport * from \"./a\";\n"), main.clone()])?
+        assert two.lines().len() == 2
+        assert two.contains("a.ts:1 Luau does not export own: \"./b\" passes that back") && two.contains("b.ts:2 Luau does not export count: \"./a\" passes that back")
+        let three = project_says([("a", types.clone()), ("b", "export const count = 2;\nexport * from \"./c\";\n"), ("c", "export const third = 3;\nexport * from \"./a\";\n"), main.clone()])?
+        assert three.lines().len() == 3 && three.contains("b.ts:2 Luau does not export count:") && three.contains("c.ts:2 Luau does not export third:")
+        // The ways round, a circle of values, which stops by itself, and one that loses only types.
+        for files in [
+            [("a", "export type { Kept } from \"./b\";\nexport const own = 1;\n"), ("b", "export type Kept = string;\nexport const count = 2;\nexport * from \"./a\";\n")],
+            [("a", types.clone()), ("b", "export const count = 2;\nexport { own } from \"./a\";\n")],
+            [("a", types.replace("export type *", "export *")), ("b", "export const count = 2;\nexport * from \"./a\";\n")],
+            [("a", types.clone()), ("b", "export const count = 2;\n")]
+        ] {
+            assert project_says([files[0].clone(), files[1].clone(), main.clone()])? == ""
+        }
+        assert project_says([("a", "export type * from \"./b\";\nexport type Own = number;\n"), ("b", "export type Count = number;\nexport * from \"./a\";\n")])? == ""
+    }
+}
+
+test "a place in an ArrayLike is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        assert tells(l, MISCOMPILED, [
+            "function f(l: ArrayLike<number>) { return l[0]; }",
+            "function f(l?: ArrayLike<number>) { return l?.[0]; }",
+            "function f(l?: ArrayLike<number>) { return l![0]; }",
+            "function f<T extends ArrayLike<number>>(l: T) { return l[0]; }",
+            "function f<T extends ArrayLike<number> | undefined>(l: T) { return l![0]; }",
+            "function f(l: ArrayLike<number> & { readonly brand: \"own\" }) { return l[0]; }",
+            "interface Own extends ArrayLike<number> {} function f(l: Own) { return l[0]; }",
+            "function f(l: ArrayLike<number> | number[]) { return l[0]; }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) use(l[i]); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < 5; i += 2) { if (i !== 2) use(l[i]!); } }",
+            "const FIRST = 0; function f(l: ArrayLike<number>) { for (let i = FIRST; i < l.size(); i++) use(l[i]); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; l[i] !== undefined; i++) use(i); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) { for (let j = 1; j < 3; j++) use(() => l[i], j); } }"
+        ], [
+            "function f(l: ReadonlyArray<number>) { return l[0]; }",
+            "function f(l: number[]) { return l[0]; }",
+            "function f(l: [number, string]) { return l[0]; }",
+            "function f(l: number[] | readonly string[]) { return l[0]; }",
+            "interface Own extends Array<number> {} function f(l: Own) { return l[0]; }",
+            "function f(l: number[] & { readonly brand: \"own\" }) { return l[0]; }",
+            "function f(l?: readonly number[] & { readonly brand: \"own\" }) { return l?.[0]; }",
+            "function f(l: (number[] & { readonly brand: \"own\" }) | string[]) { return l[0]; }",
+            "function f<T extends unknown[]>(l: T) { return l[0]; }",
+            "function f<T extends readonly string[]>(l: T) { return l[0]; }",
+            "function f<T extends number[] | undefined>(l: T) { return l![0]; }",
+            "function f<T extends number[] | undefined>(l: T) { return l?.[0]; }",
+            "function f<T extends [number, string]>(l: T) { return l[0]; }",
+            "function f<U extends number[], T extends U>(l: T) { return l[0]; }",
+            "function f<T extends { list: number[] }>(l: T[\"list\"]) { return l[0]; }",
+            "function f<T extends Callback>(...l: Parameters<T>) { return l[0]; }",
+            "function f(l: ArrayLike<number>) { return l.size(); }",
+            "function f(l: ArrayLike<number>) { return l[\"size\"](); }",
+            "function f(l: { [n: number]: string }) { return l[0]; }",
+            "function f(l: Omit<number[], \"push\">) { return l[0]; }",
+            "function f(l: ArrayLike<number> & Omit<number[], \"push\">) { return l[0]; }",
+            "function f(l: (ArrayLike<number> & Omit<number[], \"push\">) | string[]) { return l[0]; }",
+            "function f<T extends ArrayLike<number> & Omit<number[], \"push\">>(l: T) { return l[0]; }",
+            "interface Own extends ArrayLike<number>, Omit<number[], \"push\"> {} function f(l: Own) { return l[0]; }",
+            "function f(l: any) { return l[0]; }",
+            "function f(l: number[]) { for (let i = 0; i < l.size(); i++) use(l[i]); }",
+            // These may count from 1 already.
+            "const l: ArrayLike<number> = [1, 2]; use(l[1]);",
+            "function f(l: ArrayLike<number>, at: number) { return l[at]; }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) use(l[i + 1]); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) use(l[i - 1]); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) { const at = i; use(l[at]); } }",
+            "function f(l: ArrayLike<number>) { for (let i = 1; i <= l.size(); i++) use(l[i]); }",
+            "function f(l: ArrayLike<number>, i: number) { for (i = 0; i < l.size(); i++) use(l[i]); }",
+            // The variable is another one before the place is read.
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < l.size();) { i++; use(l[i]); } }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i++ < l.size();) use(l[i]); }",
+            "function f(l: ArrayLike<number>) { for (let i = 0; i < 5; i++, use(l[i])) use(i); }"
+        ])
+        assert said_of(l, MISCOMPILED, "function f(l: ArrayLike<number>) { return l[0]; }").contains("so it gives nil.")
+        // Only a loop that ends at the size of the same list surely leaves its last element out.
+        for (head, is_known) in [
+            ("let i = 0; i < l.size(); i++", true), ("let i = 0; l.size() > i; i += 1", true), ("let i = 0; i <= l.size(); i++", false), ("let i = 0; i < other.size(); i++", false),
+            ("let i = 0; i < l.size(); i += 2", false), ("let i = 0; i < 5; i++", false)
+        ] {
+            let said = said_of(l, MISCOMPILED, "function f(l: ArrayLike<number>, other: ArrayLike<number>) { for ($head) use(l[i]); }")
+            assert said.contains("so the first turn of the loop gives nil") && said.contains(", and the last element is never read.") == is_known
+        }
+        let changed = said_of(l, MISCOMPILED, "function f(l: ArrayLike<number>, other: ArrayLike<number>) { for (let i = 0; i < l.size(); i++) { use(l[i]); l = other; } }")
+        assert changed.contains("so the first turn of the loop gives nil. ")
+    }
+}

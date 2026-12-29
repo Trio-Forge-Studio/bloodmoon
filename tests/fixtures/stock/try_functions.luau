@@ -196,7 +196,9 @@ end)
 show("nested", function()
 	TS.try(function()
 		TS.try(function()
-			fails()
+			if num() > 0 then
+				fails()
+			end
 		end, function()
 			return function()
 				return 12

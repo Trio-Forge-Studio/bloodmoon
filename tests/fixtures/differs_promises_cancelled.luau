@@ -17,22 +17,22 @@ local function open()
 	}
 end
 local valueOf = TS.async(function(promise)
-	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, table.pack(`{TS.await(promise)}`)
-	end, function()
-		return TS.TRY_RETURN, table.pack("lost")
+	local _success, _left, _value = pcall(function()
+		return true, `{TS.await(promise)}`
 	end)
-	if _exitType then
-		return unpack(_returns, 1, _returns.n)
+	if not _success then
+		return "lost"
+	elseif _left then
+		return _value
 	end
 end)
 local all = TS.async(function()
 	local _binding = open()
 	local promise = _binding.promise
 	local finish = _binding.finish
-	TS.try(function()
+	pcall(function()
 		TS.await(TS.Promise.all({ promise, TS.Promise.reject("bad") }))
-	end, function() end)
+	end)
 	finish()
 	return valueOf(promise)
 end)
@@ -56,11 +56,11 @@ local thenInside = TS.async(function()
 	local _binding = open()
 	local promise = _binding.promise
 	local finish = _binding.finish
-	TS.try(function()
+	pcall(function()
 		TS.await(TS.Promise.all({ promise:andThen(function(n)
 			return n
 		end), TS.Promise.reject("bad") }))
-	end, function() end)
+	end)
 	finish()
 	return valueOf(promise)
 end)
@@ -72,9 +72,9 @@ local keptForAll = TS.async(function()
 	local kept = promise:andThen(function(n)
 		return n
 	end)
-	TS.try(function()
+	pcall(function()
 		TS.await(TS.Promise.all({ promise, TS.Promise.reject("bad") }))
-	end, function() end)
+	end)
 	finish()
 	return `{TS.await(valueOf(kept))} {TS.await(valueOf(promise))}`
 end)

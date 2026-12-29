@@ -1,0 +1,79 @@
+namespace lower
+
+/// The first variable of file `at`, whose Luau is `body`, that Luau has no place for, if there is one. roblox-ts
+/// writes the file without a word, and it does not load. `luau/places.blood` counts.
+pub fn Lower.one_too_many(mut l: Lower, a: syntax.Ast, at: u64, body: Vec<luau.Stmt>) -> Option<check.Diag> {
+    if luau.one_too_many(body, MARK) is .None { return .None }
+    // Lowered once more, with a comment before the code of each statement that says where it starts.
+    let place = std.mem.replace(mut l.place, Place.standard())
+    place.marks = starts_of(a, at)
+    let again = l.tree(a, at, move place)
+    let .Some(extra) = luau.one_too_many(again.body, MARK) else { return .None }
+    if extra.used_by is .Some(function) { return .Some(too_many_around(l.c.b, a, at, extra, function)) }
+    let of = if extra.is_file { "a file" } else { "a function" }
+    let what = if extra.name == "" { "this needs one more" } else { "`${extra.name}` is one more" }
+    let to = if extra.is_file { "another file, a function or a block, `{ }`" } else { "a function of its own or a block, `{ }`" }
+    let text = "Luau allows ${luau.MOST_LOCALS} local variables at once in $of, and $what. Move a part of it into $to"
+    let statement = statement_of(a, at, extra.mark)
+    let node = if extra.name == "" { statement } else { declaration_of(l.c.b, a, at, statement, extra.name) ?? statement }
+    .Some(check.Diag { node, code: syntax.OWN, text: move text })
+}
+
+/// The error of a function that uses more variables of the functions around it than Luau has room for. It stands at the
+/// declaration of the one too many, or, when the program declares none for it, at the function.
+priv fn too_many_around(b: check.Bound, a: syntax.Ast, at: u64, extra: luau.Extra, function: str) -> check.Diag {
+    let user = statement_of(a, at, function)
+    let declared: Option<u32> = if extra.name == "" { .None } else { declaration_of(b, a, at, statement_of(a, at, extra.mark), extra.name) }
+    let line = syntax.line_col(a.files[at].text, a.nodes[user].start).0
+    // `this` is `self` in Luau.
+    let name = if extra.name == "self" && declared is .None { "this" } else { extra.name.clone() }
+    let what = if name == "" { "the function on line $line needs one more" } else { "`$name` is one too many for the function on line $line" }
+    let text = "Luau lets a function use ${luau.MOST_UPVALUES} variables of the functions around it, and $what. Move a part of it into a function outside, or put several variables into one table"
+    check.Diag { node: declared ?? user, code: syntax.OWN, text: move text }
+}
+
+/// Counts the variables of `t`, a file with so many that it has to be done. Apart, as few files need it.
+@inline(never)
+fn Lower.count_places(mut l: Lower, a: syntax.Ast, at: u64, mut t: Tree) {
+    if l.one_too_many(a, at, t.body) is .Some(d) { t.diags.push(d) }
+}
+
+/// A mark for each place where something starts in file `at`: its line is that place, counted from 1.
+priv fn starts_of(a: syntax.Ast, at: u64) -> Vec<Mark> {
+    let starts: Vec<u32> = []
+    for id in a.files[at].first..=a.files[at].root { starts.push(a.nodes[id].start) }
+    starts.sort()
+    let out: Vec<Mark> = []
+    for s in starts {
+        if out.len() == 0 || out[out.len() - 1].at != s { out.push(Mark { at: s, line: s + 1 }) }
+    }
+    out
+}
+
+/// The statement that `mark`, what a comment says, is before, or the file.
+priv fn statement_of(a: syntax.Ast, at: u64, mark: str) -> u32 {
+    let (first, root) = (a.files[at].first, a.files[at].root)
+    let digits = mark.split(" ")[0].clone()
+    let start = (std.num.parse_u64(digits) ?? 0).to_u32()
+    if start == 0 { return root }
+    // Of all that starts there, the largest, which has the highest number, but for the file itself.
+    let whole = root
+    for id in first..root {
+        if a.nodes[id].start == start - 1 && a.nodes[id].end > start - 1 { whole = id }
+    }
+    whole
+}
+
+/// The declaration of the variable called `name` that `statement` speaks of.
+priv fn declaration_of(b: check.Bound, a: syntax.Ast, at: u64, statement: u32, name: str) -> Option<u32> {
+    let (first, root) = (a.files[at].first, a.files[at].root)
+    for id in first..root {
+        if a.nodes[id].start < a.nodes[statement].start || a.nodes[id].end > a.nodes[statement].end { continue }
+        let .Ident(found) = a.nodes[id].data else { continue }
+        if found != name || b.of[id] == check.NO_SYM { continue }
+        for d in b.syms[b.of[id]].decls {
+            if a.file_of(d) == at { return .Some(d) }
+        }
+    }
+    .None
+}
