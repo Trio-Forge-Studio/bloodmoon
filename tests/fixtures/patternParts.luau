@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- What a pattern that is a parameter names is kept in no variable of its own: roblox-ts takes it
 -- for one that cannot change, except inside a `let`.
 local Size
@@ -106,17 +105,21 @@ for _, _binding in { { 1, 2 } } do
 end
 local first, second = 1, 2
 print(first, second, next())
-TS.try(function()
+local _success, _error = pcall(function()
 	next()
-end, function(e)
-	print(e, next())
 end)
+if not _success then
+	local e = _error
+	print(e, next())
+end
 local run = function()
-	TS.try(function()
+	local _success_1, _error_1 = pcall(function()
 		next()
-	end, function(e)
-		print({ e, next() })
 	end)
+	if not _success_1 then
+		local e = _error_1
+		print({ e, next() })
+	end
 	for _, x in { 1 } do
 		print({ x, next() })
 	end
@@ -140,4 +143,5 @@ do
 end
 inLet = inConst
 print(part, whole, sums, writes, named, run, Made)
+run()
 return nil

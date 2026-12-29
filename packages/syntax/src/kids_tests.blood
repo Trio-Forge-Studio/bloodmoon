@@ -1,0 +1,56 @@
+namespace syntax
+
+/// What `k` says, as a list, or nothing when it says that a list has to be made.
+priv fn listed_by(k: Kids) -> Option<Vec<u32>> {
+    match k {
+        .None => .Some([])
+        .One(x) => .Some([x])
+        .Two(x, y) => .Some([x, y])
+        .Three(x, y, z) => .Some([x, y, z])
+        .List(items) => .Some(items.to_vec())
+        .Led(x, items) => {
+            let all: Vec<u32> = [x]
+            for i in items { all.push(i) }
+            .Some(move all)
+        }
+        .Listed => .None
+    }
+}
+
+test "the children of a node are the same, in the same order, with a list of them and without" {
+    provide { std.sys.Host } {
+        let whole = Ast.new()
+        for dir in ["tests/fixtures", "tests/fixtures/refused", "tests/fixtures/conformance"] {
+            for e in std.sys.Fs.list(dir)? {
+                if !e.name.ends_with(".ts") && !e.name.ends_with(".tsx") { continue }
+                let path = "$dir/${e.name}"
+                let text = std.sys.Fs.read_text(path)?
+                let one = parse_file(Ast.new(), path, text) catch { Syntax { .. } => continue }
+                whole.take_file(mut one, 0)
+            }
+        }
+        // By kind of answer: how often it was given, and how often with something in it.
+        let seen: Vec<u64> = Vec.filled(7, 0)
+        for id in 0..whole.nodes.len() {
+            let at = id.to_u32()
+            let k = whole.kids(at)
+            seen[match k { .None => 0, .One(_) => 1, .Two(_, _) => 2, .Three(_, _, _) => 3, .List(_) => 4, .Led(_, _) => 5, .Listed => 6 }] += 1
+            if listed_by(k) is .Some(got) { assert got == whole.children(at) }
+        }
+        for n in seen { assert n > 100 }
+    }
+}
+
+test "the children of nodes that are rare in the fixtures come in the order they are written" {
+    // Each has all it may have, and those that look alike hold their children the other way round.
+    let texts = [
+        "do { a } while (b); while (c) { d } if (e) f; else g; if (h) i; j ? k : l; m[n]; o as P; q satisfies R; <T>u; v(w, x); y<Z>(1); switch (a) { case b: }",
+        "type A = { [k: string]: B } & [c: C, D?] | E[F] | typeof g<H> | `a$${I}`; function f(x: unknown): x is J { return } function g(x: unknown): asserts x {} function h(x: unknown): asserts x is K {}"
+    ]
+    for text in texts {
+        let a = parse_file(Ast.new(), "a.ts", text)?
+        for id in 0..a.nodes.len() {
+            if listed_by(a.kids(id.to_u32())) is .Some(got) { assert got == a.children(id.to_u32()) }
+        }
+    }
+}

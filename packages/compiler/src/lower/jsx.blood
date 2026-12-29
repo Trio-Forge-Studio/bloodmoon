@@ -189,7 +189,7 @@ priv fn Lower.jsx_attrs(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, at
             }
             .Spread(expr) => {
                 let ty = l.type_of(a, expr)
-                if l.macro_only(ty) { l.refuse(attrs[i], rbxts.NO_MACRO_OBJECT_SPREAD) }
+                l.refuse_macro_spread(a, attrs[i], ty)
                 let whole = l.is_object(ty) && !l.may_be_no_table(ty)
                 if i == 0 && whole {
                     let clone = luau.lib_call("table", "clone", [l.expr(a, mut out, expr)])
@@ -246,27 +246,6 @@ pub fn Lower.is_object(l: Lower, ty: u32) -> bool {
 
 pub fn Lower.is_plain_object(l: Lower, ty: u32) -> bool {
     l.c.t.kinds[ty] is .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Space { .. } | .ClassOf { .. }
-}
-
-/// Library types roblox-ts refuses to spread: their members exist only as macros.
-const NO_SPREAD: [str; 9] = ["ReadonlyArray", "Array", "ReadonlyMap", "WeakMap", "Map", "ReadonlySet", "WeakSet", "Set", "String"]
-
-/// Whether `ty`, or the first member of it that is named, is one of the `NO_SPREAD` types.
-pub fn Lower.macro_only(l: Lower, ty: u32) -> bool {
-    let parts: Vec<u32> = if l.c.t.kinds[ty] is .Inter(items) { items.clone() } else { l.c.t.parts(ty) }
-    for part in parts {
-        match l.c.t.kinds[part] {
-            .Ref { sym, name, .. } => {
-                for m in NO_SPREAD {
-                    if m == name { return l.c.b.syms[sym].lib }
-                }
-                return false
-            }
-            .Object(_) => { return false }
-            _ => {}
-        }
-    }
-    false
 }
 
 /// The children that are passed on: not blank text, nor empty braces.

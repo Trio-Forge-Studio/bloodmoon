@@ -38,6 +38,7 @@ function called(n: number) {
 }
 function held(n: number) {
 	try {
+		if (n < 0) error("thrown", 0);
 		return { f: () => n };
 	} catch {
 		return { f: () => -1 };
@@ -52,5 +53,5 @@ function named(n: number) {
 		return () => -1;
 	}
 }
-print(called(1), held(2).f(), named(3)(), named(-2)());
+print(called(1), held(2).f(), held(-2).f(), named(3)(), named(-2)());
 export {};

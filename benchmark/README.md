@@ -106,6 +106,9 @@ project on TypeScript 6.0.3 in the order of types of 7.1.2, byte for byte. Each 
 program. It times nothing. It exits 0 when all is the same, and otherwise names each file that
 differs, with the first line that does.
 
+It also generates the medium game, whose files the small one lacks, and names each import between
+them that leads to no file. That builds nothing and takes well under a second.
+
 It keeps what it needs in one folder per machine, shared by every checkout:
 `%LOCALAPPDATA%\bloodmoon-benchmark` on Windows, `~/.cache/bloodmoon-benchmark` elsewhere, or
 `$BLOODMOON_BENCH_CACHE`.
@@ -264,6 +267,10 @@ game that shows only with Flamework, in the order of names in its lists and guar
 `roblox-ts-seven`, as in `check.mjs`, and `roblox-ts-dev` is the one that is timed. A Bloodmoon from before is compared with `roblox-ts-dev`:
 `--reference roblox-ts-dev` of `against.mjs`.
 
+**Some files are Bloodmoon's own on purpose**, and a build has to have exactly these: the library in `include/`, and the Luau of the files that
+`tests/fixtures/ours/benchmark.txt` lists. `check.mjs` reads the same list. The runner takes both from the commit that the program was built from,
+which `PATH.json` beside it or `commit` in `BLOODMOON_ALSO` names, and else from this checkout (`lib/own.mjs`). The reports count them.
+
 `BLOODMOON_SRC=DIR` builds `bloodmoon` from another checkout instead of this one.
 
 ### Compilers of your own
@@ -309,7 +316,12 @@ The source is the same, and so is what surrounds it, but for what a stack of you
 For each size, variant and compiler, in its own copy of the project:
 
 - **Full build**: `out/` and `include/` deleted, then a build.
-- **No change**: a build right after another.
+- **No change**: a build that finds nothing to do. Bloodmoon trusts a file by its size and time only when it
+  was at least 2 seconds old as the last build with real work began. Right after a full build that holds
+  for none of the output, and each build without a change reads all of it again. So before the first timed
+  build every compiler's project goes through the same steps, untimed: a build, a pause until the files are
+  old enough, a build with the leaf edited, and a build with the edit taken back. The results say how many
+  files were still too young after that.
 - **Leaf edited**: the file the fewest others depend on, among those of every variant, gets a
   constant of its own that changes its Luau but none of its types (`const benchmarkEdit = N`),
   then a build. That is what a change inside a function body costs.

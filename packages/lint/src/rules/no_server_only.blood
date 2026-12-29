@@ -5,22 +5,44 @@ const SERVER_ONLY: str = "bloodmoon/no-server-only"
 /// The services whose contents Roblox keeps on the server. A player's game has them as well, with nothing inside.
 const KEPT_ON_SERVER: [str; 2] = ["ServerScriptService", "ServerStorage"]
 
-/// `bloodmoon/no-server-only`: a script of the player that asks for `ServerStorage` or `ServerScriptService`. There is no fix: what it looks
-/// for has to be somewhere else in the game.
+/// The calls that only the server may make, and the service of each. Roblox does not say whether they fail themselves or the first read of what they
+/// give, so the text does not either. That the player may have the
+/// service itself is no fault yet. Roblox only says of the services as a whole that a player's script cannot use them, so what does not get at a store
+/// is not here.
+const OPENS: [(str, str); 7] = [
+    ("GetDataStore", "DataStoreService"),
+    ("GetGlobalDataStore", "DataStoreService"),
+    ("GetOrderedDataStore", "DataStoreService"),
+    ("ListDataStoresAsync", "DataStoreService"),
+    ("GetHashMap", "MemoryStoreService"),
+    ("GetQueue", "MemoryStoreService"),
+    ("GetSortedMap", "MemoryStoreService")
+]
+
+/// `bloodmoon/no-server-only`: a script of the player that asks for `ServerStorage` or `ServerScriptService`, or opens a store of data. There is no
+/// fix: what it looks for has to be somewhere else in the game.
 priv fn no_server_only(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
     if !l.on_client { return }
     match a.nodes[id].data {
         .Call { callee, args, .. } => {
-            let .Member { object, name, .. } = a.nodes[bare(a, callee)].data else { return }
+            let at = bare(a, callee)
+            let .Member { object, name, .. } = a.nodes[at].data else { return }
+            for (call, service) in OPENS {
+                if call != name || !is_roblox_class(a, mut c, object, service) { continue }
+                let what = if service == "DataStoreService" { "data stores" } else { "memory stores" }
+                // In a `pcall` too: for a player it never works. `const data = RunService.IsServer() ? … : undefined; data?.GetDataStore("a")` is right.
+                if !is_side_known(a, c, id) && !asks_side(a, c, object, 3) { l.report(a, at, "Only the server can use $what: a script of the player gets an error. Call $name() on the server, and send the player what it needs.", .None) }
+                return
+            }
             if (name != "GetService" && name != "FindService") || args.len() == 0 { return }
             let service = match a.nodes[untyped(a, args[0])].data {
                 .Str(raw) | .TplText(raw) => syntax.cooked(raw)
                 _ => { return }
             }
-            if project.one_of(KEPT_ON_SERVER, service) && is_the_game(a, mut c, object) { l.asked_for(a, c, id, service) }
+            if project.one_of(KEPT_ON_SERVER, service) && is_roblox_class(a, mut c, object, "DataModel") { l.asked_for(a, c, id, service) }
         }
         .Member { object, name, .. } => {
-            if project.one_of(KEPT_ON_SERVER, name) && is_the_game(a, mut c, object) { l.asked_for(a, c, id, name) }
+            if project.one_of(KEPT_ON_SERVER, name) && is_roblox_class(a, mut c, object, "DataModel") { l.asked_for(a, c, id, name) }
         }
         .Import { spec, items, type_only: false, .. } => {
             if name_text(a, spec) != "@rbxts/services" { return }
@@ -34,9 +56,10 @@ priv fn no_server_only(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32
     }
 }
 
-priv fn is_the_game(a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+/// Whether the expression `id` is known to be a `class` of Roblox, or nothing.
+priv fn is_roblox_class(a: syntax.Ast, mut c: check.Checker, id: u32, class: str) -> bool {
     let .Some(ty) = loose_type_of(mut c, a, id) else { return false }
-    !c.t.is_any(ty) && is_builtin(mut c, a, c.non_null(ty), ["DataModel"])
+    !c.t.is_any(ty) && is_builtin(mut c, a, c.non_null(ty), [class.clone()])
 }
 
 /// The expression `id` gives `service`.
