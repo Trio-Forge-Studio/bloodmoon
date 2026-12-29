@@ -30,6 +30,9 @@
 
 ### Faster
 
+- **A name that does not exist in `IsA` of an `EnumItem` is an error at once everywhere**, in a callback too: `items.filter((x) => x.IsA("Nope"))` over a
+  list of `EnumItem`. The build did not end within ten minutes.
+
 ## 0.1.0-alpha.11
 
 Bloodmoon has a library of its own, and `bloodmoon tree` gives your map types. Many places where the game did something else than your TypeScript
