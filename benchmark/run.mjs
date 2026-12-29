@@ -42,8 +42,10 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { BENCH, VARIANTS, assemble, sourceFiles, stackDir, writeFlameworkBuild } from "./lib/assemble.mjs";
 import { BLOODMOON_EXE, COMPILERS, addCompilers, byId } from "./lib/compilers.mjs";
+import { SETTLED, stateOfFolder } from "./lib/folder.mjs";
 import { measure } from "./lib/measure.mjs";
 import { hashes, outputs, compare, luauOnly } from "./lib/compare.mjs";
+import { withOwn } from "./lib/own.mjs";
 import { importGraph, pickEdits, applyEdit } from "./lib/graph.mjs";
 import { largePagesAllowed, machine, load } from "./lib/machine.mjs";
 import { generate, SIZES } from "./generator/generate.mjs";
@@ -237,6 +239,8 @@ for (const size of sizes) {
 		const state = stateOf("full", 0);
 		const key = () => `leaf${state.leaf}-hub${state.hub}${state.typed ? "t" : ""}`;
 		const refSnapshots = new Map();
+		const ownOf = new Map();
+		const own = c => ownOf.get(c.id) ?? ownOf.set(c.id, c.own?.(variant) ?? {}).get(c.id);
 		const setState = (c, leaf, hub) => {
 			const dir = projects[`${variant}/${c.id}`];
 			applyEdit(dir, edits.leaf, leaf, originals[c.id][edits.leaf]);
@@ -275,7 +279,9 @@ for (const size of sizes) {
 				// In a round without its reference, what that wrote last for the same edit after the same edit.
 				const [, round] = step.split("|");
 				const want = c.reference && (refSnapshots.get(`${c.reference}|${step}`) ?? refSnapshots.get(`${c.reference}|${scenario}|${lastLike(Number(round))}`));
-				if (want) build.check = compare(all, want.files, { gotTexts: texts, wantTexts: want.texts, divergences: c.divergences });
+				if (!want) return;
+				const expected = withOwn(want, own(c));
+				build.check = compare(all, expected.files, { gotTexts: texts, wantTexts: expected.texts, own: expected.own, divergences: c.divergences });
 			};
 			return { build, compared };
 		};
@@ -342,19 +348,31 @@ for (const size of sizes) {
 	// What a turn begins with: every project built from the original source. Not timed, so four at a time. A full build
 	// begins from nothing, so there it only brings what the others read into memory: roblox-ts would take minutes.
 	const settle = async scenario => {
-		const todo = games.flatMap(g => {
-			Object.assign(g.state, g.stateOf("full", 0));
-			return timedOnes(g).filter(c => scenario !== "full" || c.reference).map(c => ({ g, c }));
-		});
-		const worker = async () => {
-			for (let next; (next = todo.shift()); ) {
-				const { g, c } = next;
-				g.setState(c, 0, 0);
-				const { build } = await g.buildOnce(c, "settle", "settle");
-				if (build.code !== 0) log(`  ${g.variant} ${c.id}: exit ${build.code}, ${build.luauFiles} Luau files, not a timing`);
-			}
+		const began = new Map();
+		const buildAll = async state => {
+			const todo = games.flatMap(g => {
+				Object.assign(g.state, state(g));
+				return timedOnes(g).filter(c => scenario !== "full" || c.reference).map(c => ({ g, c }));
+			});
+			const worker = async () => {
+				for (let next; (next = todo.shift()); ) {
+					const { g, c } = next;
+					g.setState(c, g.state.leaf, g.state.hub);
+					began.set(`${g.variant} ${c.id}`, Date.now());
+					const { build } = await g.buildOnce(c, "settle", "settle");
+					if (build.code !== 0) log(`  ${g.variant} ${c.id}: exit ${build.code}, ${build.luauFiles} Luau files, not a timing`);
+				}
+			};
+			await Promise.all([worker(), worker(), worker(), worker()]);
 		};
-		await Promise.all([worker(), worker(), worker(), worker()]);
+		await buildAll(g => g.stateOf("full", 0));
+		if (scenario !== "noop") return undefined;
+		// A build with nothing to do depends on what the one before it left (lib/folder.mjs). So every program gets the same: once all that it wrote is old
+		// enough, the leaf is edited and built, and taken back and built.
+		await new Promise(done => setTimeout(done, SETTLED + 500));
+		await buildAll(g => g.stateOf("leaf", 0));
+		await buildAll(g => g.stateOf("full", 0));
+		return Object.fromEntries(games.map(g => [g.variant, Object.fromEntries(timedOnes(g).map(c => [c.id, stateOfFolder(projects[`${g.variant}/${c.id}`], began.get(`${g.variant} ${c.id}`))]))]));
 	};
 
 	// One turn of the machine for each kind of build: its rounds, with the compilers of all variants in random order.
@@ -368,7 +386,8 @@ for (const size of sizes) {
 			const turn = await slot("measure", `${size} ${scenario}`, async () => {
 				const began = Date.now();
 				const turn = { ...about, size, kind: scenario, runner, started: new Date().toISOString(), load: { before: load() }, steady: [] };
-				await settle(scenario);
+				const folders = await settle(scenario);
+				if (folders) turn.folders = folders;
 				if (steadyExe) turn.steady.push(await steady({ exe: steadyExe, dir: steadyDir }));
 				for (let r = 0, longest = 0, from = Date.now(); r < ROUNDS && Date.now() - began + longest < LONGEST; r++) {
 					// After the usual rounds only those go on that miss builds. None pauses for a round: an edit would then find its work done.
@@ -511,10 +530,10 @@ for (const size of sizes) {
 		const watch = turns.find(t => t.kind === `watch-${variant}`)?.watch;
 		if (watch) vr.watch = watch;
 	}
-	for (const { kind, started, finished, load, steady, runner, timed } of turns) {
+	for (const { kind, started, finished, load, steady, runner, timed, folders } of turns) {
 		const each = Object.values(timed ?? {}).flatMap(v => Object.values(v));
 		const others = each.length > 0 ? Math.max(0, ...each.map(builds => during(builds.filter(b => !b.disturbed)) ?? 0)) : undefined;
-		results.turns.push({ size, kind, started, finished, load, steady, runner, others, builds: each.flat().length, again: each.flat().filter(b => b.disturbed).length });
+		results.turns.push({ size, kind, started, finished, load, steady, runner, folders, others, builds: each.flat().length, again: each.flat().filter(b => b.disturbed).length });
 	}
 }
 results.started = results.turns.map(t => t.started).sort()[0];
@@ -526,7 +545,7 @@ const why = flag("trial") ? ["a trial"] : [];
 if (why.length > 0) results.notKept = why;
 const dir = path.resolve(why.length > 0 ? path.join(WORK, "not-kept") : (option("results") ?? (chosen.some(c => c.brought) ? path.join(WORK, "results") : path.join(BENCH, "results"))));
 fs.mkdirSync(dir, { recursive: true });
-const slim = JSON.parse(JSON.stringify(results, (k, v) => (k === "runs" && Array.isArray(v) ? v.map(({ check, ...rest }) => ({ ...rest, check: check && { identical: check.identical, different: check.different, documented: check.documented, unexplained: check.unexplained, missing: check.missing, extra: check.extra } })) : v)));
+const slim = JSON.parse(JSON.stringify(results, (k, v) => (k === "runs" && Array.isArray(v) ? v.map(({ check, ...rest }) => ({ ...rest, check: check && { identical: check.identical, different: check.different, documented: check.documented, unexplained: check.unexplained, missing: check.missing, extra: check.extra, own: check.own } })) : v)));
 fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(slim, null, "\t") + "\n");
 fs.writeFileSync(path.join(dir, `${name}.md`), writeReport(results));
 log(`wrote ${path.relative(process.cwd(), dir) || "."}/${name}.json and ${name}.md`);

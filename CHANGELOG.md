@@ -16,7 +16,14 @@
 
 #### `try`, promises and generators
 
+- **The defaults and patterns of a generator's parameters run at the call.** With `function* loot(id = ++rolls)`, `loot()` counted only at the first
+  `next()`, without an error and as with roblox-ts, so what had changed until then went into it.
+
 #### Lists, maps, sets and texts
+
+- **`[...pairs(map)]` gives the pairs of the map.** It stopped the game with an error, as with roblox-ts, and so did a loop into a variable of before,
+  `for (pair of pairs(map))`. It still does for `const each = pairs(map)` and then `[...each]`: write `pairs(map)` where you go over it.
+  A function that a call of yours gives now gets the arguments of the `for` in a spread too, as it did in `for (const x of make())`.
 
 #### Names
 
@@ -27,6 +34,9 @@
 #### `bloodmoon test`
 
 #### The linter and the editor
+
+- `roblox-ts/misleading-lua-tuple-checks` no longer reports a type of your own called `LuaTuple` that is one value in Luau, such as
+  `type LuaTuple<T> = { first: T }`. eslint-plugin-roblox-ts does.
 
 ### Faster
 

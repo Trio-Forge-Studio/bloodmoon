@@ -99,3 +99,26 @@ test "a LuaTuple of the program is left alone" {
         ]) == [2, 2, 1]
     }
 }
+
+test "a LuaTuple of the program is only misleading where it is several values" {
+    provide { std.sys.Host } {
+        let uses = "declare function get(): LuaTuple<[number]>; declare const rows: IterableFunction<LuaTuple<[number]>>;"
+        let told = "const kept = get(); let late: LuaTuple<[number]>; late = get(); for (const row of rows) use(row); if (get()) use(kept, late, get() === undefined);"
+        // Kept, looped over, tested and compared.
+        assert counts(bloodmoon.installed()?, "roblox-ts/misleading-lua-tuple-checks", [
+            "$uses $told",
+            "type LuaTuple<T extends Array<any>> = T & { readonly _nominal_LuaTuple: unique symbol }; $uses $told",
+            "type LuaTuple<T extends Array<any>> = globalThis.LuaTuple<T>; $uses $told",
+            "type LuaTuple<T> = { first: T } & { readonly _nominal_LuaTuple: unique symbol }; $uses $told",
+            "type LuaTuple<T> = T; $uses $told",
+            "type LuaTuple<T> = { first: T }; $uses $told",
+            "type LuaTuple<T extends Array<any>> = T & { readonly mark: true }; $uses $told",
+            // The build refuses this one.
+            "type LuaTuple<T extends Array<any>> = globalThis.LuaTuple<T> | undefined; $uses $told"
+        ]) == [4, 4, 4, 4, 0, 0, 0, 0]
+        // Without the cast it is no LuaTuple.
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-user-defined-lua-tuple", "namespace Mine { export type LuaTuple<T> = T & { readonly mark?: true } }\ndeclare function whole(tuple: LuaTuple<[number]>): void;\nexport function all(own: Mine.LuaTuple<[number]>) {", [
+            left("whole(own as LuaTuple<[number]>);")
+        ])
+    }
+}
