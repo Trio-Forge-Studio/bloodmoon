@@ -25,6 +25,13 @@
   `for (pair of pairs(map))`. It still does for `const each = pairs(map)` and then `[...each]`: write `pairs(map)` where you go over it.
   A function that a call of yours gives now gets the arguments of the `for` in a spread too, as it did in `for (const x of make())`.
 
+#### The library `bloodmoon`
+
+- **`is` gives the right answer for a union of objects of which one has the key `1` and another the key `"1"`.** For
+  `is<{ "1": "a"; z: "y" } | { 1: "b"; z: "x" }>` it could say no to `{ 1: "b", z: "x" }`.
+- `is` takes a limit that no number reaches, as in `Between<number, 0, 1e999>`. The game stopped at the first call.
+- `is` checks everything that a type of two kinds of number asks for. `is<u8 & f32>(1.5)` said yes, and `is<f32 & u8>(1.5)` no.
+
 #### Names
 
 #### Types and errors
