@@ -123,6 +123,7 @@ const OWN = [
 	["the cases after a `default` are reached", "switch_default.ts", c => /^exits: .*\bin default first\b/.test(c.name)],
 	["a counting loop sees a write to its variable behind a `!`, a cast or a `...`", "miscompiled_loops.ts", c => writesHidden(c.text) && /^\s*for \S+ = /m.test(c.theirs)],
 	["a name in brackets is no place of a list", "listed_keys.ts", c => /\["\w+" \+ 1\]/.test(c.theirs)],
+	["the clauses of a `switch` see what the others declare", "switch_scope.ts", c => /^(functions|classes): statement, in a case and used in another\b/.test(c.name)],
 ];
 /** Without what the loops that copy fields ask before. */
 const untested = luau => luau.replace(/^(\s*)if .* then(?=\n\s*for _k)/gm, "$1if");

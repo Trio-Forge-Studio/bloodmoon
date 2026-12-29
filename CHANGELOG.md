@@ -34,6 +34,9 @@
 - In `for (let i = 0; …)`, a second `i` inside the body, as in `if (…) { const i = "text"; continue; }`, no longer takes the place of the loop's own
   in the next turn. As with roblox-ts, the loop then stopped with an error or counted on from the wrong number.
   0.1.0-alpha.10 also has this with a `continue` in a `switch`, which was right in 0.1.0-alpha.9.
+- **The cases of a `switch` see what the others declare.** A function, a class or an `enum` of one `case` stopped another with an error. A `let` or a
+  `const` with the name of what is switched over, or one that a function reads above its line, was taken for another variable without an error,
+  as with roblox-ts. `bloodmoon/no-miscompiled` no longer says anything of it.
 
 #### Functions and classes
 
