@@ -12,7 +12,8 @@ namespace lower
 //     end))
 //
 // So a component is an ordinary function that reads `props.coins`, and is the same whether the element stands in its file or in another.
-// A loop over the props finds all of them. `table.clone` and `pairs` do not, so nothing of the component itself may come out as those.
+// What it gets is no table, so that `pairs` and `table.clone` fail instead of leaving out what can change. A loop finds everything, so what
+// a component does with its own parameter comes out as one.
 
 /// Calls the component `tag` for the element `id`. The answer is the call.
 pub fn Lower.component(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, tag: u32, attrs: Vec<u32>, children: Vec<u32>) -> luau.Expr {
@@ -94,22 +95,23 @@ priv fn Lower.gives_element(mut l: Lower, a: syntax.Ast, func: u32) -> bool {
     false
 }
 
-/// Notes the parameter that holds the props of the component `func`, if it is one.
+/// Notes the first parameter of the function `func` if that gives an element, as it may hold the props of a component.
 pub fn Lower.note_props(mut l: Lower, a: syntax.Ast, func: u32, params: Vec<u32>) {
     if params.len() == 0 || !l.has_own_elements(a, a.file_of(func)) { return }
     let .Param { name, rest: false, .. } = a.nodes[params[0]].data else { return }
-    if !(a.nodes[name].data is .Ident(_)) || !l.gives_element(a, func) { return }
-    let sym = l.c.b.of[name]
-    let _ = l.elements.tables.insert(sym)
-    for at in l.uses(a, sym, func) {
-        let .Call { callee, .. } = a.nodes[a.parent(a.skip_up(at))].data else { continue }
-        if a.nodes[a.skip_down(callee)].data is .Ident(called) && called is "pairs" | "next" {
-            l.report(at, "Bloodmoon does not support `$called` of the props of a component of `bloodmoon/ui` yet: it would not find those that can change. Copy them first, as in `{ ...props }`")
-        }
-    }
+    if a.nodes[name].data is .Ident(_) && l.gives_element(a, func) { let _ = l.elements.tables.insert(l.c.b.of[name]) }
 }
 
-/// Whether `id` is the parameter that holds the props of a component.
+/// The parameter in `pairs(props)`, which a loop goes over by itself.
+pub fn Lower.props_in_pairs(mut l: Lower, a: syntax.Ast, id: u32) -> Option<u32> {
+    if l.elements.tables.len() == 0 { return .None }
+    let .Call { callee, args, .. } = a.nodes[a.skip_down(id)].data else { return .None }
+    let at = a.skip_down(callee)
+    if !(a.nodes[at].data is .Ident(name) && name == "pairs") || !l.is_roblox_name(a, at) || args.len() != 1 { return .None }
+    if l.is_props(a, args[0]) { .Some(args[0]) } else { .None }
+}
+
+/// Whether `id` is a parameter that may hold the props of a component.
 pub fn Lower.is_props(l: Lower, a: syntax.Ast, id: u32) -> bool { a.nodes[a.skip_down(id)].data is .Ident(_) && l.elements.tables.contains(l.c.b.of[a.skip_down(id)]) }
 
 /// Whether an element stands in `id`, but for those in functions, which make theirs when they are called.

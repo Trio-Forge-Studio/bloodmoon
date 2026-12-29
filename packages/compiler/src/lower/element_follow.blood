@@ -20,10 +20,11 @@ pub fn Lower.element_helper(mut l: Lower, a: syntax.Ast, id: u32, name: str) -> 
     l.kit_function(a, id, module, name)
 }
 
-/// Whether `value`, what an attribute is given, has to be followed. One that waits is an error.
+/// Whether `value`, what an attribute is given, has to be followed. One that waits or sets something is an error.
 pub fn Lower.is_followed(mut l: Lower, a: syntax.Ast, value: u32) -> bool {
     if l.is_settled(a, given_in(a, value)) { return false }
     if waits_in(a, value) is .Some(at) { l.report(at, "What an element shows cannot wait: it is worked out again when a value that it reads has changed. Wait for it before the element") }
+    if sets_in(a, value) is .Some(at) { l.report(at, "This is worked out again when a value that it reads may have changed, so it cannot set anything. Set it before the element, in a statement of its own") }
     true
 }
 
@@ -63,6 +64,19 @@ priv fn waits_in(a: syntax.Ast, id: u32) -> Option<u32> {
     }
     for kid in a.children(id) {
         if waits_in(a, kid) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+/// The first place in `id` that sets a variable or a field, but for those of functions in it.
+priv fn sets_in(a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .Func { .. } => { return .None }
+        .Step { .. } | .Assign { .. } | .Unary { op: .Delete, .. } => { return .Some(id) }
+        _ => {}
+    }
+    for kid in a.children(id) {
+        if sets_in(a, kid) is .Some(found) { return .Some(found) }
     }
     .None
 }

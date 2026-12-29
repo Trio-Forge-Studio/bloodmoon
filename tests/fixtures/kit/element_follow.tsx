@@ -102,15 +102,6 @@ piece(() => {
 pet.level = 3;
 same(turns.map(t => t.Text).join(), "0:x 3, 1:y 3, 2:z 3, 05 3, 14 3");
 
-// A change writes what an attribute writes, before the next value is read.
-piece(() => {
-	let n = 0;
-	const seen = <textlabel LayoutOrder={pet.level + n++} />;
-	const list = [n, ((pet.level = 4), n)];
-	same(list.join(), "1, 2");
-	same(seen !== undefined, true);
-});
-
 // An element in what a word is given.
 let outer = undefined! as Frame;
 const px = (made: Made, n: number) => new UDim(as<Frame>(made).GetChildren().size(), n);

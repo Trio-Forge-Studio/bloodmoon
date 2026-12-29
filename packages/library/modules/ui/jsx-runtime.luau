@@ -31,34 +31,40 @@ local function part(make)
 	end)
 end
 
--- Goes over the props of a component: those in the table, then those that can change.
+-- Goes over the props of a component: those that stay, then those that can change.
 local function eachProp(self)
-	local key, names, at = nil, nil, 0
+	local meta = getmetatable(self)
+	local fixed, names = meta.fixed, string.split(meta.names, ",")
+	local key, at = nil, 0
 	return function()
-		if not names then
+		if at == 0 then
 			local value
-			key, value = next(self, key)
+			key, value = next(fixed, key)
 			if key ~= nil then
 				return key, value
 			end
-			names = string.split(getmetatable(self).names, ",")
 		end
 		while at < #names do
 			at += 1
-			local name = names[at]
-			local value = self[name]
-			if value ~= nil and rawget(self, name) == nil then
-				return name, value
+			local value = self[names[at]]
+			if value ~= nil then
+				return names[at], value
 			end
 		end
 		return nil
 	end
 end
 
+local function cannotSet(_, key)
+	error(`the prop "{key}" belongs to whoever uses the component, so it cannot be set in it`, 2)
+end
+
 -- What a component gets when some of its props can change: `fixed` has the others, and `read` gives those in `names`, with commas between them.
+-- It is no table, so that what is made for tables fails instead of leaving out what can change.
 local function props(fixed, names, read)
-	local meta = { __index = read, __iter = eachProp, names = names, __metatable = false }
-	-- `table.clone` would leave out what can change without a word. With this it is an error.
-	meta.__metatable = meta
-	return setmetatable(fixed, meta)
+	local self = newproxy(true)
+	local meta = getmetatable(self)
+	meta.__index = setmetatable(fixed, { __index = read })
+	meta.__iter, meta.__newindex, meta.fixed, meta.names = eachProp, cannotSet, fixed, names
+	return self
 end

@@ -132,7 +132,7 @@ function Whole(props: Some) {
 	const copy = { ...props };
 	const { wide, ...others } = props;
 	let sum = 0;
-	for (const [key, value] of pairs(copy)) sum += key.size() + (typeIs(value, "number") ? value : 0);
+	for (const [key, value] of pairs(props)) sum += key.size() + (typeIs(value, "number") ? value : 0);
 	said = `${all.coins} ${all.name} ${copy.coins} ${copy.name} ${wide} ${others.coins} ${others.name} ${sum}`;
 	return <frame />;
 }
@@ -142,6 +142,42 @@ piece(() => {
 	<Whole name="x" />;
 	same(said, "0 x nil x nil nil x 4");
 });
+
+// What does not come out as a loop fails, so nothing is lost without a word. Nor can a component set a prop.
+const spread = (some: Some) => ({ ...some });
+function Fails(props: Some) {
+	const other = props;
+	const runs: Array<() => void> = [
+		() => {
+			spread(props);
+		},
+		() => {
+			for (const [key] of pairs(other)) say(key);
+		},
+		() => {
+			next(other);
+		},
+		() => {
+			props.coins = 1;
+		},
+	];
+	for (const run of runs) say(pcall(run)[0] ? "ok " : "error ");
+	return <frame />;
+}
+said = "";
+piece(() => {
+	<Fails coins={save.coins} wide />;
+});
+same(said, "error error error error ");
+
+// A function that gives an element and is no component goes over what it is given as ever.
+function rows(prices: Record<string, number>, names: string[]) {
+	let sum = 0;
+	for (const [, price] of pairs(prices)) sum += price;
+	const [first] = next(names);
+	return <textlabel LayoutOrder={sum} Text={`${first}`} />;
+}
+same(as<TextLabel>(rows({ a: 1, b: 2 }, ["x"])).LayoutOrder, 3);
 
 // An attribute that changes a variable does so once, whether or not the component reads it.
 let order = 0;
