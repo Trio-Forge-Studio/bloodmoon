@@ -167,7 +167,7 @@ Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8
 
 On `main`, and held back until the version after 0.1.0-alpha.12 opens:
 
-- `printHere`, `warnHere`, `buildValue` and `packageVersion` of `bloodmoon` ([library.md](library.md#what-is-known-of-the-build)).
+- `buildValue` and `packageVersion` of `bloodmoon` ([library.md](library.md#what-is-known-of-the-build)).
 
 On `main`, and held back from every release until a real save has been through a DataStore ([library.md](library.md) says how):
 

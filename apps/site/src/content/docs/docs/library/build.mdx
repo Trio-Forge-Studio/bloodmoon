@@ -1,23 +1,24 @@
 ---
 title: Values of the build
 searchTitle: ".env and build values for Roblox games"
-description: "buildValue reads a variable or .env when the project is built, packageVersion its version, and printHere says where a line was printed from."
+description: "buildValue reads a variable or .env when a Roblox game is built, and packageVersion gives its version. Code that a value switches off is left out."
 ---
 
 Some things are known when a game is built, and not when it runs. The compiler writes them into the Luau:
 
 ```ts title="src/shared/settings.ts"
-import { buildValue, packageVersion, printHere } from "bloodmoon";
+import { buildValue, packageVersion } from "bloodmoon";
 
 const port = buildValue("PORT", 8080);
 const shop = buildValue("SHOP_NAME", "Night market");
-printHere("version", packageVersion, "on port", port);
+print("version", packageVersion, "on port", port);
 ```
 
 ## `buildValue`
 
 `buildValue(name)` is what the variable had when the project was built: from the environment, or else from the file `.env` in the
-folder of the project. A change to `.env` reaches the next build.
+folder of the project. A variable of the environment goes before the one in `.env`. A change to `.env` reaches the next build, also
+with `--watch`.
 
 :::caution
 The value stands in the Luau, so everybody who gets the file can read it. Players can read every file that is not on the server alone.
@@ -36,34 +37,38 @@ The default says what is read:
 | `buildValue<number>("GROUP_ID")` | `number \| undefined` | `undefined` |
 
 The name and the default are written out in the call. A number is written in decimal, and a `boolean` is `true` or `false`: with any other
-value the build stops and names the variable. It never shows the value.
+value the build stops and names the variable. It never shows the value. A variable that is empty is set, to `""`.
+
+Where the place of a call takes anything, as in `print(buildValue("NOTE"))`, TypeScript reads all three types into it, which is an
+error: write `buildValue<string>("NOTE")` there, or give a default.
 
 ## Code for development
 
-Where a value settles the condition of an `if`, only the branch that runs is in the Luau. Nothing of the other one reaches the game:
+Where a value settles which code runs, only that code is in the Luau. Nothing of the other code reaches the game:
 
 ```ts
-import { buildValue, printHere } from "bloodmoon";
+import { buildValue } from "bloodmoon";
 
 const isDevelopment = buildValue("NODE_ENV", "production") === "development";
 
-if (isDevelopment) printHere("cheats are on");
+if (isDevelopment) print("cheats are on");
+const title = isDevelopment ? "Shop (test)" : "Shop";
 ```
 
-This holds for a comparison in the condition and for a `const` of the same file, also with `!`, `&&` and `||`.
+`NODE_ENV` is a variable like any other: the default says what it is when nothing sets it.
+
+This holds for `if`, `?:`, `&&`, `||` and `??`, with comparisons and `!` of values of the build, also through a `const` of the same
+file. Two things stay in the Luau:
+
+- What has to run first. `isDevelopment && canBuild(player)` leaves nothing behind, but `canBuild(player) && isDevelopment` calls
+  `canBuild`, so the call stays, and so does the code under it. Put the value of the build first.
+- What hangs on a `const` of another file, or on a `let`. Read the value in the file that needs it.
 
 ## `packageVersion`
 
 The `version` of the project's `package.json`, as a string. Without a `version` there, its import is an error.
 
-## `printHere` and `warnHere`
+## Import them by name
 
-`print` and `warn`, with the file and line of the call before the rest:
-
-```ts
-import { warnHere } from "bloodmoon";
-
-warnHere("no price for", "sword"); // [src/shop/cart.ts:3] no price for sword
-```
-
-`buildValue`, `printHere` and `warnHere` can only be called: the compiler writes out each call.
+`buildValue` can only be called, as the compiler writes out each call. Where a function is wanted, write
+`() => buildValue("NAME")`. Like the rest of the library, both are imported by their names, from `"bloodmoon"` itself.

@@ -77,7 +77,8 @@ const level = buildValue("BLOODMOON_PORT", 0);
 if (level > 30000) log.push("high");
 else if (level >= 25565) log.push("level");
 else log.push("low");
-if (packageVersion === "0.0.0") log.push("zero");
+// The `assert` above narrowed it
+if ((packageVersion as string) === "0.0.0") log.push("zero");
 
 // Also of `?:`, `&&`, `||` and `??`
 log.push(isDevelopment ? "development" : "release");

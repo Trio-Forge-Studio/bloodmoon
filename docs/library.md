@@ -795,26 +795,28 @@ whole library:
 
 ## What is known of the build
 
-`printHere`, `warnHere`, `buildValue` and `packageVersion` of `bloodmoon`, which take the place of the macros of rbxts-transform-debug and
-rbxts-transform-env that projects use most. The compiler writes them out while it lowers a file (`lower/kit_build.blood`): no module of the
-library is loaded for them.
+`buildValue` and `packageVersion` of `bloodmoon`, which take the place of the macros of rbxts-transform-env that projects use most. The
+compiler writes them out while it lowers a file (`lower/kit_build.blood`): no module of the library is loaded for them.
 
 | In TypeScript | In Luau |
 |---|---|
-| `printHere("loaded", n)` | `print("[src/shop/cart.ts:12]", "loaded", n)` |
 | `buildValue("PORT", 8080)` | the number that `PORT` has, or `8080` |
 | `buildValue<number>("GROUP_ID")` | the number, or `nil` |
 | `packageVersion` | the string of `package.json` |
 | `if (buildValue("NODE_ENV", "production") === "development") { a() } else { b() }` | `do b() end` |
 
-- The path of a place is from the project's folder. A file outside of it is named without folders.
 - A variable of the process goes before that of `.env`, which is read from the project's folder, so that a project gives the same Luau
-  alone and with others.
+  alone and with others. `NODE_ENV` has no rule of its own.
 - A value stands in the Luau and can be read there. No message shows one, and a build that asked for one keeps nothing under
   `node_modules` for the next one.
-- A condition is settled when it is made of values of the build and literals: `===`, `!==`, `!`, `&&`, `||`, and a `const` of the same
-  file. Only an `if` statement loses its other branch.
 - The `version` is that of the nearest `package.json`, in the project's folder or around it.
+- `buildValue` that is not called is an error. As for the rest of the library, a namespace import and `export … from "bloodmoon"` are
+  refused.
+
+**Which code is left out.** Where a value of the build settles it, only the code that runs is in the Luau: for `if`, `?:`, `&&`, `||` and
+`??`. A condition is settled when it is made of values of the build and literals, with `===`, `!==`, `<`, `>`, `!`, `&&`, `||`, `??`, `?:`
+and a `const` of the same file. In `name && value` a plain name on the left has nothing to do, so a value that is false settles it too.
+What runs something stays, such as `count() > 0 && value`. A loop keeps its body, and a `const` of another file is not known.
 
 ## Only what is used
 

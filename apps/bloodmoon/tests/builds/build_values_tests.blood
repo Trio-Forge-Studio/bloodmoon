@@ -1,7 +1,7 @@
 namespace bloodmoon
 
-// `buildValue` and `packageVersion` of the library over several builds, and through several files. What a call
-// becomes is in `tests/fixtures/kit/build.ts`.
+// `buildValue` and `packageVersion` of the library over several builds. What a call becomes is in
+// `tests/fixtures/kit/build.ts`.
 
 priv fn put_valued(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(rojo.parent(path))?
@@ -10,9 +10,9 @@ priv fn put_valued(path: str, text: str) needs { std.sys.Fs } fails { std.sys.Io
 
 const GAME: str = "/work/game"
 
-const GAME_OPTIONS: str = "\"module\": \"commonjs\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\""
+const GAME_OPTIONS: str = "\"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\""
 
-/// A game with the library, of which `a.ts` has `text`, and `passes.ts` passes on what the library has.
+/// A game with the library, of which `a.ts` has `text`.
 priv fn lay_valued_game(declared: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     put_valued("$GAME/package.json", "{ \"name\": \"game\", \"version\": \"1.0.0\" }")?
     put_valued("$GAME/tsconfig.json", "{ \"compilerOptions\": { $GAME_OPTIONS } }")?
@@ -21,7 +21,7 @@ priv fn lay_valued_game(declared: str, text: str) needs { std.sys.Fs } fails { s
     put_valued("$GAME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
     put_valued("$GAME/node_modules/bloodmoon/index.d.ts", declared)?
     put_valued("$GAME/src/a.ts", text)?
-    put_valued("$GAME/src/passes.ts", "export { buildValue as cfg, buildValue, packageVersion as version } from \"bloodmoon\";\n")?
+    put_valued("$GAME/src/b.ts", "export const b = 1;\n")?
 }
 
 priv fn build_valued(shared: syntax.Ast) -> project.Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } { project.build_again(["-p", GAME.clone()], "/work", .Plain, .Some("me"), .Some(shared.clone())) }
@@ -34,9 +34,9 @@ test "what is wrong with a call of the build's values is said where it is, witho
     let shared = provide { std.sys.Host } { installed()? }
     let declared = provide { std.sys.Host } { declared_library()? }
     let one = "reads a `string`, a `number` or a `boolean`"
-    let named = "is written out where it is used: import it by its name"
+    let by_name = "only supports importing the functions of its own library by name"
     // The program, what `.env` has, and what has to be said.
-    let cases: [(str, str, str); 16] = [
+    let cases: [(str, str, str); 17] = [
         ("const n = \"A\";\nexport const a = buildValue(n);\n", "", "needs the name as a string literal"),
         ("const d = 1;\nexport const a = buildValue(\"A\", d);\n", "", "needs the default as a literal"),
         ("export const a = buildValue<\"x\" | \"y\">(\"A\");\n", "", one.clone()),
@@ -48,11 +48,14 @@ test "what is wrong with a call of the build's values is said where it is, witho
         ("if (buildValue<number>(\"A\") === 1) print(1);\n", "A=hush\n", "`A` is read as a number"),
         ("const f = buildValue;\nf(\"A\");\n", "", "where a function is wanted, write `() => buildValue(\"NAME\")`"),
         ("export const a = buildValue?.(\"A\");\n", "", "`buildValue` of `bloodmoon` can only be called"),
-        ("import * as K from \"bloodmoon\";\nexport const a = K.buildValue(\"A\");\n", "", named.clone()),
-        ("import * as K from \"bloodmoon\";\nexport const a = K[\"packageVersion\"];\n", "", named.clone()),
-        ("import * as K from \"bloodmoon\";\nconst { buildValue: read } = K;\nexport const a = read;\n", "", named.clone()),
-        ("import * as P from \"./passes\";\nexport const a = P.buildValue(\"A\");\n", "", named.clone()),
+        // Nothing passes them on: the program is refused where it tries.
+        ("export { buildValue } from \"bloodmoon\";\n", "", by_name.clone()),
+        ("export * from \"bloodmoon\";\n", "", by_name.clone()),
+        ("import * as K from \"bloodmoon\";\nexport const a = K.buildValue(\"A\");\n", "", by_name.clone()),
+        ("export { buildValue };\n", "", "can only be called"),
         ("export default buildValue;\n", "", "can only be called"),
+        // What takes anything makes `T` all three, which is none of them alone.
+        ("print(buildValue(\"A\"));\n", "", "as in `buildValue<string>(\"NAME\")`"),
     ]
     for (text, env, wanted) in cases {
         provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
@@ -71,29 +74,12 @@ test "what is wrong with a call of the build's values is said where it is, witho
     }
 }
 
-test "what another file passes on of the build's values is written out where it is used" {
-    let shared = provide { std.sys.Host } { installed()? }
-    let declared = provide { std.sys.Host } { declared_library()? }
-    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
-        lay_valued_game(declared, "import { cfg, version } from \"./passes\";\nimport { buildValue } from \"./all\";\nimport { again } from \"./own\";\nexport const a = [cfg(\"TOKEN\", \"none\"), version, buildValue(\"TOKEN\"), again(\"TOKEN\")];\n")?
-        put_valued("$GAME/src/all.ts", "export * from \"bloodmoon\";\n")?
-        put_valued("$GAME/src/own.ts", "import { buildValue } from \"bloodmoon\";\nexport { buildValue as again };\n")?
-        put_valued("$GAME/.env", "TOKEN=hush\n")?
-        let said = build_valued(shared)
-        if !said.is_ok { provide { std.sys.Host } { std.sys.Stdio.eprintln(said.text) } }
-        assert said.is_ok
-        let made = made_valued("a.luau")?
-        if !made.contains("{ \"hush\", \"1.0.0\", \"hush\", \"hush\" }") { provide { std.sys.Host } { std.sys.Stdio.eprintln(made) } }
-        assert made.contains("{ \"hush\", \"1.0.0\", \"hush\", \"hush\" }")
-    }
-}
-
 test "a build after a change of what it reads of the build gives what a first one gives" {
     let shared = provide { std.sys.Host } { installed()? }
     let declared = provide { std.sys.Host } { declared_library()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         lay_valued_game(declared, "import { buildValue as cfg, packageVersion } from \"bloodmoon\";\nexport const a = [cfg(\"TOKEN\", \"none\"), packageVersion];\n")?
-        put_valued("$GAME/src/b.ts", "import { cfg } from \"./passes\";\nexport const b = cfg(\"TOKEN\", \"none\");\n")?
+        put_valued("$GAME/src/b.ts", "import { buildValue } from \"bloodmoon\";\nexport const b = buildValue(\"TOKEN\", \"none\");\n")?
         let cmd = project.command(["-p", GAME.clone()], "/work")?
         let held = project.Held { given: .Some(shared.clone()), is_partial: true }
         // A `.env` of the folder the compiler was started in is not the project's.

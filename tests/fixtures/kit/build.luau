@@ -1,5 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What the compiler writes out of the build: `buildValue`, `packageVersion`, `printHere` and `warnHere`. `build.env` is the project's `.env`.
+-- What the compiler writes out of the build: `buildValue` and `packageVersion`. `build.env` is the project's `.env`.
 local ran = 0
 local function count()
 	ran += 1
@@ -9,19 +9,15 @@ end
 local function times()
 	return ran
 end
-print("[src/build.ts:13]")
-print("[src/build.ts:14]", "loaded", count())
-warn("[src/build.ts:15]", "no price for", count(), unpack({ count() }))
-assert(times() == 3)
 -- Set in `.env`, each as the type that is read
 local port = 25565
 assert(port + 1 == 25566)
 local offset = -1500
-assert(offset == -1500)
+assert(true)
 assert(true)
 assert(true)
 local group = 7
-assert(group == 7)
+assert(true)
 assert(true)
 assert(true)
 -- Not set
@@ -30,53 +26,84 @@ assert(true)
 assert(true)
 assert(true)
 assert(true)
-assert("1.2.3" == "1.2.3" and #"1.2.3" == 5)
--- Only the branch that runs is kept
+assert(#"1.2.3" == 5)
+-- The types: `Is` is "same" only for the very same type
+local note = nil
+local n1 = "same"
+local portRead = 25565
+local n2 = "same"
+local flagRead = false
+local n3 = "same"
+local modeRead = false
+local n4 = "same"
+local groupRead = 7
+local n5 = "same"
+local id = 7
+assert(true)
+local orElse = "0.0.1"
+local n6 = "same"
+local yes = true
+local n7 = "same"
+assert(n1 == n2 and n3 == n4 and n5 == n6 and n7 == "same")
+-- Only what runs is kept
 local log = {}
+local function add(text)
+	table.insert(log, text)
+	return true
+end
 do
 	table.insert(log, "production")
 end
 local isDevelopment = false
-if isDevelopment then
-	table.insert(log, "development")
-end
-if not isDevelopment then
-	table.insert(log, "not development")
-end
-if isDevelopment and count() > 0 then
-	table.insert(log, "development")
-end
-if not isDevelopment or count() > 0 then
-	table.insert(log, "short")
-end
-if isDevelopment or true then
+table.insert(log, "not development")
+table.insert(log, "short")
+do
 	local own = "on"
 	table.insert(log, own)
 end
-assert(times() == 3)
--- A condition that runs something stays
+local level = 25565
+table.insert(log, "level")
+-- The `assert` above narrowed it
+-- Also of `?:`, `&&`, `||` and `??`
+table.insert(log, "release")
+add("or")
+add("otherwise")
+local shown = "quiet"
+local unnamed = "unnamed"
+assert(true)
+assert(times() == 0)
+-- A name before a value of the build has nothing to do
+local hasRun = count() > 0
+table.insert(log, "either")
+-- A condition that runs something first stays
 if count() > 0 and isDevelopment then
 	table.insert(log, "development")
 end
 if count() > 100 then
 	table.insert(log, "many")
-elseif isDevelopment then
-	table.insert(log, "development")
 else
 	table.insert(log, "few")
 end
-assert(times() == 5)
--- As it is in a `const` of the condition
+assert(times() == 3)
+-- A branch that leaves its block
+local function early()
+	return "early"
+end
+assert(early() == "early")
+local turns = 0
+while turns < 3 do
+	turns += 1
+	break
+end
+assert(turns == 1)
+-- Through one `const` to another
 local first = true
-local second = first and not isDevelopment
+local second = not isDevelopment
 local function pick()
-	if second then
-		return "second"
-	end
-	return "none"
+	return "second"
 end
 assert(pick() == "second")
-assert(table.concat(log, ", ") == "production, not development, short, on, few")
+assert(table.concat(log, ", ") == "production, not development, short, on, level, release, or, otherwise, either, few")
 return {
 	count = count,
 }
