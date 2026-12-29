@@ -1,12 +1,22 @@
 -- Run by `../ours.mjs`: puts a call `__ran(LINE);` where Luau of our own differs from stock roblox-ts's, so that a
 -- run tells whether it came there. A call that cannot stand before its line, which is then in the middle of a
--- statement, goes up to where the statement begins. A line that only closes something, `end)`, does nothing itself: a run
--- that comes to what stands before it has been there too, also when that stops with an error.
+-- statement or of a text, goes up to where the statement begins. A line that only closes something, `end)`, does nothing
+-- itself: a run that comes to what stands before it has been there too, also when that stops with an error.
 -- An `elseif` counts from its own branch too.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
+
+-- Whether Luau loads `lines` with `what` as line `at`, which it leaves there if so.
+local function loads(lines: { string }, at: number, what: string): boolean
+	table.insert(lines, at, what)
+	if pcall(luau.compile, table.concat(lines, "\n")) then
+		return true
+	end
+	table.remove(lines, at)
+	return false
+end
 
 local from, to = process.args[1], process.args[2]
 local out = {}
@@ -14,11 +24,12 @@ local out = {}
 -- Puts the call for `place` before line `from`, or before the first line above it where it can stand. Answers where.
 local function mark(lines, place, from)
 	for at = math.min(from, #lines), 1, -1 do
-		table.insert(lines, at, `__ran({place});`)
-		if pcall(luau.compile, table.concat(lines, "\n")) then
+		if loads(lines, at, "?") then
+			-- Only a text or a comment may hold that.
+			table.remove(lines, at)
+		elseif loads(lines, at, `__ran({place});`) then
 			return at
 		end
-		table.remove(lines, at)
 	end
 	return 1
 end
