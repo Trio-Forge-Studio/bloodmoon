@@ -440,6 +440,29 @@ const places = HOLDERS.map(([holder, asked]) => ({
 	texts: TYPED.map(body => `${HELPERS}${holder.replace("BODY", () => body)}\n`),
 }));
 
+// A body hands something on, and another file asks more of it than its type: which object declares a property, whether it was
+// typed under a type, and what is added to a function.
+const asked = [
+	{
+		title: "which object declares a property",
+		passes: "export {};\n",
+		asks: 'import { shown } from "./shown";\nconst x = shown();\nconst { a, ...y } = x;\ntype Chain<T, U, V> = { [K in keyof T as "v"]: U extends object ? Chain<U, V, undefined> : number };\ninterface Endless<T> { v: Endless<T[]> }\ndeclare const chain: Chain<typeof x, typeof y, typeof y>;\ndeclare function pick(x: Endless<string>): string;\ndeclare function pick(x: unknown): number;\nconst result = pick(chain);\nexport const known = result ? 1 : 2;\n',
+		texts: ["{ a: 1, b: 2 }", "{ a: 0, b: 2 }", "{ a: 0, ...{ b: 2 } }", "{ a: 1, ...{ b: 2 } }"].map(all => `export function shown() { return { ...${all} }; }\n`),
+	},
+	{
+		title: "a type that a body holds its object against",
+		passes: "export {};\n",
+		asks: 'import { shown } from "./shown";\nconst x: { run: (n: number) => number } = shown();\nexport const known = x.run(1) ? 1 : 2;\n',
+		texts: ["n + 1", "n"].flatMap(gives => [" satisfies { run(n: number): number }", ""].map(held => `export function shown() { const it = ({ run(n: number) { return ${gives}; } })${held}; return it; }\n`)),
+	},
+	{
+		title: "a property that a body adds to a function",
+		passes: "export {};\n",
+		asks: 'import { shown } from "./shown";\nconst o = shown();\nif (!typeIs(o.x, "function")) print(o.x());\nexport const known = 1;\n',
+		texts: ["print(0);", "print(1);", "h.x = undefined as never;"].map(body => `export function shown() {\n\tconst h = () => 0;\n\th.x = () => 1;\n\t${body}\n\treturn h;\n}\n`),
+	},
+];
+
 // Private members that only other files read, one of them or both.
 const MEMBERS = [
 	["private p = 1;", 'held["p"]'],
@@ -476,7 +499,7 @@ const filesOf = kind => ({
 	}),
 });
 /** The kinds, by family. One with several kinds comes up to four times as often. */
-const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, forAll, between, makers, inner, again, [library], places, privates].map(all => all.map(filesOf));
+const families = [...Object.entries(kinds).map(([title, kind]) => [{ title, ...kind }]), effects, names, masked, forAll, between, makers, inner, again, asked, [library], places, privates].map(all => all.map(filesOf));
 
 /**
  * Another text of the kind that `all` has, or one of any kind: what it is, and its files. What private members hang on is asked
