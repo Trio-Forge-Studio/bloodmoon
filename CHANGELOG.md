@@ -45,7 +45,7 @@
 
 - **Two enums in two files that name each other failed when the game ran, or were refused**, by the order of the files and the number of cores:
   `enum A { X = 1, Y = B.X }` in one, `enum B { X = A.X }` in the other. `A.Y` was read from a `B` that nothing imported, and with `const enum`
-  the build could stop with TS2474. `A.Y` is `1` now, always.
+  the build could stop with TS2474. `A.Y` is `1` now, always. Your editor can still show TS2474 there; it doesn't when both are a plain `enum`.
 - **An enum member whose value is read from another file's enum when the game runs**, `enum A { Size = B.Size }` where `B.Size` is
   `"text".size()`, failed, since the import of `B` was missing.
 - **The compiler crashed when an enum read a `const` that leads back to itself through another file.**
