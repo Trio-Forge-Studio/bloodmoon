@@ -393,6 +393,7 @@ says what to write.
 |---|---|---|---|
 | `bloodmoon/no-find-abstract-class` | warn | yes | |
 | `bloodmoon/no-key-press-while-typing` | warn | yes | |
+| `bloodmoon/no-method-cast` | warn | yes | |
 | `bloodmoon/no-missed-players` | off | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
 | `bloodmoon/no-server-only` | warn | yes | |
@@ -449,6 +450,32 @@ Nothing is said of:
 - `ContextActionService` and packages with an input of their own. Roblox does not call an action while the player types.
 
 A variable of the file that says whether somebody types is not understood, unless it is set by one of the events above.
+
+### `bloodmoon/no-method-cast`
+
+```ts
+interface Shop {
+	buy(count: number): number;
+}
+const shop = { buy: (count: number) => count } as unknown as Shop; // reported: count is the object
+```
+
+In Luau a method gets its object as a first argument, and a function in a property does not. The type decides which of the two a call writes: `shop:buy(1)`
+or `shop.buy(1)`. After a cast, the type can say one thing and the function be the other. Then all arguments move by one, and neither TypeScript nor the
+build tells you. Declare the member in the type of the cast as it is in the source:
+
+- a function in a property, as a property: `buy: (count: number) => number`;
+- a method, as a method: `buy(count: number): number`. A `function` that is written in the object, `{ buy: function (count) { ... } }`, is one, too,
+  unless it declares `this: void`.
+  The methods of Roblox's own objects are all of this kind: `Workspace as unknown as { BulkMoveTo?: (parts: Array<BasePart>) => void }` makes a call
+  that Roblox refuses.
+
+The rule looks at the members of an object that is cast, and at a function that is cast by its name. A function that is written directly under the cast is
+fine, as in `((count: number) => count) as Shop["buy"]`: the compiler writes it by that type. The rule does not look deeper, into an object in that object,
+an array, a map, a record or what a function returns. Of a value that was `any` or `unknown` before the cast, it says nothing.
+
+It is also quiet where the function works all the same, because its code uses neither a parameter nor `this`. And it is quiet about a function that has the
+object as a parameter of its own, as in `{ buy: (shop: Shop, count: number) => count } as unknown as Shop`. In Luau that works, though not in JavaScript.
 
 ### `bloodmoon/no-missed-players`
 

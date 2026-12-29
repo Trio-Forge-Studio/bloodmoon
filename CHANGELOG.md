@@ -10,8 +10,10 @@
   `Workspace.Map.Shop.Counter` then has a type, and so has `Workspace.Map.WaitForChild("Shop")`. Commit the file, and run the command again when
   the map changes. `--check` tells your continuous integration when it is out of date, and `--place map.rbxl` adds what only a place file has.
   [What is in the file](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/rojo.md#types-of-the-instances-in-the-game).
-- `bloodmoon lint` has a new rule, 143 in all:
+- `bloodmoon lint` has two new rules, 144 in all:
   - `bloodmoon/no-server-only`, on as a warning: `ServerStorage` or `ServerScriptService` in a script of the player, which finds nothing in there.
+  - `bloodmoon/no-method-cast`, on as a warning: a cast such as `{ buy: (n: number) => n } as unknown as Shop`, where `Shop` has `buy` as a method. In
+    Luau `n` is then the object. Neither TypeScript nor the build tells you.
 - `bloodmoon/no-miscompiled` also reports `list[0]` where `list` is an `ArrayLike`, and `list[i]` in a loop that begins at 0: in Luau the first element is
   `list[1]`. A `ReadonlyArray` is right. It is quiet about `list[1]` and `list[i + 1]`, where you may count from 1 already.
 
@@ -64,16 +66,23 @@
 
 #### Names
 
+- **Two enums in two files that name each other failed when the game ran, or were refused**, by the order of the files and the number of cores:
+  `enum A { X = 1, Y = B.X }` in one, `enum B { X = A.X }` in the other. `A.Y` was read from a `B` that nothing imported, and with `const enum`
+  the build could stop with TS2474. `A.Y` is `1` now, always. Your editor can still show TS2474 there; it doesn't when both are a plain `enum`.
+- **An enum member whose value is read from another file's enum when the game runs**, `enum A { Size = B.Size }` where `B.Size` is
+  `"text".size()`, failed, since the import of `B` was missing.
+- **The compiler crashed when an enum read a `const` that leads back to itself through another file.**
+
 #### Types and errors
 
 - **`if (value)` could take `0`, `NaN` and `""` for true** where the type of `value` is a type parameter whose bound names no property, such as
   `T extends Omit<{ id: number }, "id">` or `T extends Partial<U>`. The same goes for `!value`, `value || other` and `value ? a : b`.
 - An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
   `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
-- **What `{ ...value }` and `<Frame {...value} />` make of a union has the fixed order of TypeScript 7.1 too.** Where the members of the union are
-  objects, their order could still hang on which type was read first, in error messages, in `.d.ts` files and in what Flamework writes for such a
-  type. A guard accepts the same as before. If your game packs data of a type that you take from such a spread, as with `typeof`, read
-  "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more.
+- **What `{ ...value }`, `<Frame {...value} />` and `const { id, ...rest } = value` make of a union has the fixed order of TypeScript 7.1 too.**
+  Where the members of the union are objects, their order could still hang on which type was read first, in error messages, in `.d.ts` files and in
+  what Flamework writes for such a type. A guard accepts the same as before. If your game packs data of a type that you take from such a spread or
+  rest, as with `typeof`, read "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more.
 
 #### Builds, `--watch` and the command line
 
