@@ -56,6 +56,8 @@
 - **A function that gives several values could lose all but the first**, when its type is an interface of a package that extends `LuaTuple`, such as
   `interface Row extends LuaTuple<[number, string]> {}`. `const row = read()` kept the first value in place of a table of both, without an error.
   The same could happen with such an interface in another file of your game, when the build used several cores.
+- `super.method()` in a static field or a `static` block, as in `class B extends A { static start = super.read(); }`, gives the method the class as its
+  `this`. It got nothing, and stopped with `attempt to index nil` where it uses `this`, as with roblox-ts.
 
 #### `try`, promises and generators
 
