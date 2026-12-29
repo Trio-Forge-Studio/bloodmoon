@@ -138,6 +138,35 @@ test "a type that a body holds its object against, or no longer, reaches who giv
     }
 }
 
+test "what another file hands on is read from its module once it can be assigned" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let tail = "export const find = () => 1;\n"
+    let d = "const d: number = 1;\nexport { d as default };\n"
+    let ways = [
+        "export let n: number = 1;\n$d$tail",
+        "const n: number = 1;\nexport { n };\n$d$tail",
+        "let n: number = 1;\nexport { n };\n$d$tail",
+        "let n: number = 1;\nexport { n };\n${d.replace("const ", "let ")}$tail",
+        "export const n: number = 1;\n$d$tail",
+    ]
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        // `c.ts` has both through `b.ts`, and its own body tells what it shows.
+        lay_shows("export const n: number = 1;\n$d$tail", "export * from \"./a\";\nexport { default as d } from \"./a\";\n")?
+        write_at("$SHOWS_HOME/src/c.ts", "import { d, n } from \"./b\";\nexport const again = () => n + d;\n")?
+        let cmd = project.command(["-p", SHOWS_HOME.clone(), "--cores", "1"], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        // The first edit asks for the face, so that the ones after it can go by it.
+        write_at("$SHOWS_HOME/src/a.ts", "export const n: number = 1;\n$d${tail.replace("1", "2")}")?
+        let _ = project.build_with(cmd, mut held)?
+        for next in ways {
+            write_at("$SHOWS_HOME/src/a.ts", next)?
+            let _ = project.build_with(cmd, mut held)?
+            assert unlike_anew(cmd, shared)? == ""
+        }
+    }
+}
+
 test "a file that hands on what another declares in a body is known by which that is" {
     let shared = provide { std.sys.Host } { installed()? }
     let one = "const f = (x: number) => x; "
