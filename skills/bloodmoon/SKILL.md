@@ -162,6 +162,18 @@ DataStore against a type:
 ```ts
 import { is } from "bloodmoon";
 import { stream } from "bloodmoon/maths/random";
+
+interface Purchase {
+  item: string;
+  count: number;
+}
+
+const random = stream();
+
+export function buy(request: unknown) {
+  if (!is<Purchase>(request)) return;
+  print(request.item, request.count, random.integer(1, 6));
+}
 ```
 
 Import them by name: `import * as` and `export … from` do not work here. Read
