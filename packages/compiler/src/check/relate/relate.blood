@@ -77,6 +77,8 @@ pub struct Relating {
     priv now: Walk = Walk {}
     /// By interface or alias.
     priv variances: Map<u32, Vec<u8>> = Map.new()
+    /// Those that are being worked out, and what rests on them.
+    pub circles: Circles = Circles {}
     /// The types with a mark for an argument, which are compared by what is in them.
     pub marked: Set<u32> = Set.new()
     /// How the types that `explain` tells of are compared.
@@ -559,6 +561,7 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
         if c.r.doubts.lookup(key) is .Some(doubt) { c.r.doubt |= doubt }
         return if known { YES } else { NO }
     }
+    if c.r.circles.is_open() && c.r.tried(key, aloud || anew) is .Some(known) { return if known { YES } else { NO } }
     if c.r.now.left <= 0 {
         c.r.now.over = true
         return NO
@@ -578,12 +581,15 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
         if c.r.now.wide & TO_SIDE == 0 && c.nests(a, y, false, 3) { c.r.now.wide |= TO_SIDE }
     }
     let before = std.mem.replace(mut c.r.doubt, 0)
+    let rests = std.mem.replace(mut c.r.circles.rests, NOTHING)
     let out = if c.r.now.wide == BOTH_SIDES { MAYBE } else { c.relate_structure(a, rel, x, y, state) }
     if sides & FROM_SIDE != 0 { c.r.now.from.truncate(c.r.now.from.len() - 1) }
     if sides & TO_SIDE != 0 { c.r.now.to.truncate(c.r.now.to.len() - 1) }
     c.r.now.wide = wide
     if out == NO {
-        if !c.r.now.vague {
+        if !c.r.now.vague && c.r.circles.rests != NOTHING {
+            c.r.circles.note(key, false, c.r.doubt)
+        } else if !c.r.now.vague {
             c.r.done.insert(key, false)
             if c.r.now.over {
                 let _ = c.r.cut.insert(key)
@@ -598,6 +604,7 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
         c.close(start, out != UNSURE)
     }
     c.r.doubt |= before
+    c.r.circles.rests = std.num.min(c.r.circles.rests, rests)
     out
 }
 
@@ -608,6 +615,8 @@ pub fn Checker.close(mut c: Checker, start: u64, held: bool) {
         let _ = c.r.now.open.remove(key)
         if held && c.r.now.aloud && key >> 60 == rel_number(c.r.told).to_u64() {
             let _ = c.r.told_fits.insert(key)
+        } else if held && !c.r.now.vague && c.r.circles.rests != NOTHING {
+            c.r.circles.note(key, true, c.r.doubt)
         } else if held && !c.r.now.vague {
             c.r.done.insert(key, true)
             if c.r.doubt != 0 { c.r.doubts.insert(key, c.r.doubt) }
@@ -928,11 +937,11 @@ pub fn Checker.same_operator(mut c: Checker, a: syntax.Ast, x: Kind, y: Kind) ->
 // ---- Variance ----
 
 /// How an interface or alias changes with each of its parameters. Empty while that is
-/// being worked out, and for a type without parameters.
+/// being worked out (`circles.blood`), and for a type without parameters.
 pub fn Checker.variances_of(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> {
     if sym == c.array_sym || sym == c.readonly_sym { return [COVARIANT] }
-    if c.r.variances.lookup(sym) is .Some(known) { return known }
-    c.r.variances.insert(sym, [])
+    if c.measured(sym) is .Some(known) { return known }
+    let began = c.begin_measure(sym)
     let formal = c.formal(a, sym)
     let name = c.b.syms[sym].name.clone()
     let out: Vec<u8> = []
@@ -972,7 +981,7 @@ pub fn Checker.variances_of(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> 
     c.r.in_variances = inside
     c.f.asks_from = asked
     c.r.doubt = outer
-    c.r.variances.insert(sym, out.clone())
+    c.end_measure(sym, out, began)
     out
 }
 

@@ -1,0 +1,148 @@
+namespace check
+
+// How the parameters of generic types count, where the types lead back to each other.
+//
+// `interface Node<T> { value: T; group: Group<T> }` and `interface Group<T> { parent: Node<T[]> }`: to measure `Node`, `Group` has to be
+// measured, and that asks for `Node` again. There it is not known yet and fits whatever it is held against. So what comes out for
+// `Group` inside is only half true: nothing in it goes against `T`. Asked first, `Group` gives another answer.
+//
+// So that it does not matter which one was asked first, each type has the answer that it gives when it is asked first. What rests on a
+// type that is still being measured is used until that is done, and measured anew when it is asked for by itself. The same goes
+// for what two types were found to be to each other on the way.
+//
+// TypeScript 7.1.2 keeps what it finds inside. It begins again at the first type of the circle by its place in the program, which gives the
+// same answer in most orders of files, but not in all.
+
+/// No type that is still being measured.
+pub const NOTHING: u64 = 4294967295
+
+priv struct Half {
+    how: Vec<u8>
+    /// The outermost type that it rested on when it was found.
+    on: u32
+}
+
+priv struct HalfPair {
+    fits: bool
+    doubt: u8
+    on: u32
+}
+
+pub struct Circles {
+    /// The types that are being measured, by symbol, the outermost first, and the place of each.
+    open: Vec<u32> = []
+    places: Map<u32, u64> = Map.new()
+    /// The outermost of them that an answer rested on since this was last set to `NOTHING`, by its place in `open`.
+    pub rests: u64 = NOTHING
+    /// What was found for types that rest on an open one, and in which order.
+    half: Map<u32, Half> = Map.new()
+    halves: Vec<u32> = []
+    /// The same for pairs, as `Relating.done` has them.
+    tried: Map<u64, HalfPair> = Map.new()
+    tries: Vec<u64> = []
+    /// By type: those that rested on it while it was measured.
+    mates: Map<u32, Vec<u32>> = Map.new()
+}
+
+/// Where things stood when the measuring of a type began.
+priv struct Began {
+    rests: u64
+    halves: u64
+    tries: u64
+}
+
+/// Whether a type is being measured.
+pub fn Circles.is_open(k: Circles) -> bool { k.open.len() > 0 }
+
+/// Notes that what is being looked at rests on `sym`, which is open or rests on one that is.
+priv fn Circles.rest_on(mut k: Circles, sym: u32) {
+    let at = sym
+    loop {
+        if k.places.lookup(at) is .Some(place) {
+            k.rests = std.num.min(k.rests, place)
+            // The way is short the next time.
+            if at != sym && k.half.lookup(sym) is .Some(known) { k.half.insert(sym, Half { how: known.how, on: at }) }
+            return
+        }
+        let .Some(known) = k.half.lookup(at) else { break }
+        at = known.on
+    }
+    k.rests = 0
+}
+
+/// How the parameters of `sym` count, as far as that is known. It is empty for one that is still being measured.
+pub fn Checker.measured(mut c: Checker, sym: u32) -> Option<Vec<u8>> {
+    if c.r.circles.open.len() == 0 { return c.r.variances.lookup(sym) }
+    if c.r.circles.places.contains(sym) {
+        c.r.circles.rest_on(sym)
+        return .Some([])
+    }
+    if c.r.circles.half.lookup(sym) is .Some(known) {
+        c.r.circles.rest_on(sym)
+        return .Some(known.how)
+    }
+    // One that rested on a type which is open now has to be seen from there.
+    if c.r.circles.open_mate(sym) is .Some(_) { return .None }
+    c.r.variances.lookup(sym)
+}
+
+/// The outermost open type that rested on `sym`, by its place.
+priv fn Circles.open_mate(k: Circles, sym: u32) -> Option<u64> {
+    let .Some(mates) = k.mates.lookup(sym) else { return .None }
+    let first = NOTHING
+    for m in mates {
+        if k.places.lookup(m) is .Some(place) { first = std.num.min(first, place) }
+    }
+    if first == NOTHING { .None } else { .Some(first) }
+}
+
+pub fn Checker.begin_measure(mut c: Checker, sym: u32) -> Began {
+    let began = Began { rests: c.r.circles.rests, halves: c.r.circles.halves.len(), tries: c.r.circles.tries.len() }
+    c.r.circles.rests = NOTHING
+    c.r.circles.places.insert(sym, c.r.circles.open.len())
+    c.r.circles.open.push(sym)
+    began
+}
+
+/// Keeps `how` for good when it rests on nothing that is open, and else until that is done.
+pub fn Checker.end_measure(mut c: Checker, sym: u32, how: Vec<u8>, began: Began) {
+    let at = c.r.circles.open.len() - 1
+    c.r.circles.open.truncate(at)
+    let _ = c.r.circles.places.remove(sym)
+    let rests = c.r.circles.rests
+    // One that was known before was measured anew for an open type only.
+    if rests >= at && c.r.variances.contains(sym) { rests = c.r.circles.open_mate(sym) ?? rests }
+    if rests < at {
+        // What rested on this one finds the way over it.
+        c.r.circles.half.insert(sym, Half { how: how.clone(), on: c.r.circles.open[rests] })
+        c.r.circles.halves.push(sym)
+        c.r.circles.rests = std.num.min(began.rests, rests)
+        return
+    }
+    let mates = c.r.circles.halves[began.halves..].to_vec()
+    for mate in mates { let _ = c.r.circles.half.remove(mate) }
+    for i in began.tries..c.r.circles.tries.len() {
+        let key = c.r.circles.tries[i]
+        let _ = c.r.circles.tried.remove(key)
+    }
+    c.r.circles.halves.truncate(began.halves)
+    c.r.circles.tries.truncate(began.tries)
+    if mates.len() > 0 { c.r.circles.mates.insert(sym, move mates) }
+    c.r.variances.insert(sym, how.clone())
+    c.r.circles.rests = began.rests
+}
+
+/// Remembers what came of a pair for as long as the type is open that it rests on.
+pub fn Circles.note(mut k: Circles, key: u64, fits: bool, doubt: u8) {
+    if !k.tried.contains(key) { k.tries.push(key) }
+    k.tried.insert(key, HalfPair { fits, doubt, on: k.open[k.rests] })
+}
+
+/// What was found for a pair while a type is open, which then rests on what that does.
+pub fn Relating.tried(mut r: Relating, key: u64, only_fits: bool) -> Option<bool> {
+    let .Some(known) = r.circles.tried.lookup(key) else { return .None }
+    if !known.fits && only_fits { return .None }
+    r.circles.rest_on(known.on)
+    r.doubt |= known.doubt
+    .Some(known.fits)
+}

@@ -43,6 +43,9 @@
 
 #### Types and errors
 
+- **Whether two uses of a generic type fit each other no longer depends on what was compared before.** It could where generic types lead back to
+  each other, as in `interface Node<T> { value: T; group: Group<T> }` and `interface Group<T> { parent: Node<T[]> }`. A `Group<number>` was then taken
+  for a `Group<string>` in one order of files or number of cores, and refused in another. It is always refused now. TypeScript 7.1 can still take it.
 - **What `make<string>` gives has the fixed order of TypeScript 7.1 too, where `make` is one of several functions.** It goes by where the type
   of each function is declared. Ours could differ where these types share a signature, through a common base or an alias as in
   `Fn & { kind: "walk" }`, in error messages, in `.d.ts` files and in what Flamework writes. A guard accepts the same as before. If your game

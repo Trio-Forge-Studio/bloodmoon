@@ -260,6 +260,10 @@ roblox-ts writes on TypeScript 6.0.3, the last one it can run on. These are the 
   where the body has no `this`; then `make(function (by: string) {})`, where a `(this: Button, by: string) => void` is wanted, would
   have no `self` in Luau and still be called with `:`. `tests/fixtures/receivers_wanted.ts` holds it, and its namesake among the declarations.
 - **Silent faults**: any other rule of 7 that would give wrong Luau without a word stays as in 5.9.3.
+- **Generic types that lead back to each other**: with `interface Node<T> { value: T; group: Group<T> }` and `interface Group<T> { parent: Node<T[]> }`,
+  a `Group<number>` is no `Group<string>`. 7.1.2 says so too, but takes it when something asked for `Node` before, so there it hangs on
+  the order of the files and on `--checkers`. Here each type has the answer that it has when it is asked first.
+  `tests/fixtures/refused/generic_circles.ts` holds it.
 - **Flamework's guards**: a guard takes every value it took before. Where that can't be, the build says so.
 
 TypeScript 7.1 also refuses some code that 5.9.3 takes. Bloodmoon does as it does, with its errors. What to write instead:
