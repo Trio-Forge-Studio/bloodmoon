@@ -38,6 +38,11 @@
 - **`[...pairs(map)]` gives the pairs of the map.** It stopped the game with an error, as with roblox-ts, and so did a loop into a variable of before,
   `for (pair of pairs(map))`. It still does for `const each = pairs(map)` and then `[...each]`: write `pairs(map)` where you go over it.
   A function that a call of yours gives now gets the arguments of the `for` in a spread too, as it did in `for (const x of make())`.
+- **`list.sort(before)` keeps the order of equal items, as in JavaScript, so a saved ranking or a prize by place can come out in another order once.**
+  Sort players by name and then by points, and those with the same points stay in order of their names. They came out in any order, as with roblox-ts.
+  A function that contradicts itself no longer stops the game, and the function may wait. It is also faster: 1,000 objects by a field take 0.28 ms
+  instead of 0.53. That was measured in Lune, not in Roblox. `sort()` without a function is as it was. So is every `sort` in `ReplicatedFirst`, in a
+  package in a game with an older runtime library, and in a project whose Rojo file has no place for `include/`.
 - Whether `{ ...value }` was refused for a value that is an object or a `Map`, `Options | Map<string, number>`, could depend on how many cores the
   build used. It is always refused now.
 
