@@ -522,7 +522,7 @@ priv fn Lower.object_shape(mut l: Lower, a: syntax.Ast, ty: u32) -> Shape fails 
         if check.names_symbol(one.0) { fail l.no_shape("a field whose name is a symbol") }
         let p = if l.c.prop(a, ty, one.0) is .Some(whole) { whole.clone() } else { props[one.1].clone() }
         let read = l.c.read_type(p)
-        let is_number = p.key != 0 && l.c.t.is_numeric(p.key)
+        let is_number = l.is_number_key(p.key)
         let step = if luau.is_name(one.0) { ".${one.0}" } else if is_number { "[${one.0}]" } else { "[${check.quoted(one.0)}]" }
         let optional = l.may_be_nothing(read)
         let of = l.shape_at(a, l.without_nothing(read), step)?
@@ -623,16 +623,20 @@ priv fn sorted_literals(move values: Vec<Literal>) -> Vec<Literal> {
     out
 }
 
+/// Whether a property by the key `key` stands in its table under a number: `1` is another key than `"1"`. One by the member of an enum is
+/// a string or a number, as that is.
+priv fn Lower.is_number_key(l: Lower, key: u32) -> bool { key != 0 && l.c.t.is_numeric(key) }
+
 /// A property that every one of the object types `parts` has, always with literals, each of which only one has.
 priv fn Lower.tag_of(mut l: Lower, a: syntax.Ast, parts: Vec<u32>) -> Option<str> {
-    let names = [p.name.clone() for p in l.c.all_props(a, parts[0]) if !check.names_symbol(p.name) && p.key == 0]
+    let names = [p.name.clone() for p in l.c.all_props(a, parts[0]) if !check.names_symbol(p.name) && !l.is_number_key(p.key)]
     names.sort()
     for name in names {
         let seen: Set<str> = Set.new()
         let fits = true
         for part in parts {
             let values: Vec<Literal> = []
-            if l.c.prop(a, part, name) is .Some(p) { values = l.literals_of(l.c.read_type(p.clone())) }
+            if l.c.prop(a, part, name) is .Some(p) && !l.is_number_key(p.key) { values = l.literals_of(l.c.read_type(p.clone())) }
             if values.len() == 0 { fits = false }
             for v in values {
                 if !seen.insert(v.line()) { fits = false }
@@ -736,8 +740,15 @@ priv fn Lower.inter_shape(mut l: Lower, a: syntax.Ast, ty: u32, items: Vec<u32>)
     } else if l.c.prop(a, ty, "_nominal_Instance") is .Some(_) {
         l.instance_shape(a, ty)?
     } else {
+        // Whether each name is a number.
+        let keys: Map<str, bool> = Map.new()
         for i in others {
             if l.c.is_array(i) || !l.c.t.is_object(i) || l.library_name(i) { fail l.no_shape("`${l.c.shown(a, ty)}`, which is several things at once") }
+            for p in l.c.all_props(a, i) {
+                let by_number = l.is_number_key(p.key)
+                if by_number != (keys.lookup(p.name) ?? by_number) { fail l.no_shape("an object with both `${p.name}` and `\"${p.name}\"`, which are two keys for Luau and one for TypeScript") }
+                keys.insert(p.name.clone(), by_number)
+            }
         }
         if l.c.calls_of(a, ty).len() > 0 || l.c.news_of(a, ty).len() > 0 { fail l.no_shape("a function") }
         l.object_shape(a, ty)?
@@ -759,7 +770,8 @@ priv fn Lower.put_mark(mut l: Lower, a: syntax.Ast, mut shape: Shape, name: str,
         let next = n.clone()
         if kind == "any" { next.any = true } else {
             let (own, low, high) = kind_limits(kind)
-            next.kind = own
+            // Of two kinds the smaller one, whichever stands first: the limits below are those of both.
+            if next.kind is .Plain || own.rank() < next.kind.rank() { next.kind = own }
             next.low = closer(next.low, low, false)
             next.high = closer(next.high, high, true)
         }
@@ -801,7 +813,8 @@ priv fn fewer(most: Option<u64>, count: u64) -> u64 {
 /// The number that a literal type is, or "".
 priv fn Lower.limit_of(l: Lower, ty: u32) -> str {
     let .Some(value) = l.literal_of(ty) else { return "" }
-    if value is .Number(text) { text.clone() } else { "" }
+    // `1e999` is infinite. No number but `AnyNumber` may be that, so it is the largest that is not.
+    if value is .Number(text) { text.replace("Infinity", "1.7976931348623157e+308") } else { "" }
 }
 
 priv fn value_of(text: str) -> f64 {
@@ -824,6 +837,20 @@ priv fn closer(old: str, new: str, is_high: bool) -> str {
     if old == "" { return new.clone() }
     if new == "" { return old.clone() }
     if (value_of(new) < value_of(old)) == is_high { new.clone() } else { old.clone() }
+}
+
+/// The place of a kind among the others: whole numbers first, and those of few bytes.
+priv fn NumberKind.rank(k: NumberKind) -> u64 {
+    match k {
+        .U8 => 0
+        .I8 => 1
+        .U16 => 2
+        .I16 => 3
+        .U32 => 4
+        .I32 => 5
+        .F32 => 6
+        .Plain => 7
+    }
 }
 
 priv fn kind_limits(kind: str) -> (NumberKind, str, str) {
