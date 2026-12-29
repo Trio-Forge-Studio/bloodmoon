@@ -132,6 +132,12 @@ the files that a game gets, which GitHub does for every entry of the queue.
   module keeps while the game runs; a game gets it with a function that has the word `state`. A function is handed on only right before `,`
   or `)`, as in `task.spawn(deliver, value)`, since that is how the cut sees it; `return deliver` and `{ deliver }` it would miss. A parameter
   or a local of the same name is not taken for the function. Tests hold the modules to all of this.
+- A module uses another one with a line such as `local core = require(script.Parent.state)` above all else, and calls `core.set(…)`. `kit.blood` then
+  writes the other module too, with what is called of it (`needs` in `cut.blood`).
+- A module whose functions share more than the cut allows is given whole: it fills a table and ends with `return core`. `modules/state/` is one, the inner
+  part under what follows values that change and ends what was begun; no program can import it, as it has no declarations.
+- Modules may lie in the folder `modules/` of any package, not only in that of `packages/library/`. All of them make one library, and `packages/library/folders.mjs`
+  finds them for the scripts.
 
 - `lower/kit_networking.blood` writes the messages of `bloodmoon/networking`. It gives each the name of its file and constant, and notes it in
   `Done.takes` beside the functions, as `networking/init.shared/net.shoot=1a2b3c4d`, with a code of its types. So the notes of the whole game are
