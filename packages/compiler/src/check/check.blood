@@ -107,6 +107,8 @@ pub struct Checker {
     pub long: LongList = LongList {}
     /// The global types that decorators miss, once each.
     pub contexts: Set<str> = Set.new()
+    /// The checker that measures circles, when one is kept for all of them.
+    pub kept: Vec<Checker>
 }
 
 /// Checks every module of `a`.
@@ -126,12 +128,17 @@ pub fn check_some(a: syntax.Ast, files: Vec<u64>) -> Checker {
 pub fn start(a: syntax.Ast) -> Checker {
     let b = bind(a)
     let graph = draw(a, b)
+    blank(a, move b, move graph)
+}
+
+/// A checker like one [[start]] gives, from names and a graph that are there already.
+priv fn blank(a: syntax.Ast, move b: Bound, move graph: Graph) -> Checker {
     let c = Checker {
         t: Types.new(), b: move b, diags: [], later: [], site: 0, node_ty: Vec.filled(a.nodes.len(), ANY), node_prop: Map.new(), node_want: Map.new(), ops: Ops {},
         fl: FlowState.new(move graph, a.nodes.len()), sym_ty: Map.new(), declared: Set.new(), done: Set.new(), entered: Map.new(), busy: Set.new(), shapes: Map.new(),
         bases: Bases {}, statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), funcs: [],
         chained: Map.new(), auto_array: ANY,
-        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), enum_said: Map.new()
+        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), enum_said: Map.new(), kept: []
     }
     for f in a.files {
         if f.origin == syntax.Origin.Module && f.rules.unchecked { c.unchecked = true }
@@ -170,6 +177,15 @@ pub fn Checker.twin(mut c: Checker) -> Checker {
     }
     c.node_ty = move types
     c.fl.seen = move seen
+    out
+}
+
+/// Another checker that knows the names and has checked nothing yet.
+pub fn Checker.afresh(c: Checker, a: syntax.Ast) -> Checker {
+    let out = blank(a, c.b.clone(), c.fl.g.clone())
+    out.t.turned = c.t.turned
+    out.r.most = c.r.most
+    out.r.circles = c.r.circles.known()
     out
 }
 

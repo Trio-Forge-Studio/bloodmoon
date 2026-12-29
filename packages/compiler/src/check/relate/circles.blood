@@ -1,0 +1,298 @@
+namespace check
+
+// How the parameters of generic types count, where the types lead back to each other.
+//
+// `interface Node<T> { value: T; group: Group<T> }` and `interface Group<T> { parent: Node<T[]> }`: to measure `Node`, `Group` has to be
+// measured, and that asks for `Node` again. There it is not known yet and fits whatever it is held against. So the answer for `Group` is
+// another one when `Group` is asked first.
+//
+// TypeScript 7.1.2 keeps what it finds inside. When it comes back to a type that is open, it begins again at the first of the types in between by
+// their place in the program. That gives the same answers in most orders of files, but not in all.
+//
+// Here all types of a circle are measured as soon as one of them is asked for, from the first of them on, and each in the way of TypeScript. Which is the
+// first is told by the path of its file and the place in it. So the answers are those that TypeScript has in one order of the files,
+// and the order that the files have here cannot be seen. Which types are in a circle is told by what is written.
+
+/// The circles of declarations, as they are written.
+pub struct Circles {
+    /// Whether this checker is one that only measures circles, whose errors and caches nobody sees.
+    pub apart: bool = false
+    /// By symbol: what such a checker said of a type of a circle.
+    values: Map<u32, Vec<u8>> = Map.new()
+    /// The types that are being measured, by symbol, the outermost first.
+    pub open: Vec<u32> = []
+    /// By symbol: the place of its circle in `all` and 1, or 0 for one in none.
+    of: Map<u32, u32> = Map.new()
+    all: Vec<Vec<u32>> = []
+    /// The circles that are being measured, the innermost last.
+    running: Vec<u32> = []
+}
+
+/// What another checker may know from the start: which circles there are.
+pub fn Circles.known(k: Circles) -> Circles { Circles { apart: true, of: k.of.clone(), all: k.all.clone() } }
+
+/// One declaration on the way through all that it names.
+priv struct Stop {
+    sym: u32
+    names: Vec<u32>
+    /// How many of `names` were looked at.
+    seen: u64 = 0
+    /// The first stop that is reached from here.
+    low: u64
+    /// Whether it is still open which circle it is in.
+    open: bool = true
+}
+
+/// What is known of `sym`, or nothing when it is to be measured now, which [[Checker.end_measure]] ends.
+pub fn Checker.begin_measure(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<Vec<u8>> {
+    if c.r.circles.apart {
+        if c.measured(a, sym) is .Some(known) { return .Some(known) }
+        c.r.circles.open.push(sym)
+    } else {
+        if c.r.variances.lookup(sym) is .Some(known) { return .Some(known) }
+        c.r.variances.insert(sym, [])
+    }
+    .None
+}
+
+/// Keeps `how` for `sym`, and gives what counts: for a type of a circle that is what a checker apart says.
+pub fn Checker.end_measure(mut c: Checker, a: syntax.Ast, sym: u32, move how: Vec<u8>) -> Vec<u8> {
+    if c.r.circles.apart {
+        c.r.circles.open.truncate(c.r.circles.open.len() - 1)
+        if c.r.variances.lookup(sym) is .Some(known) {
+            if known.len() > 0 { return known }
+        }
+    } else if c.from_apart(a, sym) is .Some(other) {
+        how = other
+    }
+    c.r.variances.insert(sym, how.clone())
+    how
+}
+
+/// What a checker apart says of `sym`, when it is in a circle of several types.
+priv fn Checker.from_apart(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<Vec<u8>> {
+    if c.r.circles.values.lookup(sym) is .Some(known) { return .Some(known) }
+    let circle = c.circle_of(a, sym)
+    if circle == 0 { return .None }
+    let members = c.r.circles.all[circle - 1].clone()
+    if members.len() < 2 && members[0] == sym { return .None }
+    if !members.contains(sym) { members.push(sym) }
+    let other = c.kept.pop() ?? c.afresh(a)
+    other.r.circles.of = c.r.circles.of.clone()
+    other.r.circles.all = c.r.circles.all.clone()
+    let names = [c.b.syms[m].name.clone() for m in members]
+    dbg(std.text.join(names, " "))
+    for m in members {
+        if !other.r.variances.contains(m) { other.measure(a, m) }
+        c.r.circles.values.insert(m, other.r.variances.lookup(m) ?? [])
+    }
+    // Trial: `--pairs` one over the usual keeps one checker for all circles.
+    if c.r.most == MOST_PAIRS + 1 { c.kept.push(move other) }
+    c.r.circles.values.lookup(sym)
+}
+
+/// In a checker apart: how the parameters of `sym` count, as far as that is known. It is empty for one that is still being measured.
+priv fn Checker.measured(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<Vec<u8>> {
+    if c.r.variances.lookup(sym) is .Some(known) { return .Some(known) }
+    for at in 0..c.r.circles.open.len() {
+        if c.r.circles.open[at] != sym { continue }
+        let first = sym
+        for i in at + 1..c.r.circles.open.len() {
+            if c.compare_declared(a, c.r.circles.open[i], first) == .Less { first = c.r.circles.open[i] }
+        }
+        if first != sym {
+            let around = std.mem.replace(mut c.r.circles.open, [])
+            c.measure(a, first)
+            c.r.circles.open = move around
+        }
+        if !c.r.variances.contains(sym) { c.r.variances.insert(sym, []) }
+        return c.r.variances.lookup(sym)
+    }
+    let circle = c.circle_of(a, sym)
+    if circle == 0 || c.r.circles.running.contains(circle) { return .None }
+    c.r.circles.running.push(circle)
+    let around = std.mem.replace(mut c.r.circles.open, [])
+    let members = c.r.circles.all[circle - 1].clone()
+    for m in members { c.measure(a, m) }
+    c.r.circles.open = move around
+    c.r.circles.running.truncate(c.r.circles.running.len() - 1)
+    c.r.variances.lookup(sym)
+}
+
+priv fn Checker.measure(mut c: Checker, a: syntax.Ast, sym: u32) {
+    let _ = if a.nodes[c.b.syms[sym].decls[0]].data is .Alias { .. } { c.alias_variances(a, sym) } else { c.variances_of(a, sym) }
+}
+
+/// The circle that `sym` is in, or 0.
+priv fn Checker.circle_of(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    if c.r.circles.of.lookup(sym) is .Some(known) { return known }
+    // A type written in place belongs to the declaration around it.
+    let at = c.b.syms[sym].decls[0]
+    while !(a.nodes[at].data is .Alias { .. } | .Interface { .. } | .Class { .. }) && a.parent(at) != at { at = a.parent(at) }
+    let owner = c.declared_as(a, at)
+    if owner == NO_SYM { return 0 }
+    if !c.r.circles.of.contains(owner) { c.find_circles(a, owner) }
+    let circle = c.r.circles.of.lookup(owner) ?? 0
+    c.r.circles.of.insert(sym, circle)
+    circle
+}
+
+priv fn Checker.declared_as(c: Checker, a: syntax.Ast, decl: u32) -> u32 {
+    match a.nodes[decl].data {
+        .Alias { name, .. } | .Interface { name, .. } | .Class { name: .Some(name), .. } => c.b.of[name]
+        _ => NO_SYM
+    }
+}
+
+/// Finds the circles of all that `start` leads to, by Tarjan's way. It goes without recursion, as a circle may be long.
+priv fn Checker.find_circles(mut c: Checker, a: syntax.Ast, start: u32) {
+    let stops: Vec<Stop> = [Stop { sym: start, names: c.generic_names(a, start), low: 0 }]
+    let places: Map<u32, u64> = Map.new()
+    places.insert(start, 0)
+    let way: Vec<u64> = [0]
+    // The stops whose circle is not settled, in the order they were reached.
+    let loose: Vec<u64> = [0]
+    while way.len() > 0 {
+        let at = way[way.len() - 1]
+        if stops[at].seen < stops[at].names.len() {
+            let next = stops[at].names[stops[at].seen]
+            stops[at].seen += 1
+            if places.lookup(next) is .Some(place) {
+                if stops[place].open { stops[at].low = std.num.min(stops[at].low, place) }
+            } else if !c.r.circles.of.contains(next) {
+                let place = stops.len()
+                places.insert(next, place)
+                stops.push(Stop { sym: next, names: c.generic_names(a, next), low: place })
+                way.push(place)
+                loose.push(place)
+            }
+            continue
+        }
+        way.truncate(way.len() - 1)
+        if way.len() > 0 {
+            let up = way[way.len() - 1]
+            stops[up].low = std.num.min(stops[up].low, stops[at].low)
+        }
+        if stops[at].low != at { continue }
+        let from = loose.len()
+        while loose[from - 1] != at { from -= 1 }
+        let circle = loose[from - 1..].to_vec()
+        loose.truncate(from - 1)
+        c.settle_circle(a, [stops[s].sym for s in circle], stops[at].names)
+        for s in circle { stops[s].open = false }
+    }
+}
+
+/// Notes what is in a circle, in the order it is measured in. One type alone is in one when it names itself.
+priv fn Checker.settle_circle(mut c: Checker, a: syntax.Ast, move syms: Vec<u32>, names: Vec<u32>) {
+    let number: u32 = 0
+    if syms.len() > 1 || names.contains(syms[0]) { number = c.r.circles.all.len().to_u32() + 1 }
+    for s in syms { c.r.circles.of.insert(s, number) }
+    if number == 0 { return }
+    syms.sort_by { x, y => c.compare_declared(a, x, y) }
+    c.r.circles.all.push(syms)
+}
+
+/// By the path of the file and the place in it. The files of packages come last, by their path in `node_modules`, so that it doesn't matter
+/// where the project or its packages are on the machine.
+priv fn Checker.compare_declared(c: Checker, a: syntax.Ast, x: u32, y: u32) -> Ordering {
+    compare_nodes(a, c.first_decl(a, x), c.first_decl(a, y))
+}
+
+/// The first of the declarations of `sym` in that order. They are listed by the order of the files.
+priv fn Checker.first_decl(c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    let first = c.b.syms[sym].decls[0]
+    for d in c.b.syms[sym].decls {
+        if compare_nodes(a, d, first) == .Less { first = d }
+    }
+    first
+}
+
+priv fn compare_nodes(a: syntax.Ast, one: u32, other: u32) -> Ordering {
+    let file = a.file_of(one)
+    let there = a.file_of(other)
+    if file == there { return a.nodes[one].start.cmp(a.nodes[other].start) }
+    let from = in_package(a.files[file].path)
+    let to = in_package(a.files[there].path)
+    if from.0 != to.0 { return if to.0 { .Less } else { .Greater } }
+    let named = from.1.cmp(to.1)
+    // Two copies of one package.
+    if named == .Equal { a.files[file].path.cmp(a.files[there].path) } else { named }
+}
+
+/// Whether a file is one of a package, and what tells it from others.
+priv fn in_package(path: str) -> (bool, str) {
+    let inside = path.split("/node_modules/")
+    if inside.len() < 2 { (false, path.clone()) } else { (true, inside[inside.len() - 1].clone()) }
+}
+
+/// The generic types that the members of `sym` name with arguments, each as often as they are named.
+/// Without arguments nothing of `sym` gets there. The members of what it extends are its own: they are
+/// compared as such, and how the parameters of that type count is not asked for. What is inside a
+/// function or a value is left out: only its type counts.
+priv fn Checker.generic_names(c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if sym == c.array_sym || sym == c.readonly_sym { return out }
+    let left: Vec<u32> = []
+    // `sym` and all that it extends.
+    let whose: Vec<u32> = [sym]
+    let at: u64 = 0
+    while at < whose.len() {
+        for d in c.b.syms[whose[at]].decls {
+            if !(a.nodes[d].data is .Alias { .. } | .Interface { .. } | .Class { .. }) { continue }
+            let extended: Vec<u32> = []
+            let only_promised: Vec<u32> = []
+            match a.nodes[d].data {
+                .Interface { bases, .. } => extended.append_copy(a.list(bases).to_vec())
+                .Class { base, implements, .. } => {
+                    if base is .Some(from) { extended.push(from) }
+                    only_promised.append_copy(a.list(implements).to_vec())
+                }
+                _ => {}
+            }
+            let inside: Vec<u32> = []
+            a.add_children(d, mut inside)
+            for child in inside {
+                if only_promised.contains(child) { continue }
+                if !extended.contains(child) {
+                    left.push(child)
+                    continue
+                }
+                // `extends Base<T>`, and `extends space.Base<T>` alike.
+                let base = match a.nodes[child].data {
+                    .Extends { expr, .. } => c.b.entity(a, a.skip_down(expr))
+                    _ => c.b.of[child]
+                }
+                if base != NO_SYM && !whose.contains(base) { whose.push(base) }
+                a.add_children(child, mut left)
+            }
+        }
+        at += 1
+    }
+    while left.len() > 0 {
+        let id = left[left.len() - 1]
+        left.truncate(left.len() - 1)
+        let named = match a.nodes[id].data {
+            .TName { args, .. } | .TQualified { args, .. } | .TImport { args, .. } if args.len() > 0 => c.b.of[id]
+            _ => NO_SYM
+        }
+        if named != NO_SYM && c.is_generic_decl(a, named) { out.push(named) }
+        match a.nodes[id].data {
+            .Func { params, ret, .. } => {
+                left.append_copy(params)
+                if ret is .Some(r) { left.push(r) }
+            }
+            .Param { ty, .. } | .CField { ty, .. } => {
+                if ty is .Some(t) { left.push(t) }
+            }
+            .StaticBlock { .. } => {}
+            _ => a.add_children(id, mut left)
+        }
+    }
+    out
+}
+
+priv fn Checker.is_generic_decl(c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    if sym.to_u64() >= c.b.syms.len() { return false }
+    c.b.syms[sym].decls.any { d => written_params(a, d).len() > 0 }
+}
