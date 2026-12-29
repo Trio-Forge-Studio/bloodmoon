@@ -15,7 +15,10 @@ export function game(exe, only) {
 		fs.writeFileSync(path.join(temp, name), text);
 	};
 	const version = /VERSION: str = "([^"]+)"/.exec(fs.readFileSync(path.join(root, "packages/library/src/cut.blood"), "utf8"))[1];
-	put("package.json", '{ "name": "game" }');
+	put("package.json", '{ "name": "game", "version": "1.2.3" }');
+	// What a fixture reads of `.env`.
+	const env = fs.readdirSync(golden).filter(f => f.endsWith(".env"));
+	put(".env", env.map(f => fs.readFileSync(path.join(golden, f), "utf8")).join(""));
 	put("default.project.json", '{ "name": "game", "tree": { "$className": "DataModel", "ReplicatedStorage": { "rbxts_include": { "$path": "include" }, "TS": { "$path": "out" } } } }');
 	const options = { allowSyntheticDefaultImports: true, module: "commonjs", moduleResolution: "Node", noLib: true, jsx: "react-jsx", jsxImportSource: "bloodmoon/ui", moduleDetection: "force", strict: true, target: "ESNext", typeRoots: ["node_modules/@rbxts"], rootDir: "src", outDir: "out" };
 	put("tsconfig.json", JSON.stringify({ compilerOptions: options }));

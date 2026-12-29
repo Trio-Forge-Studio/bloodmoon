@@ -793,6 +793,29 @@ whole library:
 | `sum`, `groupBy`, `partition`, `minBy`, `maxBy` on arrays | Not in the first version | 20 projects add up with `reduce`; 2 call one of the others |
 | `--strict`, two errors for traps of Luau | Belongs to `bloodmoon lint` | They are rules about code, and need no library |
 
+## What is known of the build
+
+`printHere`, `warnHere`, `buildValue` and `packageVersion` of `bloodmoon`, which take the place of the macros of rbxts-transform-debug and
+rbxts-transform-env that projects use most. The compiler writes them out while it lowers a file (`lower/kit_build.blood`): no module of the
+library is loaded for them.
+
+| In TypeScript | In Luau |
+|---|---|
+| `printHere("loaded", n)` | `print("[src/shop/cart.ts:12]", "loaded", n)` |
+| `buildValue("PORT", 8080)` | the number that `PORT` has, or `8080` |
+| `buildValue<number>("GROUP_ID")` | the number, or `nil` |
+| `packageVersion` | the string of `package.json` |
+| `if (buildValue("NODE_ENV", "production") === "development") { a() } else { b() }` | `do b() end` |
+
+- The path of a place is from the project's folder. A file outside of it is named without folders.
+- A variable of the process goes before that of `.env`, which is read from the project's folder, so that a project gives the same Luau
+  alone and with others.
+- A value stands in the Luau and can be read there. No message shows one, and a build that asked for one keeps nothing under
+  `node_modules` for the next one.
+- A condition is settled when it is made of values of the build and literals: `===`, `!==`, `!`, `&&`, `||`, and a `const` of the same
+  file. Only an `if` statement loses its other branch.
+- The `version` is that of the nearest `package.json`, in the project's folder or around it.
+
 ## Only what is used
 
 ### In our library: function by function

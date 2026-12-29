@@ -65,7 +65,9 @@ pub fn Lower.find_kit_names(mut l: Lower, a: syntax.Ast, file: u64) {
         for i in items {
             if a.nodes[i].data is .Specifier { name, from, .. } {
                 let sym = l.c.b.of[name]
-                l.kit.names.insert(sym, l.kit_declared(a, sym) ?? (found.clone(), a.text(from ?? name)))
+                let meant = l.kit_declared(a, sym) ?? (found.clone(), a.text(from ?? name))
+                if meant.1 == PACKAGE_VERSION && l.keeps_import(a, name) { l.check_version(i) }
+                l.kit.names.insert(sym, move meant)
             }
         }
     }
@@ -88,6 +90,11 @@ pub fn Lower.kit_import(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
 pub fn Lower.kit_value(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) -> Option<luau.Expr> {
     if l.kit.names.len() == 0 { return .None }
     let .Some(found) = l.kit.names.lookup(sym) else { return .None }
+    // The one value of the library that the compiler writes out.
+    if found.0.name == "init" && found.1 == PACKAGE_VERSION {
+        l.check_version(id)
+        return .Some(luau.string(l.place.build.version))
+    }
     if is_kit_macro("${found.0.name}.${found.1}") {
         // [[Lower.kit_macro]] writes the call, and asks for nothing of the module that it does not need.
         let up = a.parent(a.skip_up(id))
@@ -107,6 +114,11 @@ pub fn Lower.kit_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
     if !is_kit_macro(name) { return .None }
     if !l.kit_reach(callee, found.0) { return .Some(.None) }
     .Some(l.kit_written(a, mut out, id, name, found.0, args))
+}
+
+/// Says, once in a file, that there is no version for `packageVersion` to be.
+priv fn Lower.check_version(mut l: Lower, node: u32) {
+    if l.place.build.version == "" && l.kit.refused.insert(PACKAGE_VERSION.clone()) { l.report(node, "`$PACKAGE_VERSION` needs a `version` in the project's `package.json`") }
 }
 
 /// Whether the project can have the module. If not, that is said once, at `node`.

@@ -24,9 +24,15 @@ test "every call of the library becomes the Luau that was read" {
     let shared = provide { std.sys.Host } { installed()? }
     let declared = provide { std.sys.Host } { kit_declarations("")? }
     let cases: Vec<(str, str, str)> = []
+    // What the fixtures read of `.env`.
+    let env = ""
     provide { std.sys.Host } {
         for e in std.sys.Fs.list("tests/fixtures/kit")? {
             if e.name.ends_with(".luau") { continue }
+            if e.name.ends_with(".env") {
+                env.push(std.sys.Fs.read_text("tests/fixtures/kit/${e.name}")?)
+                continue
+            }
             let name = e.name[0..e.name.find(".") ?? 0].clone()
             cases.push((e.name.clone(), std.sys.Fs.read_text("tests/fixtures/kit/${e.name}")?, std.sys.Fs.read_text("tests/fixtures/kit/$name.luau")?))
         }
@@ -38,6 +44,8 @@ test "every call of the library becomes the Luau that was read" {
         for (path, text) in declared { write_at("$HOME/node_modules/bloodmoon/$path", text)? }
         write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"jsx\": \"react-jsx\", \"jsxImportSource\": \"bloodmoon/ui\" } }")?
         for (file, text, _) in cases { write_at("$HOME/src/$file", text)? }
+        write_at("$HOME/.env", env)?
+        write_at("$HOME/package.json", "{ \"version\": \"1.2.3\" }")?
         let said = again(shared)
         assert said.text == ""
         for (file, _, wanted) in cases {

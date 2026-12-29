@@ -1,0 +1,109 @@
+namespace bloodmoon
+
+// `buildValue`, `packageVersion` and `printHere` of the library over several builds. What they become is in
+// `tests/fixtures/kit/build.ts`.
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(rojo.parent(path))?
+    std.sys.write_text(path, text)?
+}
+
+const GAME: str = "/work/game"
+
+/// A game with the library, of which `a.ts` has `text`.
+priv fn lay_game(declared: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let options = "\"module\": \"commonjs\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\""
+    put("$GAME/package.json", "{ \"name\": \"game\", \"version\": \"1.0.0\" }")?
+    put("$GAME/tsconfig.json", "{ \"compilerOptions\": { $options } }")?
+    put("$GAME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }")?
+    for p in ["types", "compiler-types"] { put("$GAME/node_modules/@rbxts/$p/index.d.ts", "")? }
+    put("$GAME/node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
+    put("$GAME/node_modules/bloodmoon/index.d.ts", declared)?
+    put("$GAME/src/a.ts", text)?
+    put("$GAME/src/b.ts", "export const b = 1;\n")?
+}
+
+priv fn build(shared: syntax.Ast) -> project.Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } { project.build_again(["-p", GAME.clone()], "/work", .Plain, .Some("me"), .Some(shared.clone())) }
+
+priv fn declared_library() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("packages/library/modules/index.d.ts")? }
+
+priv fn made_of_a() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("$GAME/out/a.luau")? }
+
+test "what is wrong with a call of the build's values is said where it is, without the value" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { declared_library()? }
+    // The program, what `.env` has, and what has to be said.
+    let cases: [(str, str, str); 8] = [
+        ("const n = \"A\";\nexport const a = buildValue(n);\n", "", "needs the name as a string literal"),
+        ("const d = 1;\nexport const a = buildValue(\"A\", d);\n", "", "needs the default as a literal"),
+        ("export const a = buildValue<\"x\" | \"y\">(\"A\");\n", "", "reads a `string`, a `number` or a `boolean`"),
+        ("export const a = buildValue<number | string>(\"A\");\n", "", "reads a `string`, a `number` or a `boolean`"),
+        ("export const a = buildValue(\"A\", 1);\n", "A=hush8080ms\n", "`A` is read as a number, and its value is not one"),
+        ("export const a = buildValue(\"A\", false);\n", "A=hushno\n", "`A` is read as `true` or `false`, and its value is neither"),
+        ("if (buildValue<number>(\"A\") === 1) print(1);\n", "A=hush\n", "`A` is read as a number"),
+        ("const p = printHere;\np(1);\n", "", "`printHere` of `bloodmoon` can only be called"),
+    ]
+    for (text, env, wanted) in cases {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            lay_game(declared, "import { buildValue, printHere } from \"bloodmoon\";\n$text")?
+            put("$GAME/.env", env)?
+            let said = build(shared)
+            if !said.text.contains(wanted) || said.text.contains("hush") { provide { std.sys.Host } { std.sys.Stdio.eprintln("$wanted:\n${said.text}") } }
+            assert !said.is_ok && said.text.contains(wanted) && !said.text.contains("hush")
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_game(declared, "import { packageVersion } from \"bloodmoon\";\nexport const a = packageVersion;\nexport const b = packageVersion;\n")?
+        put("$GAME/package.json", "{ \"name\": \"game\" }")?
+        let said = build(shared)
+        assert !said.is_ok && said.text.split("needs a `version`").len() == 2
+    }
+}
+
+test "a build after a change of what it reads of the build gives what a first one gives" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { declared_library()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_game(declared, "import { buildValue as cfg, packageVersion } from \"bloodmoon\";\nexport const a = [cfg(\"TOKEN\", \"none\"), packageVersion];\n")?
+        let cmd = project.command(["-p", GAME.clone()], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        // A `.env` of the folder the compiler was started in is not the project's.
+        put("/work/.env", "TOKEN=elsewhere\n")?
+        let _ = project.build_with(cmd, mut held)?
+        assert made_of_a()?.contains("\"none\", \"1.0.0\"")
+        // By change: what the file has after it.
+        let steps: [(str, str, str); 5] = [
+            (".env", "TOKEN=hush\n", "\"hush\", \"1.0.0\""), (".env", "TOKEN=other\n", "\"other\", \"1.0.0\""),
+            ("src/b.ts", "export const b = 2;\n", "\"other\", \"1.0.0\""),
+            ("package.json", "{ \"name\": \"game\", \"version\": \"1.1.0\" }", "\"other\", \"1.1.0\""), (".env", "", "\"none\", \"1.1.0\""),
+        ]
+        for (file, text, wanted) in steps {
+            put("$GAME/$file", text)?
+            let _ = project.build_with(cmd, mut held)?
+            let made = made_of_a()?
+            if !made.contains(wanted) { provide { std.sys.Host } { std.sys.Stdio.eprintln("$file: $wanted\n$made") } }
+            assert made.contains(wanted)
+        }
+        // A build that asked for a variable is not kept for the next one, so no value of one is written down.
+        put("$GAME/.env", "TOKEN=hush\n")?
+        assert build(shared).is_ok
+        let kept = "$GAME/node_modules/.cache/bloodmoon"
+        for e in std.sys.Fs.list(kept)? {
+            if e.name.ends_with(".files") { continue }
+            assert std.sys.Fs.read_text("$kept/${e.name}")? == "building\n"
+        }
+    }
+}
+
+test "a variable of the process goes before that of `.env`" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let declared = provide { std.sys.Host } { declared_library()? }
+    let vars: Map<str, str> = Map.new()
+    vars.insert("TOKEN", "process")
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move vars), std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay_game(declared, "import { buildValue } from \"bloodmoon\";\nexport const a = buildValue(\"TOKEN\");\n")?
+        put("$GAME/.env", "TOKEN=file\n")?
+        assert build(shared).is_ok
+        assert made_of_a()?.contains("\"process\"")
+    }
+}

@@ -124,7 +124,10 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
         .ExportList { .. } | .ExportAll { .. } => l.export_from(a, mut done, id)
         .ExportDefault(_) | .ExportEquals(_) => l.export_value(a, mut out, mut done, id)
         .Eval(expr) => { return l.eval(a, mut out, a.skip_down(expr)) }
-        .If { .. } => done.push(l.if_statement(a, mut out, id))
+        .If { .. } => match l.settled_if(a, id) {
+            .Some(kept) => if kept is .Some(branch) { done.append_move(l.statements(a, id, [branch])) }
+            .None => done.push(l.if_statement(a, mut out, id))
+        }
         .While { cond, body } => {
             let code: Vec<luau.Stmt> = []
             let value = l.expr(a, mut code, cond)
@@ -251,7 +254,7 @@ pub fn Lower.if_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
     let second: Vec<luau.Stmt> = []
     let chained = false
     if no is .Some(n) {
-        if a.nodes[n].data is .If { .. } {
+        if a.nodes[n].data is .If { .. } && l.settled_if(a, n) is .None {
             let before: Vec<luau.Stmt> = []
             let next = l.if_statement(a, mut before, n)
             // An `elseif` has no room for statements before its test.
