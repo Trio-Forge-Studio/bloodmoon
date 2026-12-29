@@ -236,7 +236,7 @@ priv fn make(asked: Wish, here: str, config: str, routes: Option<str>, task: Tas
     let (all, written) = types
     let shapes = draw(whole, move all, w.under.view_of())
     if lines_of(shapes) > MOST_LINES {
-        shapes = only_used(move shapes, mut names_in_code(c))
+        shapes = only_used(move shapes, names_in_code(c, site, to))
         choices.push(USED.clone())
     }
     refuse_twice(shapes, written, here)?
@@ -379,14 +379,29 @@ priv fn lines_of(shapes: Vec<Shape>) -> u64 {
     count
 }
 
-/// The code of the project, without its declarations.
-priv fn names_in_code(c: project.Config) -> Code needs { std.sys.Fs } {
+/// The names in the code of the project, but for those in the file at `without`. `tsconfig.json` may only say where the code begins, so all
+/// that is in the folders of the sources counts.
+priv fn names_in_code(c: project.Config, site: Site, without: str) -> Code needs { std.sys.Fs } {
     let code = Code {}
-    for path in c.files {
-        if path.ends_with(".d.ts") { continue }
+    let paths = c.files.clone()
+    for dir in site.sources { add_sources(site, dir, mut paths) }
+    let seen: Set<str> = Set.new()
+    seen.insert(rojo.key(without))
+    for path in paths {
+        if !seen.insert(rojo.key(path)) { continue }
         code.add(std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => continue })
     }
     code
+}
+
+/// Adds the TypeScript in `dir` and in the folders there.
+priv fn add_sources(site: Site, dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    if rojo.base_name(dir) is "node_modules" | ".git" || site.out != "" && rojo.is_under(dir, site.out) || rojo.is_under(dir, site.include) { return }
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { return } }
+    for e in entries {
+        let at = rojo.join(dir, e.name)
+        if e.kind is .Dir { add_sources(site, at, mut out) } else if project.source_ext(at) != "" { out.push(move at) }
+    }
 }
 
 /// What to say when there are too many lines, also with only those that the code uses.
@@ -396,7 +411,8 @@ priv fn refuse_many(shapes: Vec<Shape>) -> Option<str> {
     let most = [i for i in 0..shapes.len()]
     most.sort_by { a, b => shapes[b].lines.len().cmp(shapes[a].lines.len()).then(a.cmp(b)) }
     let names = ["${shapes[i].at} (${shapes[i].lines.len()})" for i in most.slice(0, std.num.min(most.len(), 5))]
-    .Some("your code uses the names of $count instances and groups, and $MOST_LINES is the most. Most are in ${std.text.join(names, ", ")}. Give one part of the game: bloodmoon tree --under ${shapes[most[0]].at}")
+    let part = if largest_part(shapes, MOST_LINES) is .Some(at) { "Give one part of the game, such as: bloodmoon tree --under $at" } else { "Give one part of the game with --under" }
+    .Some("the file would have $count instances and groups with only the names that your code uses, and $MOST_LINES is the most. Most are in ${std.text.join(names, ", ")}. $part")
 }
 
 /// The text as `bloodmoon fmt` writes it in this project, so that a formatter has nothing to change.

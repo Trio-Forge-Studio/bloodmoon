@@ -2,11 +2,12 @@ namespace instances
 
 test "the names that the code has" {
     let code = Code {}
-    code.add("const a = Workspace.Map.Shop; // Later\na.WaitForChild(\"Big Door\"); a[\"2nd\"]; a['it\\'s']; a[\"say \\\"hi\\\"\"]; `Trees`; Big; Red")
-    let there: Vec<str> = ["Map", "Shop", "Later", "Big Door", "2nd", "it's", "say \"hi\"", "Trees"]
+    code.add("const a = Workspace.Map.Shop; // Later\na.WaitForChild(\"Big Door\"); a[\"2nd\"]; a['it\\'s']; a[\"say \\\"hi\\\"\"]; `Trees`; Big; Red; f(!0)")
+    code.add("Workspace.D\\u006for; a['W\\x61ll']; `Ro\\u006ff`; a[`a\\`b`]; Lamp\u{a0}; // don't\na['Old House']; a[\"\u{e9}t\u{e9}\"]; f(\"?!\")")
+    let there: Vec<str> = ["Map", "Shop", "Later", "Big Door", "2nd", "it's", "say \"hi\"", "Trees", "Door", "Wall", "Roof", "a`b", "Lamp", "Old House", "\u{e9}t\u{e9}", "?!"]
     for name in there { assert code.has(name) }
     // The words alone are not the name.
-    let missing: Vec<str> = ["Sho", "Shop2", "nd", "Red Door", "Door Big", "Tree", "!"]
+    let missing: Vec<str> = ["Sho", "Shop2", "nd", "Red Door", "Door Big", "Tree", "!", "Lamp\u{a0}"]
     for name in missing { assert !code.has(name) }
 }
 
@@ -33,9 +34,10 @@ test "of too many lines only those stay that the code uses" {
     let code = Code {}
     code.add("ReplicatedStorage.Map.Shop.Door; ReplicatedStorage.Map.Garden; gui.WaitForChild('Hud').WaitForChild('Coins')")
     let whole: Vec<str> = []
-    let shapes = only_used(draw(root, types_of([("roblox.d.ts", ROBLOX)]), whole.view_of()), mut code)
+    let shapes = only_used(draw(root, types_of([("roblox.d.ts", ROBLOX)]), whole.view_of()), code)
     let said = text_of(shapes, [])
-    assert said.contains("readonly Shop: ReplicatedStorage_Map_Shop;") && said.contains("readonly Door: Part;")
+    assert said.contains("readonly Shop: ReplicatedStorage_Map_Shop;") && said.contains("interface ReplicatedStorage_Map_Shop extends Model {\n\t/** Part. */\n\treadonly Door: Part;\n\treadonly [CHILDREN]: {\n\t\tDoor: Part;\n\t};\n}\n")
+    assert said.contains("interface StarterGui_Hud extends ScreenGui {") && said.contains("interface ReplicatedStorage_Map extends Folder {") && said.contains("interface ReplicatedStorage {")
     assert !said.contains("House") && !said.contains("Unused") && !said.contains("interface Workspace")
     // Nothing in the garden is used, so it is a folder like any other.
     assert said.contains("readonly Garden: Folder;") && !said.contains("Lamp") && said.contains("readonly [name: `Tile$${number}`]: Part;")
@@ -58,6 +60,7 @@ test "a large map gives only the names of the code, and a server adds one that i
         assert first.contains("\n$USED\n") && first.contains("readonly Door: Part;") && !first.contains("Map:")
         let k = Keeper.new("$dir/tsconfig.json", .None, false)
         let eyes = k.round()
+        assert !is_told(eyes) && std.sys.Fs.read_text(path)? == first
         put_all(dir, [("src/shared/main.ts", "export const at = [Workspace.Door, ReplicatedStorage.Game.Map.P7x];\n")])?
         assert is_told(eyes) && ran(dir, ["--check"]).0.contains("is out of date")
         let _ = k.round()
@@ -66,7 +69,46 @@ test "a large map gives only the names of the code, and a server adds one that i
         // All of them, one by one.
         let names = ["P${i}x" for i in 0..2100]
         put_all(dir, [("src/shared/main.ts", "export const at = Workspace.Door; Game.Map; ${std.text.join(names, ";")}\n")])?
-        assert ran(dir, []).0.contains("your code uses the names of 2103 instances and groups, and 2000 is the most")
+        assert ran(dir, []).0.contains("the file would have 2103 instances and groups with only the names that your code uses, and 2000 is the most")
         assert std.sys.Fs.read_text(path)? == text
+    }
+}
+
+test "a part is named only when the file could have it" {
+    let shapes: Vec<Shape> = []
+    let given: [(str, str, u64); 4] = [("Workspace", "Workspace.Map", 1900), ("Workspace.Map", "Workspace.Map.Shop", 90), ("Workspace.Map.Shop", "Part", 30), ("Lighting", "Part", 60)]
+    for (at, ty, count) in given {
+        let s = Shape { name: at.clone(), at: at.clone() }
+        for i in 0..count { s.lines.push(Line { name: "a$i", ty: if i == 0 { ty.clone() } else { "Part" }, what: "" }) }
+        shapes.push(move s)
+    }
+    assert largest_part(shapes, 2000) == .Some("Workspace.Map") && largest_part(shapes, 100) == .Some("Lighting") && largest_part(shapes, 10) is .None
+}
+
+test "code that tsconfig only leads to counts, and so does what the project declares" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("tree")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        let path = "$dir/src/tree.d.ts"
+        // Names of letters that all become one sign in a type.
+        let letters = ["{\"name\":\"\u{4e00}${std.text.repeat("\u{4e01}", i % 3)}!${std.text.repeat("?", i / 3)}\",\"className\":\"Folder\",\"children\":[{\"name\":\"Lamp\",\"className\":\"Part\"}]}" for i in 0..1200]
+        put_all(dir, base())?
+        put_all(dir, [
+            ("tsconfig.json", CONFIG.replace("} }", "}, \"files\": [\"src/shared/main.ts\", \"src/tree.d.ts\", \"src/own.d.ts\"] }")), ("src/tree.d.ts", ""), ("src/shared/Map.model.json", "{\"className\":\"Folder\",\"children\":[${std.text.join(letters, ",")}]}")
+            ("src/shared/main.ts", "import { a } from \"./shop\";\nexport const b = a;\n"), ("src/shared/shop.ts", "export const a = 1;\n"), ("src/own.d.ts", "type Entry = Workspace[\"Door\"];\n")
+        ])?
+        assert ran(dir, []).1
+        let k = Keeper.new("$dir/tsconfig.json", .None, false)
+        let eyes = k.round()
+        assert std.sys.Fs.read_text(path)?.contains("readonly Door: Part;") && !std.sys.Fs.read_text(path)?.contains("Map:") && !is_told(eyes)
+        put_all(dir, [("src/shared/shop.ts", "export const a = ReplicatedStorage.Game.Map[\"\u{4e00}!?\"].Lamp;\n")])?
+        assert is_told(eyes)
+        let _ = k.round()
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("readonly \"\u{4e00}!?\": ") && text.contains("readonly Lamp: Part;")
+        // What the project says itself is still found.
+        put_all(dir, [("src/own.d.ts", "interface Workspace { Door: Part }\n")])?
+        assert ran(dir, []).0.contains("src/own.d.ts:1 already has a type for Workspace.Door")
     }
 }

@@ -3,51 +3,60 @@ namespace instances
 // Which lines a file keeps when there are too many for all of them: those whose name is written in the code. How a script gets to an
 // instance is not looked at, so a name may stay that nobody needs. One that is needed is never left out, as the code has to write it.
 
-/// The words and the texts of the code.
-pub struct Code {
-    words: Set<str> = Set.new()
-    texts: Vec<str> = []
-    /// What is known of names that are more than a word.
-    asked: Map<str, bool> = Map.new()
-}
+/// The words of the code, and what stands in quotes there.
+pub struct Code { names: Set<str> = Set.new() }
 
+/// Whether the code has `name`.
+pub fn Code.has(c: Code, name: str) -> bool { c.names.contains(name) }
+
+/// Adds what the file `text` has. It is not parsed: what stands between two quotes counts, also when the first one ends a string.
 pub fn Code.add(mut c: Code, text: str) {
-    for word in words_in(text) { c.words.insert(word.clone()) }
-    c.texts.push(text.clone())
+    let i: u64 = 0
+    while i < text.len() {
+        let end = syntax.parts_end(text, i)
+        if end > i {
+            let word = text[i..end]
+            if !c.names.contains(word) { c.names.insert(if word.contains("\\") { syntax.unescaped_name(word) } else { word.clone() }) }
+            i = end
+        } else {
+            i += 1
+            while i < text.len() && !text.is_char_boundary(i) { i += 1 }
+        }
+    }
+    let quotes: [u8; 3] = ['"', '\'', '`']
+    for quote in quotes { c.add_quoted(text, quote) }
 }
 
-/// What stands between the signs that can be in no word, also `2nd`.
-priv fn words_in(text: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let from: u64 = 0
-    for i in 0..text.len() + 1 {
-        if i < text.len() && (text.byte(i) >= 0x80 || syntax.is_word_part(text.byte(i))) { continue }
-        if i > from { out.push(text[from..i].clone()) }
-        from = i + 1
+/// Adds what stands between each two quotes of one kind that have no other between them. A string is always one of these.
+priv fn Code.add_quoted(mut c: Code, text: str, quote: u8) {
+    let from: Option<u64> = .None
+    let has_escape = false
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '\\' {
+            has_escape = true
+            i += 2
+            continue
+        }
+        if b == '\n' && quote != '`' { from = .None }
+        if b == quote {
+            if from is .Some(start) {
+                let inside = text[start..i].clone()
+                // A word is known already.
+                if has_escape { c.names.insert(syntax.cooked(inside)) }
+                if inside != "" && syntax.parts_end(inside, 0) < inside.len() { c.names.insert(move inside) }
+            }
+            from = .Some(i + 1)
+            has_escape = false
+        }
+        i += 1
     }
-    out
-}
-
-/// Whether the code has `name`, as a word or somewhere in it.
-pub fn Code.has(mut c: Code, name: str) -> bool {
-    if c.words.contains(name) { return true }
-    let words = words_in(name)
-    if words.len() == 1 && words[0] == name { return false }
-    if c.asked.lookup(name) is .Some(known) { return known }
-    // As it may be written in quotes. Few names get as far as a look at all the texts.
-    let quoted = std.json.Value.Str(name.clone()).encode()
-    let is_there = false
-    for way in [name.clone(), quoted[1..quoted.len() - 1].clone(), name.replace("\\", "\\\\").replace("'", "\\'")] {
-        if is_there || words_in(way).any({ w => !c.words.contains(w) }) { continue }
-        is_there = c.texts.any({ t => t.contains(way) })
-    }
-    c.asked.insert(name.clone(), is_there)
-    is_there
 }
 
 /// The shapes with only the lines that the code uses: those with its names below a parent that has a line, and every series, as the code
 /// may put a number behind any name.
-pub fn only_used(move shapes: Vec<Shape>, mut code: Code) -> Vec<Shape> {
+pub fn only_used(move shapes: Vec<Shape>, code: Code) -> Vec<Shape> {
     let by_name: Map<str, u64> = Map.new()
     let called: Set<str> = Set.new()
     for i in 0..shapes.len() {
@@ -56,7 +65,7 @@ pub fn only_used(move shapes: Vec<Shape>, mut code: Code) -> Vec<Shape> {
     }
     let is_kept: Vec<bool> = [false for _ in shapes]
     for i in 0..shapes.len() {
-        if !called.contains(shapes[i].name) { let _ = keep_used(mut shapes, by_name, mut is_kept, mut code, i) }
+        if !called.contains(shapes[i].name) { let _ = keep_used(mut shapes, by_name, mut is_kept, code, i) }
     }
     let i: u64 = 0
     let out: Vec<Shape> = []
@@ -68,17 +77,44 @@ pub fn only_used(move shapes: Vec<Shape>, mut code: Code) -> Vec<Shape> {
 }
 
 /// Takes the lines out of shape `i` and of those below it. Answers whether any stay.
-priv fn keep_used(mut shapes: Vec<Shape>, by_name: Map<str, u64>, mut is_kept: Vec<bool>, mut code: Code, i: u64) -> bool {
+priv fn keep_used(mut shapes: Vec<Shape>, by_name: Map<str, u64>, mut is_kept: Vec<bool>, code: Code, i: u64) -> bool {
     // The copies that players get have the same shapes below them.
     if is_kept[i] { return true }
     let lines: Vec<Line> = []
     let all = std.mem.take(mut shapes[i].lines)
     for line in move all {
         if line.end is .None && !code.has(line.name) { continue }
-        if by_name.lookup(line.ty) is .Some(below) && !keep_used(mut shapes, by_name, mut is_kept, mut code, below) { line.ty = shapes[below].base.clone() }
+        if by_name.lookup(line.ty) is .Some(below) && !keep_used(mut shapes, by_name, mut is_kept, code, below) { line.ty = shapes[below].base.clone() }
         lines.push(move line)
     }
     is_kept[i] = !lines.is_empty()
     shapes[i].lines = move lines
     is_kept[i]
+}
+
+/// The part with the most lines that `--under` would write with `most` at most, by where it is.
+pub fn largest_part(shapes: Vec<Shape>, most: u64) -> Option<str> {
+    let above: Map<str, u64> = Map.new()
+    for i in 0..shapes.len() {
+        if shapes[i].is_copied { continue }
+        for line in shapes[i].lines { above.insert(line.ty.clone(), i) }
+    }
+    let counts: Vec<u64> = [s.lines.len() for s in shapes]
+    let best: Option<u64> = .None
+    let best_count: u64 = 0
+    // What is in a shape comes behind it, so each has its count when its turn comes.
+    let i = shapes.len()
+    while i > 0 {
+        i -= 1
+        if shapes[i].is_copied { continue }
+        // With a line for each name on the way.
+        let all = counts[i] + shapes[i].at.split(".").len() - 1
+        if all <= most && counts[i] >= best_count {
+            best = .Some(i)
+            best_count = counts[i]
+        }
+        if above.lookup(shapes[i].name) is .Some(up) { counts[up] += counts[i] }
+    }
+    let i = best?
+    .Some(shapes[i].at.clone())
 }
