@@ -16,6 +16,9 @@
 
 #### `try`, promises and generators
 
+- `f(yield x)` and `[yield x]` pass on one value. In a generator that a `for...of` goes through, they passed on two: the second was the
+  result of the step before.
+
 #### Lists, maps, sets and texts
 
 #### Names
