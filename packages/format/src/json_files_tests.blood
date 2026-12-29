@@ -1,0 +1,69 @@
+namespace format
+
+/// What `print` says of a small file with this name.
+priv fn json_as(name: str, text: str, options: Options) -> str { format_source(name, text, options) }
+
+priv fn json_said(text: str) -> str { json_as("tsconfig.json", text, Options {}) }
+
+test "comments stay, names get quotes, and the last comma goes" {
+    assert json_said("{ // a\n  b: 1, 'c': [1,2,], /* d */ }") == "{\n  // a\n  \"b\": 1,\n  \"c\": [1, 2] /* d */\n}\n"
+    assert json_said("// a\n[ ]") == "// a\n[]\n"
+    assert json_said("\"a\"// b") == "\"a\" // b\n"
+}
+
+test "a value stays on the line of its name, however long" {
+    let long = "x".repeat(90)
+    assert json_said("{\"a\": \"$long\"}") == "{ \"a\": \"$long\" }\n" || json_said("{\"a\": \"$long\"}") == "{\n  \"a\": \"$long\"\n}\n"
+    assert json_said("{\"a_longer_name\":\"$long\"}") == "{\n  \"a_longer_name\": \"$long\"\n}\n"
+}
+
+test "package.json is written as JSON.stringify does" {
+    let text = "{ \"name\": 'a\"b', files: [\"out\", {}, []], \"n\": [.5, -1, null], 1: true }"
+    let out = "{\n  \"name\": \"a\\\"b\",\n  \"files\": [\n    \"out\",\n    {},\n    []\n  ],\n  \"n\": [\n    .5,\n    -1,\n    null\n  ],\n  \"1\": true\n}\n"
+    assert json_as("p/package.json", text, Options {}) == out
+    assert json_as("composer.json", text, Options { use_tabs: true, single_quote: true }) == out.replace("  ", "\t")
+    assert json_as("a.json", "{\"a\": [1]}", Options { language: .JsonStringify }) == "{\n  \"a\": [\n    1\n  ]\n}\n"
+}
+
+test "the other parsers for JSON" {
+    let text = "{ 'a': 'b\"', c: [\n1000000, 2000000, 3000000, 4000000, 5000000, 6000000, 7000000, 8000000, 9000000] }"
+    let numbers = "[\n    1000000, 2000000, 3000000, 4000000, 5000000, 6000000, 7000000, 8000000,\n    9000000,\n  ]"
+    assert json_as("a.json", text, Options { language: .Jsonc }) == "{\n  \"a\": \"b\\\"\",\n  \"c\": $numbers,\n}\n"
+    assert json_as("a.json", text, Options { language: .Json5 }) == "{\n  a: 'b\"',\n  c: $numbers,\n}\n"
+    assert json_as("a.json", "{ a: 1, 2: 'b', 'c-d': 3 }", Options { language: .Json5, quote_props: .Consistent }) == "{ \"a\": 1, \"2\": \"b\", \"c-d\": 3 }\n"
+    // Not for a file that is none.
+    assert json_as("a.ts", "a", Options { language: .Json }) == "a;\n"
+}
+
+test "what is wrong in a JSON file is told where it stands" {
+    for one in [
+        ("{ \"a\": 1 \"b\": 2 }", "!! 9 Unexpected \"\\\"\"\n"), ("{ \"a\": 1", "!! 8 Unexpected end of the file\n"), ("{} {}", "!! 3 Unexpected \"{\"\n"),
+        ("[\"a]", "!! 1 This string has no end\n"), ("[\"\\u12\"]", "!! 2 This escape is not complete\n"), ("[a]", "!! 1 `a` is not allowed in JSON\n"),
+        ("[01]", "!! 1 A number cannot begin with a 0\n"), ("[1n]", "!! 2 Unexpected \"n\"\n"), ("(1)", "!! 0 Unexpected \"(\"\n"), ("[-true]", "!! 2 `true` is not allowed in JSON\n"),
+        ("// a", "!! 4 Unexpected end of the file\n"), ("{} /* a", "!! 3 Unexpected \"/\"\n"), ("[`a`]", "!! 1 Unexpected \"`\"\n"), ("[\"\\", "!! 1 This string has no end\n"),
+        ("{ a }", "!! 4 Unexpected \"}\"\n"), ("{,}", "!! 1 Unexpected \",\"\n"), ("[0x]", "!! 3 Unexpected \"]\"\n"), ("[1e]", "!! 3 Unexpected \"]\"\n"), ("[.]", "!! 2 Unexpected \"]\"\n"),
+    ] {
+        assert json_said(one.0) == one.1
+    }
+    for text in ["{ // a\n}", "[1, , 2]", "[+1]"] { assert json_as("package.json", text, Options {}).starts_with("!! ") }
+    assert json_said("[".repeat(100000)) == "!! 500 This is nested too deep\n"
+    let deep = "${"[".repeat(500)}${"]".repeat(500)}"
+    assert !json_said(deep).starts_with("!! ")
+}
+
+test "a JSON file is checked before it is written" {
+    let text = "{ 'a': [0XF, .50, \"b\"], c: undefined /* d */ }"
+    assert format_text("a.json", text, Options {})? == "{ \"a\": [0xf, 0.5, \"b\"], \"c\": undefined /* d */ }\n"
+    let before = read("a.json", text)?
+    for one in [("0XF", "14"), ("\"b\"", "\"c\""), ("c:", "d:"), ("undefined", "null"), ("/* d */", ""), (".50", "-.5")] {
+        let after = read("a.json", text.replace(one.0, one.1))?
+        assert difference(before, after) is .Some(_)
+    }
+}
+
+test "a .json is formatted whatever is said of pragmas" {
+    let all = Options { require_pragma: true, insert_pragma: true, check_ignore_pragma: true }
+    assert format_text("a.json", "/** @noformat */ [ 1 ]", all)? == "/** @noformat */ [1]\n"
+    assert format_text("package.json", "[ ]", Options { insert_pragma: true })? == "[]\n"
+    assert format_text("package.json", "[ ]", Options { require_pragma: true })? == "[ ]"
+}
