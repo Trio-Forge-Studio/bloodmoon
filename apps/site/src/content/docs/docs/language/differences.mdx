@@ -7,7 +7,7 @@ description: "TypeScript that does something else in Roblox than in JavaScript: 
 Your Luau does what your TypeScript says, as if it ran as JavaScript. This page lists every exception that we know. Anything else is a bug: please
 [report it](/docs/report/).
 
-What a version fixed is no longer here: see [Limits](/docs/limits/#fixed-in-010-alpha10). [`bloodmoon lint`](/docs/commands/lint/) finds many of these, most of them with the rule
+What a version fixed is no longer here: see [Limits](/docs/limits/#fixed-in-010-alpha11). [`bloodmoon lint`](/docs/commands/lint/) finds many of these, most of them with the rule
 `bloodmoon/no-miscompiled`.
 
 The standard library is another matter: it is Roblox's. See [TypeScript and Luau](/docs/typescript-to-luau/#differences-from-javascript).
@@ -24,11 +24,13 @@ The build gives no error, and the game runs on.
 |---|---|---|
 | `throw "no coins"`, then `e === "no coins"` | `false`: `e` has its place in front, as in `…:12: no coins` | Throw an object. Or look for the text with `find` |
 | `box.run = function () { … }` in a class, with `this` | `this` is that of the class, not `box` | Use `box` in place of `this`, or a method |
-| A `let` or `const` that one `case` declares and another uses, or whose name also stands outside of the `switch` | Another variable is read or written, or none | Declare it above the `switch`, under a name of its own |
 | `(f().n)++` or `++(f().n)`, with these parentheses, where you use the result | `f` is called twice | Write `f().n++` |
-| `for (let i = 0; i < 9; i++)` with `i! += 2` in it, or `i` behind a cast or a `...` | The loop goes on from its own count | Write `i += 2` |
 | A `let`, `const` or class that is read before its line | `undefined`. In JavaScript, it is an error | Declare it first |
+| `const list = [below]`, above the line of `function below()` | `undefined` in the list | Declare the function first |
+| `top = speed` in a class whose constructor has a parameter `speed` | It reads the parameter, not the `speed` outside of the class | Give the parameter another name |
+| `catch (e)`, after an error such as reading a field of `undefined` | `e` is a string, not a `TypeError` | Check it with `typeIs(e, "string")` |
 | `await` or `.then` on a promise that is done | The code after it runs at once. In JavaScript, it runs later | Do not rely on the order |
+| `Promise.race`, `Promise.any`, or a `Promise.all` that fails | The other promises are cancelled, if nothing else waits for them | Use `Promise.allSettled`, if you still need them |
 | A loop over a generator that ends early, with `break`, `return` or an error. Also `const [first] = numbers()` | The `finally` in the generator never runs | Do the cleanup after the loop |
 
 </div>
@@ -44,6 +46,7 @@ The build gives no error, and the game runs on.
 | `1 << 32`, or a shift by less than 0 | `0`, and `1` in JavaScript | Shift by 0 to 31 |
 | `undefined`, `NaN` and `Infinity` in a string | `nil`, `nan` and `inf` | Compare the value, not its text |
 | `"a" + list`, also with an object or a function | Something like `atable: 0x…` | Use `list.join()`, or write out what you need |
+| `[2, 3].join()` | `2, 3`, and `2,3` in JavaScript | Write `join(",")` |
 | `"é".size()` | `2`: it counts bytes | Use `utf8.len("é")[0]` |
 
 </div>
@@ -57,14 +60,17 @@ The build gives no error, and the game runs on.
 | A loop over a `Map`, a `Set` or an object | It has no order. In JavaScript, it is that of insertion | Keep an array beside it |
 | Adding to a `Map` or a `Set` while you loop over it | The loop sees some of the new ones, or none | Add them after the loop |
 | `map.set("a", undefined)`, `{ a: undefined }` | The key is not there: `map.has("a")` is `false` | Use `false`, or another value |
+| `"a" in map`, `"push" in list` | `true` if the map has that key, and `false` for a method. In JavaScript, the other way round | Use `map.has("a")` |
 | `names[16]`, where `names` is `{ "16": "a" }` | `undefined`: `16` and `"16"` are two keys | Write the key the same way everywhere |
 | `[1, undefined, 3, undefined].size()` | `3`, or another number. The same for `...rest` | Put no `undefined` into an array |
 | `new Array(3)` | Its `size()` is 0 | Count what you put in |
 | `new Array(3, 0)` | `[0, 0, 0]`, and `[3, 0]` in JavaScript | Write `[3, 0]`, if you mean that |
 | `list[5] = 3`, if the list has one item | `size()` stays 1 | Use `push` |
-| `list[0]`, where `list` is an `ArrayLike<T>`, or an `Omit` of an array without a member that `ReadonlyArray` has, such as `size` | It reads one place too low | Use `ReadonlyArray<T>` |
+| `list[0]`, where `list` is an `ArrayLike<T>` or a `Pick<T[], number>` | It reads one place too low | Use `ReadonlyArray<T>` |
 | `list.sort(…)`, if two items count as equal | Their order can change | Compare a second value too |
-| `list.push as unknown`: a method behind a cast that you do not call | `undefined` | Write a function: `(n: number) => list.push(n)` |
+| `[10, 9, 1].sort()` | `1, 9, 10`. JavaScript sorts numbers by their text: `1, 10, 9` | Usually nothing |
+| `forEach`, `map`, `filter` and the like, if their function adds to the list | They go on to the new items | Add them after the loop |
+| `for (const n of list)`, where `list` is a `number[] & { tag?: number }` | It also visits `tag`. `forEach` and `map` stop with an error there | Keep `tag` in an object beside the list |
 
 </div>
 
@@ -97,6 +103,13 @@ The build gives no error, and the game runs on.
 | A line break at the very start of a part of a tagged template | It is lost |
 | `\65` or `\8` in a tagged template | Luau reads a character there. In JavaScript, that part has no string |
 | `-0` and `1e-7` in a string | `-0` and `1e-07` |
+| `make() === make()`, where `make` returns a function that uses nothing from around it | `true`: it is the same function each time |
+| `top = this.compute()` in a class with `constructor(private speed: number)` | `compute` already sees `this.speed`. In JavaScript, it is still `undefined` |
+| `list.push = f`: a method of a list, a map, a set or a string that you replace | `list.push(1)` still adds to the list, and `f` is not called |
+| `await` of an object that has a `then` of its own but is no promise | You get the object. `Promise.all` does the same |
+| `Promise.any([])` | It gives `undefined`, and does not fail |
+| `{ ...value }`, if `value` is an `unknown` that holds a string | It copies nothing. JavaScript copies each letter |
+| `const {} = box.inner!`, if `inner` is `undefined` | No error |
 
 </div>
 
@@ -110,16 +123,17 @@ The build gives no error. The game stops at that place.
 |---|---|---|
 | A function that is called above the line that declares it, also above its `declare function` | It is still `undefined` there | Declare it first |
 | `list[7] + 1`, `list[7] + "b"`, if the list is shorter | It is `undefined`. JavaScript gives `NaN` or a string | Write `(list[7] ?? 0) + 1` |
-| `NaN` as a key of a `Map` or a `Set` | Luau takes no such key | Leave out `NaN`: it is not equal to itself |
+| `NaN` or `undefined` as a key of a `Map` or a `Set` | Luau takes no such key | Leave it out |
+| `list.indexOf(3, -1)`, `list.includes(3, -1)` | Luau cannot start at a negative place | Start at 0 or more |
 | `Second = First + 1` in the enum `Kind`, if `First` is computed when the game runs | `First` is `undefined` there. With `f(First)`, there is no error | Write `Kind.First` |
-| `{ ...(a \|\| b) }`, if the value is a number, a string or `true` | Luau can only spread a table | Check it first |
+| `{ ...value }`, if the value is a function, or its type is an empty one with a name, such as `type Blank = {}`, and it holds no object | Luau can only spread a table | Check it first |
 | `[...pairs(map)]` | `pairs` gives no list | Use a loop, and `push` |
 | `yield*` over a list, a `Set`, a `Map` or a string | It only works with a generator | Use a loop: `for (const item of list) yield item` |
 | `list?.join()`, if the list holds neither strings nor numbers | Behind `?.`, Luau cannot join them | Use `if (list)`, then `list.join()` |
 | `Fast.Name.upper()`, where `Fast` is a `const enum` | There is no table `Fast` | Put the member into a `const` first |
 | `f.count = 0`, where `f` is a function | A function has no properties | Use an object |
 | `box.run = function () { … }` outside of a class, with `this` | Such a function gets no `this` | Use `box` in place of `this`, or a method |
-| A function, class or enum that one `case` declares and another uses | Each case has only its own | Declare it above the `switch` |
+| A template string with a value that starts with a brace, such as <code>{"`${new Set() !== undefined}`"}</code> | The file does not load | Put the value into a `const` first |
 | `import Id = Types.Id`, where `Types` contains only types | The file does not load | Write `type Id = Types.Id` |
 
 </div>
