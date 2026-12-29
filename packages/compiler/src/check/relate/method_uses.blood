@@ -42,6 +42,37 @@ pub fn Checker.always_depends(c: Checker, a: syntax.Ast, node: u32, param: u32) 
     false
 }
 
+/// What the declaration `id` of a method names, as `isTypeParameterPossiblyReferenced` looks for it. A type parameter counts where
+/// it is named: another type declared inside a generic brings none with it. `typeof x` counts for the parameters that `x` is declared
+/// under, so `x` is kept in `queried` until the parameter is known. `all` when that can't be told, and for a method without a
+/// written return type, wherever it stands.
+pub fn Checker.signature_uses(c: Checker, a: syntax.Ast, id: u32, mut syms: Set<u32>, mut queried: Vec<u32>, mut this: bool, mut all: bool) {
+    match a.nodes[id].data {
+        .TName { .. } => { let _ = syms.insert(c.b.of[id]) }
+        .TThis => { this = true }
+        .Func { ret: .None, body: .Some(_), .. } => { if a.nodes[a.parent(id)].data is .CMethod { .. } | .MethodDef { .. } { all = true } }
+        .TTypeof { expr, .. } => {
+            let at = expr
+            while a.nodes[at].data is .Member { object, .. } { at = object }
+            let sym = c.b.of[at]
+            if a.nodes[at].data is .This || sym == NO_SYM || c.b.syms[sym].decls.len() == 0 { all = true } else { queried.push(sym) }
+        }
+        _ => {}
+    }
+    let unread = unread_body(a, id)
+    for child in a.children(id) {
+        if unread != .Some(child) { c.signature_uses(a, child, mut syms, mut queried, mut this, mut all) }
+    }
+}
+
+/// Whether one of the values in `queried` is declared under what declares the type parameter `sym`.
+pub fn Checker.queries_under(c: Checker, a: syntax.Ast, sym: u32, queried: Vec<u32>) -> bool {
+    // The `this` of a class is declared by the class itself, a written parameter by what it stands on.
+    let decl = c.b.syms[sym].decls[0]
+    let home = if a.nodes[decl].data is .TypeParam { .. } { a.parent(decl) } else { decl }
+    queried.any({ q => c.b.syms[q].decls.any({ d => a.within(d, home) }) })
+}
+
 /// The body that TypeScript does not read when it asks whether a declaration names a type parameter: that of a method with a
 /// written return type, wherever the question comes across it. See `isTypeParameterPossiblyReferenced`.
 pub fn unread_body(a: syntax.Ast, id: u32) -> Option<u32> {

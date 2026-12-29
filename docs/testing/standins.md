@@ -47,7 +47,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `DateTime` | stand-in | UTC is right; local time is UTC |
 | `Enum` | real | The enums of the excerpt of the database, old names of items too; another one raises |
 | `Instance` tree, `Find*`, `Clone`, `Destroy`, attributes, tags, `CollectionService` | real | Children, names, order, signals |
-| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read (`AbsoluteSize`). What the files of a project say is there from the beginning, attributes and tags too; a value of a type that is absent raises when it is read. `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together, `Rotation` too; nothing moves or touches by itself |
+| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read (`AbsoluteSize`). What the files of a project say is there from the beginning, attributes and tags too; a value of a type that is absent raises when it is read. `ResetPropertyToDefault` sets what a new instance of the class has, and raises for a class that code can't create. `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together, `Rotation` too; nothing moves or touches by itself |
 | `WaitForChild` | real | Without a time limit and with nothing left to run, the runner says at once which child never came |
 | `BindableEvent`, `BindableFunction` | real | Tables are copied and lose their metatable, as in Roblox |
 | `RemoteEvent`, `RemoteFunction` | stand-in | Arguments are copied. See "One side or both" |
@@ -55,7 +55,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `HttpService` JSON, GUID, `UrlEncode` | real | GUIDs come from a fixed row. Requests absent |
 | `ReflectionService:GetClasses` | stand-in | The names of the 575 classes known here by name, also where the class is absent. Another field, a filter and the other methods raise |
 | `Players`, `Humanoid` | stand-in | No player until the test adds one, or sends something to the server; a client has `Player1`. A humanoid loses health and dies, see below, also in a world that is both server and client, though `IsRunning()` is false there. It never walks or heals |
-| `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called. No `TextBox` has the focus: `IsFocused` is false, and `CaptureFocus` is absent |
+| `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called. No `TextBox` has the focus: `IsFocused` is false, `CursorPosition` and `SelectionStart` are -1 whatever is set, as documented for a box that nobody edits, and `CaptureFocus` is absent |
 | `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums |
 | `DataStoreService` | stand-in | In memory, empty for each spec file. See "Data stores" |
 | `MemoryStoreService` | stand-in | Hash maps and sorted maps. Queues and counters absent |

@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
+import { declarations } from "../../packages/library/folders.mjs";
 
 const SYSTEMS = {
 	"win32-x64": { os: "win32", cpu: "x64" },
@@ -96,12 +97,11 @@ for (const [system, program] of programs) {
 	pack(system, manifest, { [file]: program, [beside]: luau(system), ...notices }, [beside]);
 }
 // The declarations of the library `bloodmoon/...`, whose Luau is inside the program.
-const kit = path.join(repo, "packages/library/modules");
 // What stands between `// held: why` and `// end held`, or the end of the file, is on `main` and in no release yet. Without its declaration
 // TypeScript knows no such name, so nobody can use it by accident. To release it, take the marks out.
 const library = {};
-for (const f of fs.readdirSync(kit, { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".d.ts")).sort()) {
-	const whole = fs.readFileSync(path.join(kit, f), "utf8").replaceAll("\r\n", "\n");
+for (const { name: f, file } of declarations()) {
+	const whole = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 	const [first, ...others] = whole.split(/^\/\/ held: .*\n/m);
 	const text = first + others.map(part => part.split(/^\/\/ end held\n/m).slice(1).join("// end held\n")).join("");
 	if (/^\/\/ *(end )?held\b/m.test(text)) throw new Error(`${f}: \`// end held\` without a \`// held: why\` before it`);
