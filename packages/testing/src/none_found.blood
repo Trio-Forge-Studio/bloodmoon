@@ -1,0 +1,54 @@
+namespace testing
+
+// What to say when the build has none of the specs that were asked for. Many projects leave their specs out in
+// `tsconfig.json`, for another test runner: then it is of no use to hear how a spec has to be named.
+
+/// `texts` is what was asked for on the command line.
+fn Derived.none_found(d: Derived, texts: Vec<str>) -> str needs { std.sys.Fs } {
+    let asked = [plain(t) for t in texts]
+    let apart: Vec<str> = []
+    written(d.home, "", d.out, mut apart)
+    let hits = [f.clone() for f in apart if asked.is_empty() || asked.any({ t => f.contains(t) })]
+    if hits.is_empty() {
+        let more = if texts.is_empty() { "" } else { ", with that in their path" }
+        return "error bloodmoon: no spec files, whose names end in .spec.ts or .test.ts$more"
+    }
+    let others = match hits.len() { 1 => "", 2 => " and one more", n => " and ${n - 1} more" }
+    "error bloodmoon: no spec files in the build. Its \"include\" and \"exclude\" in tsconfig.json leave out ${hits[0]}$others"
+}
+
+/// The specs in TypeScript in the folder `dir`, in the order of their paths, but for packages, hidden folders and the output `out`.
+priv fn written(dir: str, from: str, out: str, mut into: Vec<str>) needs { std.sys.Fs } {
+    // What can't be read has nothing to say here.
+    let found = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    found.sort_by({ x, y => x.name.cmp(y.name) })
+    for e in found {
+        let path = "$dir/${e.name}"
+        let short = if from == "" { e.name.clone() } else { "$from/${e.name}" }
+        if e.kind == std.sys.FileKind.Dir {
+            if e.name != "node_modules" && !e.name.starts_with(".") && path != out { written(path, short, out, mut into) }
+        } else if [".spec.ts", ".spec.tsx", ".test.ts", ".test.tsx"].any({ end => e.name.ends_with(end) }) {
+            into.push(move short)
+        }
+    }
+}
+
+test "specs that the build leaves out are named" {
+    provide { std.sys.MemFs } {
+        let d = Derived { dir: "/g/node_modules/.cache/t", config: "", rojo: "", home: "/g", routes: .None, kind: "game", out: "/g/out" }
+        let plain_one = "error bloodmoon: no spec files, whose names end in .spec.ts or .test.ts"
+        for f in ["src/main.ts", "node_modules/a/b.spec.ts", "out/c.spec.ts", ".git/d.spec.ts"] {
+            std.sys.Fs.make_dir_all(rojo.parent("/g/$f"))?
+            std.sys.write_text("/g/$f", "")?
+        }
+        assert d.none_found([]) == plain_one && d.none_found(["coins"]) == "$plain_one, with that in their path"
+        std.sys.write_text("/g/src/coins.spec.ts", "")?
+        let left_out = "error bloodmoon: no spec files in the build. Its \"include\" and \"exclude\" in tsconfig.json leave out src/coins.spec.ts"
+        assert d.none_found([]) == left_out && d.none_found(["src/coins.spec.ts"]) == left_out
+        assert d.none_found(["shop"]) == "$plain_one, with that in their path"
+        std.sys.write_text("/g/src/hud.test.tsx", "")?
+        assert d.none_found([]) == "$left_out and one more"
+        std.sys.write_text("/g/src/shop.spec.ts", "")?
+        assert d.none_found([]) == "$left_out and 2 more"
+    }
+}
