@@ -12,11 +12,50 @@ struct Sided {
     is_asked: bool
 }
 
+/// What a spec says of its side.
+enum Asked {
+    Nothing
+    /// `.Shared` is `both`.
+    Is(rojo.Side)
+    /// A word that is none of the three.
+    Unknown(str)
+}
+
+/// The side that a spec asks for in the comments it begins with: `// @test-side client`, `server` or `both`.
+fn side_asked(text: str) -> Asked {
+    let .Some(word) = word_after(text, "@test-side") else { return .Nothing }
+    match word {
+        "client" => .Is(.Client)
+        "server" => .Is(.Server)
+        "both" => .Is(.Shared)
+        _ => .Unknown(word)
+    }
+}
+
+/// The word after `tag`, where a line of the comments at the top of `text` begins with it. "" when nothing follows.
+fn word_after(text: str, tag: str) -> Option<str> {
+    for l in text.lines() {
+        let line = l.trim()
+        if line != "" && !line.starts_with("/") && !line.starts_with("*") { return .None }
+        let from: u64 = 0
+        while from < line.len() && line.byte(from) is '/' | '*' | ' ' | '\t' { from += 1 }
+        let said = line[from..]
+        if !said.starts_with(tag) { continue }
+        let rest = said[tag.len()..]
+        if rest != "" && !(rest.byte(0) is ' ' | '\t' | '*') { continue }
+        let word = rest.trim()
+        let end: u64 = 0
+        while end < word.len() && !(word.byte(end) is ' ' | '\t' | ',' | '.' | ';' | ':' | '*') { end += 1 }
+        return .Some(word[0..end].clone())
+    }
+    .None
+}
+
 struct UnknownSide { word: str }
 
 /// What a spec with this text and this place runs as, or nothing for both sides.
 fn side_of_spec(text: str, home: Vec<str>) -> Option<Sided> fails { UnknownSide } {
-    let asked = rojo.side_asked(text)
+    let asked = side_asked(text)
     let side = match asked {
         .Nothing => rojo.side_of(home)
         .Is(side) => side
@@ -63,4 +102,12 @@ test "the place of a spec comes from the Rojo project of the test build" {
         std.sys.write_text(d.rojo, "{ \"name\": \"g\", \"tree\": { \"$$path\": \"out\" } }")?
         assert places_of(d).place("/g/t/out/client/a.spec.luau") is .None
     }
+}
+
+test "a spec asks for its side in the comments at its top" {
+    assert side_asked("// @test-side client\nimport x;\n") is .Is(.Client) && side_asked("/** @test-side server*/\n") is .Is(.Server)
+    assert side_asked("/**\n * Falls.\n * @test-side both, as it asks both\n */\n") is .Is(.Shared)
+    assert side_asked("// @test-side player\n") is .Unknown("player") && side_asked("// @test-side\n") is .Unknown("")
+    assert side_asked("import x;\n// @test-side client\n") is .Nothing && side_asked("// see @test-side client\n") is .Nothing
+    assert side_asked("// @test-sides client\n") is .Nothing && side_asked("") is .Nothing
 }
