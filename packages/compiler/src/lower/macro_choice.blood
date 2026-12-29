@@ -1,0 +1,117 @@
+namespace lower
+
+// What a call comes to when its object may be of several types, or its name one of several.
+
+/// What a call of a member comes to.
+pub enum Choice {
+    /// The Luau of this macro, which is right whatever the object is.
+    One(Macro)
+    /// An ordinary call: Luau has the member too.
+    Call
+    /// Neither of the two is right for all that the object or the name may be.
+    Split
+}
+
+/// What the call of `access` comes to.
+pub fn Lower.choice(mut l: Lower, a: syntax.Ast, access: u32) -> Choice {
+    let names = l.names_at(a, access)
+    // Without a name it may be no member at all, as in `if (ready())`, and then there is no object to ask.
+    let parts = if names.len() > 0 { l.bounded_parts(l.c.non_null(l.type_of(a, a.children(access)[0]))) } else { [] }
+    if names.len() > 0 && (parts.len() > 1 || names.len() > 1) && names.any({ n => names_some(n) }) {
+        let found: Vec<Macro> = []
+        let others = false
+        for part in l.c.as_seven(a, parts) {
+            for name in names {
+                if l.macro_in(a, part, name) is .Some(m) {
+                    found.push(m)
+                } else if l.c.prop(a, part, name) is .Some(_) {
+                    others = true
+                }
+            }
+        }
+        if found.len() > 0 {
+            if (others || names.len() > 1) && found.all({ m => is_in_luau(m) }) { return .Call }
+            if others || !found.all({ m => is_alike(found[0], m) }) { return .Split }
+        }
+    }
+    if l.macro_of(a, access) is .Some(m) { .One(m) } else { .Call }
+}
+
+/// The names that `access` may ask for, when all are known.
+priv fn Lower.names_at(mut l: Lower, a: syntax.Ast, access: u32) -> Vec<str> {
+    match a.nodes[access].data {
+        .Member { name, .. } => [name.clone()]
+        .Index { index, .. } => {
+            if a.nodes[a.skip_down(index)].data is .Str(text) { return [text.clone()] }
+            let out: Vec<str> = []
+            for part in l.bounded_parts(l.type_of(a, index)) {
+                let .StrLit { value, .. } = l.c.t.plain(part) else { return [] }
+                out.push(value.clone())
+            }
+            out
+        }
+        _ => []
+    }
+}
+
+/// The macro that `name` is for a value of the type `part`. An intersection has one when a member of it has.
+priv fn Lower.macro_in(mut l: Lower, a: syntax.Ast, part: u32, name: str) -> Option<Macro> {
+    if l.c.t.kinds[part] is .Inter(items) {
+        for i in items.clone() {
+            if l.macro_in(a, i, name) is .Some(m) { return .Some(m) }
+        }
+        return .None
+    }
+    let .Some(p) = l.c.prop(a, part, name) else { return .None }
+    l.macro_from(a, p.decl)
+}
+
+/// Whether some macro has this name.
+priv fn names_some(name: str) -> bool {
+    let owners: [str; 14] = ["String", "ArrayLike", "ReadonlyArray", "Array", "ReadonlySet", "ReadonlyMap", "Set", "Map", "Promise", "vector", "CFrame", "UDim", "Vector2int16", "Number"]
+    for owner in owners {
+        if has_macro(owner, name) { return true }
+    }
+    false
+}
+
+/// Whether a text has the method in Luau too.
+priv fn is_in_luau(m: Macro) -> bool { m.owner == "String" && m.name != "size" && has_macro(m.owner, m.name) }
+
+/// Whether both are written the same way.
+priv fn is_alike(x: Macro, y: Macro) -> bool {
+    if x.name != y.name { return false }
+    if x.owner == y.owner { return true }
+    let op = math_op(x.owner, x.name)
+    if op != "" { return op == math_op(y.owner, y.name) }
+    if x.name == "size" && is_counted(x.owner) && is_counted(y.owner) { return true }
+    is_keyed(x.owner) && is_keyed(y.owner) && (x.name == "size" || x.name == "isEmpty" || x.name == "has" || x.name == "delete" || x.name == "clear")
+}
+
+/// Whether `#` gives the size.
+priv fn is_counted(owner: str) -> bool { owner == "String" || owner == "ArrayLike" || owner == "ReadonlyArray" }
+
+priv fn is_keyed(owner: str) -> bool { owner == "ReadonlySet" || owner == "ReadonlyMap" || owner == "Set" || owner == "Map" }
+
+/// Says that a call of `access` is a `Split`.
+pub fn Lower.refuse_split(mut l: Lower, a: syntax.Ast, access: u32) {
+    if l.names_at(a, access).len() > 1 {
+        l.report(access, "Bloodmoon does not support a call of one of several such methods: Luau has no methods of these names to choose from. Write a call for each of them")
+    } else {
+        l.report(access, "Bloodmoon does not support a call of this method on a value that may be of these types: Luau needs another code for each of them. Test first which of them it is")
+    }
+}
+
+/// Runs the key of `base[key()]`, of which only the name is needed otherwise, and gives `base`.
+pub fn Lower.run_key(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, access: u32, move base: luau.Expr) -> luau.Expr {
+    let .Index { index, .. } = a.nodes[access].data else { return base }
+    if a.nodes[a.skip_down(index)].data is .Str(_) { return base }
+    let parts = l.keyed(a, mut out, access, move base)
+    let from = luau.take(mut parts.0)
+    let key = luau.take(mut parts.1)
+    let runs = l.effects(key)
+    if runs.can_discard() { return from }
+    if !l.commute(l.effects(from), runs) { from = l.keep(mut out, move from, "exp") }
+    out.append_move(l.dropped(move key))
+    from
+}
