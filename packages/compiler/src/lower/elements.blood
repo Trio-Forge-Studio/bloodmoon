@@ -2,7 +2,7 @@ namespace lower
 
 // The elements of `bloodmoon/ui`. A file whose JSX comes from there has no `createElement`: `<frame Size={size} />` is a new `Frame`,
 // with a line for each property. Children are made after the properties of what they stand in, and an element gets its parent
-// last, when all of it stands, so that Roblox lays it out once.
+// last, when all of it stands, so that Roblox lays it out once. `element_follow.blood` writes the properties that can change.
 
 /// The declarations that a file's JSX comes from.
 const ELEMENTS: str = "ui/jsx-runtime"
@@ -13,19 +13,32 @@ pub struct ElementUse {
     classes: Map<str, str> = Map.new()
     /// Whether the names that elements need were looked at.
     is_checked: bool = false
+    /// Whether what a word is written to gives the instance that it made.
+    gives_part: bool = false
     /// The strings that stand for something else, until they are lowered.
     pub strings: Map<u32, Short> = Map.new()
 }
 
 /// Whether the elements of the file at `file` are those of our own library.
-pub fn Lower.has_own_elements(l: Lower, a: syntax.Ast, file: u64) -> bool {
-    if l.place.kit.len() == 0 || a.files[file].jsx_module == "" { return false }
+pub fn Lower.has_own_elements(l: Lower, a: syntax.Ast, file: u64) -> bool { l.place.has_own_elements(a, file) }
+
+pub fn Place.has_own_elements(p: Place, a: syntax.Ast, file: u64) -> bool {
+    if p.kit.len() == 0 || a.files[file].jsx_module == "" { return false }
     let .Some(at) = a.files[file].links.lookup(a.files[file].jsx_module) else { return false }
-    l.place.kit.lookup(a.files[at].path) is .Some(m) && m.name == ELEMENTS
+    p.kit.lookup(a.files[at].path) is .Some(m) && m.name == ELEMENTS
 }
 
 /// The element or the fragment `id`, as an instance without a parent.
 pub fn Lower.element(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
+    // It can stand in what a word of another element is given.
+    let around = l.elements.gives_part
+    l.elements.gives_part = false
+    let made = l.make_element(a, mut out, id)
+    l.elements.gives_part = around
+    made
+}
+
+priv fn Lower.make_element(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     l.check_element_names(a, id)
     let .Jsx { tag, attrs, children, .. } = a.nodes[id].data else {
         l.report(id, "Bloodmoon does not support a fragment of `bloodmoon/ui` that stands by itself yet")
@@ -113,7 +126,7 @@ priv fn Lower.element_attributes(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.
         if is_element_word(name) {
             if value is .Some(v) && is_nothing(a, a.skip_down(given_in(a, v))) { continue }
             // Without a value it is `true`, which TypeScript has refused.
-            if value is .Some(v) { l.element_word(a, mut out, made, name, v) }
+            if value is .Some(v) { if l.is_followed(a, v) { l.follow_word(a, mut out, made, name, v) } else { l.element_word(a, mut out, made, name, v) } }
             if name is "column" | "row" | "grid" {
                 if layout != "" { l.report(at, "An element has one layout, and this one has `$layout` already") }
                 layout = name.clone()
@@ -128,6 +141,10 @@ priv fn Lower.element_attributes(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.
         }
         let is_event = l.c.t.kinds[ty] is .Ref { sym, .. } && l.c.b.syms[sym].name == "RBXScriptSignal"
         if value is .Some(v) && !is_event && l.short_for(a, ty) is .Some(short) { l.note_strings(a, v, short) }
+        if value is .Some(v) && !is_event && l.is_followed(a, v) {
+            l.follow_property(a, mut out, made, name, v)
+            continue
+        }
         let held = if value is .Some(v) { l.element_value(a, mut out, v) } else { luau.Expr.True }
         let may_miss = value is .Some(v) && l.maybe(l.type_of(a, given_in(a, v)), .Undefined)
         // What listens is worked out here, in its turn, and used later.
