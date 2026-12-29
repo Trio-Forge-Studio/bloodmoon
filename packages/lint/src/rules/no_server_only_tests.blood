@@ -8,7 +8,7 @@ priv fn on_server_only(library: syntax.Ast, home: str, code: str, importers: [st
 
 /// [[on_server_only]], where each importer has its place and what it says.
 priv fn on_server_only_by(library: syntax.Ast, home: str, code: str, importers: [(str, str)], is_whole: bool) -> u64 needs { std.sys.Stdio } {
-    let a = read_with(library, "services.d.ts", "export declare const ServerStorage: ServerStorage;\nexport declare const ServerScriptService: ServerScriptService;\nexport declare const RunService: RunService;\nexport declare const Players: Players;\n")
+    let a = read_with(library, "services.d.ts", "export declare const ServerStorage: ServerStorage;\nexport declare const ServerScriptService: ServerScriptService;\nexport declare const RunService: RunService;\nexport declare const Players: Players;\nexport declare const DataStoreService: DataStoreService;\nexport declare const MemoryStoreService: MemoryStoreService;\n")
     let services = a.files.len() - 1
     let own = file_at("a", home)
     a = read_with(a, own, "$code\ndeclare function use(...of: Array<unknown>): void;\nexport {};\n")
@@ -78,6 +78,58 @@ test "a script of the player that asks for what only the server has is said of" 
     }
 }
 
+test "a script of the player that opens a data store or a memory store is said of" {
+    provide { std.sys.Host } {
+        let l = bloodmoon.installed()?
+        let run = "const RunService = game.GetService(\"RunService\");"
+        let service = "const service = game.GetService(\"DataStoreService\");"
+        let imported = "import { DataStoreService, MemoryStoreService, RunService } from \"@rbxts/services\";"
+        let wrong: Vec<str> = [
+            "$service use(service.GetDataStore(\"a\"));",
+            "$service use(service.GetGlobalDataStore());",
+            "$service use(service.GetOrderedDataStore(\"a\"));",
+            "$service use(service.ListDataStoresAsync());",
+            "use(game.GetService(\"DataStoreService\").GetDataStore(\"a\"));",
+            "use(game.GetService(\"MemoryStoreService\").GetHashMap(\"a\"));",
+            "$imported use(DataStoreService.GetDataStore(\"a\"), RunService);",
+            "$imported use(MemoryStoreService.GetQueue(\"a\"), RunService);",
+            "$imported use(MemoryStoreService.GetSortedMap(\"a\"), RunService);",
+            "import { DataStoreService as data } from \"@rbxts/services\"; export const f = () => data.GetDataStore(\"a\").GetAsync(\"b\");",
+            "export class Saves { private service = game.GetService(\"DataStoreService\"); open() { return this.service.GetDataStore(\"a\"); } }",
+            "export function f(service?: DataStoreService) { return service?.GetDataStore(\"a\"); }",
+            // It never works there.
+            "$service const [ok, store] = pcall(() => service.GetDataStore(\"a\")); use(ok, store);",
+            "$service $run if (RunService.IsServer()) use(service.GetDataStore(\"a\")); use(service.GetDataStore(\"b\"));",
+            "$service $run if (RunService.IsStudio()) use(service.GetDataStore(\"a\"));",
+            "$run const some = RunService.IsStudio() ? game.GetService(\"DataStoreService\") : undefined; use(some?.GetDataStore(\"a\"));"
+        ]
+        let right: Vec<str> = [
+            // To have the service does no harm.
+            "$service use(service);",
+            "$imported use(DataStoreService, MemoryStoreService, RunService);",
+            // Roblox does not say that these fail.
+            "$service use(service.GetRequestBudgetForRequestType(Enum.DataStoreRequestType.GetAsync));",
+            "use(game.GetService(\"MessagingService\").PublishAsync(\"a\", 1));",
+            "export type Store = ReturnType<DataStoreService[\"GetDataStore\"]>;",
+            "declare const mine: { GetDataStore(name: string): number }; use(mine.GetDataStore(\"a\"));",
+            "declare const some: any; use(some.GetDataStore(\"a\"));",
+            // The side is asked for first.
+            "$service $run if (RunService.IsServer()) use(service.GetDataStore(\"a\"));",
+            "$service $run export function f() { if (RunService.IsClient()) return; return service.GetDataStore(\"a\"); }",
+            "$service $run export const store = RunService.IsServer() ? service.GetDataStore(\"a\") : undefined;",
+            "$run const some = RunService.IsServer() ? game.GetService(\"DataStoreService\") : undefined; use(some?.GetDataStore(\"a\"));",
+            "$service $run assert(RunService.IsServer()); use(service.GetDataStore(\"a\"));",
+            "$imported if (RunService.IsServer()) use(pcall(() => MemoryStoreService.GetSortedMap(\"a\")), DataStoreService);"
+        ]
+        let at = "StarterPlayer/StarterPlayerScripts/a"
+        assert [code.clone() for code in wrong if on_server_only(l, at, code, [], true) != 1] == []
+        assert [code.clone() for code in right if on_server_only(l, at, code, [], true) != 0] == []
+        for home in ["ServerScriptService/a", "ReplicatedStorage/a"] { assert on_server_only(l, home, wrong[0], [], true) == 0 }
+        assert on_server_only(l, "ReplicatedStorage/a", wrong[0], ["StarterPlayer/b"], true) == 1
+        assert on_server_only(l, "ReplicatedStorage/a", wrong[0], ["StarterPlayer/b", "ServerScriptService/c"], true) == 0
+    }
+}
+
 test "what only the server has is said of where only players run the code" {
     provide { std.sys.Host } {
         let l = bloodmoon.installed()?
@@ -127,7 +179,7 @@ test "a script of the server among what players are given runs on the server" {
 test "a spec is on neither side, whatever its place or its word" {
     provide { std.sys.Host } {
         let l = bloodmoon.installed()?
-        let calls = "use(game.GetService(\"ServerStorage\"), game.GetService(\"ServerScriptService\"));"
+        let calls = "use(game.GetService(\"ServerStorage\"), game.GetService(\"DataStoreService\").GetDataStore(\"a\"));"
         for is_whole in [true, false] {
             for word in ["", "// @test-side client\n", "// @test-side server\n", "// @test-environment roblox\n"] {
                 for home in ["StarterPlayer/a.spec", "StarterPlayer/a.test", "ReplicatedStorage/a.spec", "ServerScriptService/a.spec"] { assert on_server_only(l, home, "$word$calls", [], is_whole) == 0 }

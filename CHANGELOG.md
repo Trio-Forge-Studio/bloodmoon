@@ -6,6 +6,9 @@
 
 ### New
 
+- `bloodmoon/no-server-only` also reports a data store or a memory store that a script of the player opens, as `DataStoreService.GetDataStore("Saves")`
+  does. Roblox only lets the server use them.
+
 ### Changed
 
 ### Fixed
