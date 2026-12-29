@@ -31,11 +31,13 @@ priv fn packages_of(dir: str) -> Option<str> needs { std.sys.Fs } {
     }
 }
 
-/// Whether the project file or one it extends says which files it has.
-priv fn lists_files(c: project.Config) -> bool needs { std.sys.Fs } fails { project.Refused } {
+/// Whether the project file or one it extends has a setting with one of `names`.
+priv fn has(c: project.Config, names: Vec<str>) -> bool needs { std.sys.Fs } fails { project.Refused } {
     for s in c.sources {
         let v = project.read_json(s)?
-        if v.get_view("include") is .Some(_) || v.get_view("files") is .Some(_) { return true }
+        for name in names {
+            if v.get_view(name) is .Some(_) { return true }
+        }
     }
     false
 }
@@ -169,9 +171,10 @@ pub fn derive(words: Vec<str>, here: str, use: str) -> Derived needs { std.sys.F
     // Of no use here, and a project with declarations is always built in full.
     for name in ["declaration", "composite", "incremental", "declarationMap"] { options.push((name.clone(), "false")) }
     let own: Vec<(str, str)> = [("extends", text(config)), ("compilerOptions", object(options))]
-    if !lists_files(c)? {
+    // What TypeScript takes when nothing is said, but from the folder of the user's project.
+    if !has(c, ["include", "files"])? {
         own.push(("include", texts([rojo.join(c.dir, "**/*")])))
-        own.push(("exclude", texts([rojo.join(c.dir, "node_modules"), out.clone()])))
+        if !has(c, ["exclude"])? { own.push(("exclude", texts([rojo.join(c.dir, "node_modules"), out.clone()]))) }
     }
     let routes: Option<str> = if given.rojo != "" { .Some(rojo.join(c.dir, given.rojo)) } else if use == "test" && rojo.is_file(rojo.join(c.dir, "test.project.json")) {
         .Some(rojo.join(c.dir, "test.project.json"))
@@ -206,4 +209,25 @@ test "a library is tested as a game, and a plugin as the model it is" {
     assert plugin.1 == "model" && plugin.0.starts_with("{\"tree\":{\"$$path\":{\"optional\":\"out\"}")
     let game = m.project(.Some(std.json.Value.parse("{\"tree\":{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"include\"}}}")?), "/g/node_modules")
     assert game.1 == "game" && !game.0.contains("rbxts_include")
+}
+
+/// The files of a project with `rest` in its `tsconfig.json`, and those of its test build.
+priv fn files_of_both(rest: str) -> (str, str) needs { std.sys.Fs } fails { project.Refused, std.sys.IoError } {
+    std.sys.write_text("/g/tsconfig.json", "{ \"compilerOptions\": { \"outDir\": \"out\" }$rest }")?
+    let made = derive([], "/g", "test")?
+    (std.text.join(project.load("/g/tsconfig.json")?.files, " "), std.text.join(project.load(made.config)?.files, " "))
+}
+
+test "a test build has the files that an ordinary one has" {
+    provide { std.sys.MemFs } {
+        for f in ["src/a.ts", "src/a.spec.ts", "jest.config.ts", "out/b.d.ts", "node_modules/@rbxts/c/d.ts"] {
+            std.sys.Fs.make_dir_all(rojo.parent("/g/$f"))?
+            std.sys.write_text("/g/$f", "")?
+        }
+        let all = "/g/jest.config.ts /g/src/a.spec.ts /g/src/a.ts"
+        assert files_of_both("")? == (all.clone(), all.clone())
+        let own = "/g/src/a.spec.ts /g/src/a.ts"
+        assert files_of_both(", \"exclude\": [\"jest.config.ts\", \"out\"]")? == (own.clone(), own.clone())
+        assert files_of_both(", \"include\": [\"src\"]")? == (own.clone(), own.clone())
+    }
 }

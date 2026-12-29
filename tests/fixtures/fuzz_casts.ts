@@ -14,10 +14,9 @@ export class Lower extends Upper {
 		return plain + keyed + maybe + own + super.twice!(value);
 	}
 }
-declare const o: { m(v: number): number; xs: number[] };
+declare const o: { m(v: number): number };
 export const taken = o.m as (v: number) => number;
 export const hidden = (o.m as unknown);
-export const macro = o.xs.push as unknown;
 export const held: { a: (v: number) => number } = { a: o["m"] as (v: number) => number };
 // A global macro seen as another type is an ordinary function too.
 print((typeIs as (a: unknown, b: string) => boolean)(1, "Instance"), (typeIs)(1, "string"));

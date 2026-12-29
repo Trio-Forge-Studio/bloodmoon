@@ -1,5 +1,5 @@
 // rules: roblox-ts/size-method, roblox-ts/prefer-get-players [{ "validateType": true }], roblox-ts/misleading-lua-tuple-checks, roblox-ts/no-object-math, roblox-ts/prefer-task-library
-// fixes differ: the plugin takes a type of the program's own called `Vector3` for that of Roblox, and a `wait` with other parameters too.
+// fixes differ: the plugin takes a `wait` with other parameters for that of Roblox.
 declare global {
 	namespace Mine {
 		interface Map<K, V> {
@@ -10,9 +10,6 @@ declare global {
 		interface Players {
 			GetChildren(): Array<Instance>;
 			GetPlayers(): Array<Player>;
-		}
-		interface Vector3 {
-			X: number;
 		}
 		type Pair = LuaTuple<[number, number]>;
 		interface IterableFunction<T> extends Array<T> {}
@@ -28,11 +25,10 @@ declare global {
 declare const mine: Mine.Map<string, number>;
 declare const added: ReadonlyMap<string, number>;
 declare const players: Mine.Players;
-declare const vector: Mine.Vector3;
 declare const real: Vector3;
 declare const each: Mine.IterableFunction<Mine.Pair>;
 export const sizes = [mine.size, added.size];
 players.GetChildren();
-export const sums = [vector + vector, real + real];
+export const sums = [real + real];
 for (const pair of each) print(pair);
 wait("a");

@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rules = [
-	{ text: /\b(?:golden|oracle)\//, allowed: ["docs/contributing/"], what: "a test folder" },
+	{ text: /\b(?:golden|oracle|tests\/(?:fixtures|reference|scripts))\//, allowed: ["docs/contributing/"], what: "a test folder" },
 	{ text: /3\.0\.0-dev/, allowed: ["docs/contributing/"], what: "the pinned roblox-ts version" },
 ];
 

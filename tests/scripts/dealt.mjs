@@ -10,7 +10,8 @@
 //   those roblox-ts does, apart and 20 to a project, as it says these only of a program without type
 //   errors, and only of the first file that has some. It is every tenth of each, or all with `--whole`,
 //   and always all of `mixed_*`, which are about this;
-// - each folder of `dealt/`: a few files each, one of which can change what another becomes;
+// - each folder of `dealt/`: a few files each, one of which can change what another becomes. With a `prints.txt`,
+//   `main.ts` is run in Lune as well, and has to print that: what TypeScript says that the program prints;
 // - each PROJECT.
 // The number of a round is all there is to it: `--seed N --rounds 1` deals as round N did.
 // `--seed new` begins somewhere else every time. `--only` takes the programs with TEXT in their name.
@@ -18,8 +19,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { interpreted } from "./ours.mjs";
 import { refusedCases } from "./refused.mjs";
+import { lune } from "./run/lune.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, otherwise) => {
@@ -195,6 +198,15 @@ async function hold(p) {
 		return;
 	}
 	let bad = 0;
+	const prints = path.join(p.dir, "src/prints.txt");
+	if (fs.existsSync(prints)) {
+		const { stdout, stderr, error } = spawnSync(lune(), ["run", path.join(import.meta.dirname, "run/several.luau"), path.join(p.dir, "out")], { encoding: "utf8", timeout: 60_000, env: interpreted });
+		const printed = `${stdout ?? ""}${stderr ?? ""}${error ?? ""}`.replaceAll("\r", "");
+		if (printed !== fs.readFileSync(prints, "utf8").replaceAll("\r", "")) {
+			different++;
+			console.log(`${p.name}: does not print what tests/fixtures/${p.name}/prints.txt says, but\n${printed.slice(0, 1200)}`);
+		}
+	}
 	for (let n = seed; n < seed + rounds; n++) {
 		const cores = 2 + (n % 3);
 		const it = await build(p.dir, [...p.words, "--cores", `${cores}`, "--deal", `${n}`]);

@@ -2,10 +2,6 @@ declare const given: LuaTuple<[number, string]>;
 declare function told(): LuaTuple<[number, string]>;
 export interface Shown { a: LuaTuple<[number]>; b(): LuaTuple<[number]> }
 export type Members = { a: LuaTuple<[number]>; b(): LuaTuple<[number]>; (): LuaTuple<[number]> };
-export type Other = N.LuaTuple<[number]>;
-declare namespace N {
-	type LuaTuple<T> = T;
-}
 export function pair(): [number, string] {
 	return [1, "two"];
 }

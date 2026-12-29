@@ -55,7 +55,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `HttpService` JSON, GUID, `UrlEncode` | real | GUIDs come from a fixed row. Requests absent |
 | `ReflectionService:GetClasses` | stand-in | The names of the 575 classes known here by name, also where the class is absent. Another field, a filter and the other methods raise |
 | `Players`, `Humanoid` | stand-in | No player until the test adds one, or sends something to the server; a client has `Player1`. A humanoid loses health and dies, see below, also in a world that is both server and client, though `IsRunning()` is false there. It never walks or heals |
-| `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called |
+| `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called. No `TextBox` has the focus: `IsFocused` is false, and `CaptureFocus` is absent |
 | `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums |
 | `DataStoreService` | stand-in | In memory, empty for each spec file. See "Data stores" |
 | `MemoryStoreService` | stand-in | Hash maps and sorted maps. Queues and counters absent |
@@ -63,7 +63,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `Debris` | stand-in | By the clock; 10 s when no time is given; above 1000 the oldest goes at once. `MaxItems` cannot be set, as documented |
 | `Lighting` | stand-in | `ClockTime`, `TimeOfDay` and the minutes after midnight are one value. Guessed: 24 and more count from midnight for all three, and what a text that is no time says |
 | `game:BindToClose` | stand-in | Takes a function and never calls it: no place closes here |
-| Interface classes | stand-in | Properties only. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
+| Interface classes | stand-in | Properties only. `FontSize` sets `TextSize`, and is read only where the two fit. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
 | Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
 | `print`, `warn` | real | Go to the host; `typeof` and `type` know the stand-ins |
 

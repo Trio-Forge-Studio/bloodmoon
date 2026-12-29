@@ -29,11 +29,15 @@ try {
 	const levels = Object.fromEntries(all.map((r) => [r.name, r.options ? ["error", ...[r.options].flat()] : "error"]));
 	write("bloodmoon.json", JSON.stringify({ lint: { recommended: false, reportUnusedDisableDirectives: "off", rules: levels } }));
 	for (const name of ["pet", "a", "b"]) write(`src/${name}/index.d.ts`, "export class Pet {}\nexport const pet: number, a: number, b: number;\n");
+	// In what every player gets, only a script is known to run at the start.
+	const main = (r) => (r.home === "StarterPlayer" ? "main.client.ts" : "main.ts");
+	// What the types of a game list their children under.
+	write("src/children.d.ts", "declare const CHILDREN: unique symbol;\n");
 	all.forEach((r, i) => {
 		for (const kind of ["bad", "good"]) {
 			for (const name of ["pet", "a", "b"]) write(`src/${i}/${kind}/${name}.d.ts`, "export class Pet {}\nexport const pet: number, a: number, b: number;\n");
 			// A `/// <reference … />` only counts at the top.
-			write(`src/${i}/${kind}/main.ts`, /^\/\/\/|^import|^export \{/.test(r[kind]) ? `${r[kind]}\n${r.setup ?? ""}\n` : `${r.setup ?? ""}\n${r[kind]}\n`);
+			write(`src/${i}/${kind}/${main(r)}`, /^\/\/\/|^import|^export \{/.test(r[kind]) ? `${r[kind]}\n${r.setup ?? ""}\n` : `${r.setup ?? ""}\n${r[kind]}\n`);
 		}
 	});
 	// Only the examples with a home have a place in the game.
@@ -50,7 +54,7 @@ try {
 	const found = JSON.parse(done.stdout);
 	const wrong = [];
 	all.forEach((r, i) => {
-		const of = (kind) => found.filter((f) => f.path.replaceAll("\\", "/") === `src/${i}/${kind}/main.ts`);
+		const of = (kind) => found.filter((f) => f.path.replaceAll("\\", "/") === `src/${i}/${kind}/${main(r)}`);
 		const here = (kind) => of(kind).filter((f) => f.code === r.name);
 		if (here("bad").length === 0) wrong.push(`${r.name} does not report its bad code: ${of("bad").map((f) => f.message).join("; ")}`);
 		for (const f of here("good")) wrong.push(`${r.name} reports its good code: ${f.message}`);

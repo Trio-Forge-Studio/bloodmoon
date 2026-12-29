@@ -107,7 +107,7 @@ What a pattern takes from a variable has the type its property is known to have 
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
 
-Types follow control flow through TypeScript's own flow graph (`packages/compiler/src/check/graph.blood`, `packages/compiler/src/check/flow.blood`):
+Types follow control flow through TypeScript's own flow graph (`packages/compiler/src/check/flow/graph.blood`, `packages/compiler/src/check/flow/flow.blood`):
 loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
 optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
 type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
@@ -152,11 +152,18 @@ cannot be waited for or gone through, what is wrong with an iterator of your own
 
 The library is the real one: every global, class, enum and service of `@rbxts/types` and
 `@rbxts/compiler-types`, with `GetService`, `Instance` trees, `RBXScriptSignal`, `typeIs` and
-`Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does.
+`Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does. Where the value may be of several types, all of
+them need the same Luau: `x.size()` is refused when `x` is a list or an object with a `size` of its own. So is `list[key]()` where `key` is one
+of several methods, but not `text[key]()`, as Luau has the methods of texts.
 
 Of our own library, `bloodmoon/maths/random`, in games and models but not yet in packages. A game holds only
 the functions it uses. Its functions are imported by name: no `import *`, `import()` or `export … from`. See [library.md](library.md).
 Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32`, `AnyNumber`, `Between` and `Max`.
+
+- `match` of `bloodmoon`, written out as an `if`, for cases that are written in the call.
+- `bloodmoon/maths`: `roundTo`, `moveTowards` and `damp`, whole. The last two can only be called, as the compiler takes another function for
+  another type, and a value of type `any` is an error there.
+- `bloodmoon/maths/spline/catmull-rom`, `…/bezier` and `…/rounded`, and the curves they give, whole.
 
 ## Known differences
 
