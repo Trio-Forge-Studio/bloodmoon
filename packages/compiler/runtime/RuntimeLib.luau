@@ -323,13 +323,13 @@ local function position(value, length, default)
 	return (math.modf(math.clamp(value, 0, length)))
 end
 
---- `text.slice(start, finish)` of places that are not written out.
+-- `text.slice(start, finish)` of places that are not written out.
 function TS.textSlice(text, start, finish)
 	local length = #text
 	return string.sub(text, place(start, length, 0) + 1, place(finish, length, length))
 end
 
---- `text.at(index)` of an index that is not written out.
+-- `text.at(index)` of an index that is not written out.
 function TS.textAt(text, index)
 	local whole = if index == index then math.modf(index) else 0
 	if whole < 0 then
@@ -341,7 +341,7 @@ function TS.textAt(text, index)
 	return nil
 end
 
---- `text.charAt(index)` of an index that is not written out.
+-- `text.charAt(index)` of an index that is not written out.
 function TS.charAt(text, index)
 	local whole = if index == index then math.modf(index) else 0
 	if whole < 0 or whole >= #text then
@@ -361,7 +361,7 @@ function TS.endsWith(text, part, finish)
 	return from >= 0 and string.sub(text, from + 1, last) == part
 end
 
---- `text.lastIndexOf(part, from)`, which gives -1 when `part` is not there.
+-- `text.lastIndexOf(part, from)`, which gives -1 when `part` is not there.
 function TS.textLastIndexOf(text, part, from)
 	local last = #text
 	if from == from then
@@ -380,7 +380,7 @@ function TS.textLastIndexOf(text, part, from)
 	return found
 end
 
---- `text.split(separator, most)` with `most`: without it `string.split` is JavaScript's.
+-- `text.split(separator, most)` with `most`: without it `string.split` is JavaScript's.
 function TS.split(text, separator, most)
 	local parts = string.split(text, separator)
 	if most ~= nil then
