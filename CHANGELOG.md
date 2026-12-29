@@ -18,6 +18,10 @@
 
 #### Lists, maps, sets and texts
 
+- **`[...pairs(map)]` gives the pairs of the map.** It stopped the game with an error, as with roblox-ts, and so did a loop into a variable of before,
+  `for (pair of pairs(map))`. It still does for `const each = pairs(map)` and then `[...each]`: write `pairs(map)` where you go over it.
+  A function that a call of yours gives now gets the arguments of the `for` in a spread too, as it did in `for (const x of make())`.
+
 #### Names
 
 #### Types and errors

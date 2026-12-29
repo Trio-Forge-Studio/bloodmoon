@@ -162,15 +162,10 @@ return function()
 		local _result = iterators[_length]
 		iterators[_length] = nil
 		-- ▲ Array.pop ▲
-		local _iterFunc = _result
-		while true do
-			local _v = { _iterFunc() }
-			if _v[1] == nil then
-				break
-			end
+		for _element, _element_1 in _result do
 			local _original = index
 			index += 1
-			rows[_original + 1] = _v
+			rows[_original + 1] = { _element, _element_1 }
 		end
 		expect(#iterators).to.equal(0)
 		expect(index).to.equal(2)
