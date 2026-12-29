@@ -10,6 +10,10 @@
   `Workspace.Map.Shop.Counter` then has a type, and so has `Workspace.Map.WaitForChild("Shop")`. Commit the file, and run the command again when
   the map changes. `--check` tells your continuous integration when it is out of date, and `--place map.rbxl` adds what only a place file has.
   [What is in the file](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/rojo.md#types-of-the-instances-in-the-game).
+- `bloodmoon lint` has a new rule, 143 in all:
+  - `bloodmoon/no-server-only`, on as a warning: `ServerStorage` or `ServerScriptService` in a script of the player, which finds nothing in there.
+- `bloodmoon/no-miscompiled` also reports `list[0]` where `list` is an `ArrayLike`, and `list[i]` in a loop that begins at 0: in Luau the first element is
+  `list[1]`. A `ReadonlyArray` is right. It is quiet about `list[1]` and `list[i + 1]`, where you may count from 1 already.
 
 ### Changed
 
@@ -49,8 +53,14 @@
 
 #### Types and errors
 
+- **`if (value)` could take `0`, `NaN` and `""` for true** where the type of `value` is a type parameter whose bound names no property, such as
+  `T extends Omit<{ id: number }, "id">` or `T extends Partial<U>`. The same goes for `!value`, `value || other` and `value ? a : b`.
 - An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
   `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
+- **What `{ ...value }` and `<Frame {...value} />` make of a union has the fixed order of TypeScript 7.1 too.** Where the members of the union are
+  objects, their order could still hang on which type was read first, in error messages, in `.d.ts` files and in what Flamework writes for such a
+  type. A guard accepts the same as before. If your game packs data of a type that you take from such a spread, as with `typeof`, read
+  "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more.
 
 #### Builds, `--watch` and the command line
 
@@ -68,6 +78,9 @@
 - `bloodmoon lint` did not end in a project whose interfaces fork and meet again over many levels.
 
 ### Faster
+
+- A long list whose type you wrote down, such as `const all: Enemy[] = [new Bat(), new Wolf(), …]`, takes less time to check when each entry
+  is of a class of its own.
 
 ## 0.1.0-alpha.10
 
