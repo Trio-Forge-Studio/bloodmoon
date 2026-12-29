@@ -46,6 +46,8 @@
   as with roblox-ts. `bloodmoon/no-miscompiled` no longer says anything of it.
 - **The field of a class that is made in a `for` keeps the variable of its turn.** In `for (let i = 0; i !== 3; i++)`, an object of a class with
   `n = i` made after the loop got what `i` was in the end, without an error and as with roblox-ts.
+- **A spread in `$range`**, such as `for (const i of $range(...ends))` with `ends: [number, number]`, works. It stopped the compiler, and `$range(1, ...[9, 2])`
+  lost its step.
 
 #### Functions and classes
 
@@ -59,6 +61,11 @@
 
 #### `try`, promises and generators
 
+- **The list of a `Promise.all` keeps its length** when a promise in the middle gives `undefined`. `size()` could end there; now it is always the number of
+  promises. Nothing else of `Promise.all` changes for a game.
+- **`Promise.allSettled` no longer warns "Unhandled Promise rejection"** in the Output of your game when one of its promises fails, as you get that failure
+  in the list. It is also done when the program adds to its list while it waits. It never was.
+
 #### Lists, maps, sets and texts
 
 - **`list[i]` is right for every type that is made from that of an array and keeps at least one member that only an array has.** 0.1.0-alpha.10
@@ -69,6 +76,17 @@
   `settings: unknown`. A number or `true` there stopped the game with an error, as with roblox-ts. The same in JSX, `<frame {...value} />`.
 - `list[key]` finds the place that a text such as `"0"` names where the type of `key` hangs on a type parameter, as `keyof T` does, or is any text. It
   gave `undefined` in 0.1.0-alpha.10 alone, without an error. It is right as well in a function that has a variable called `tonumber`.
+- **A method of a list, a map, a set or a text works behind a cast**, such as `(ages.get as (key: string) => number)("ada")`. It stopped the game with
+  an error, as with roblox-ts, because Luau's tables have no `get`. Such a method that is taken and not called, `list.push as unknown`, was `nil`
+  without a word. Now it doesn't build, as it never did without the cast.
+  The methods of texts, which Luau has, can still be taken so.
+- **`x.size()` where `x` is a list or an object with a `size` of its own** was the size of a list for both, without an error and as with
+  roblox-ts. Luau needs another code for each, so it doesn't build now: test first which of the two it is.
+- **`text[key()]()` calls `key`**, and then the method that it names. It ran the first method that `key` may name, and never `key`. A list or a map
+  has no such methods in Luau, so there it only builds when `key` has a single answer.
+- **`(undefined as unknown as Named).a` no longer keeps its whole file from loading.** It was written as `nil.a`, which Luau can't read. The same with a number,
+  a text, an index and a call.
+- `assert(...values)` stops where the first of them is `0`, `NaN` or `""`, as `assert(value)` does.
 
 #### Names
 
@@ -148,6 +166,9 @@
   over a minute. In a callback, `items.filter((x) => x.IsA("Nope"))` over a list of `EnumItem` still takes that long, with roblox-ts too.
 - A type guard that leaves some members of a large union with a literal in each, such as forty kinds of `{ kind: "..." }`, takes a
   fraction of the time, above all where the same guard is used often.
+- **`map.size() > 0` no longer counts the map in your game.** Where you only ask whether a `Map` or a `Set` holds anything, `=== 0`, `> 0`,
+  `>= 1`, `if (map.size())`, `!map.size()` and so on, Bloodmoon now writes `next(map)`, as for `isEmpty()`. In Lune the question took 39 ns
+  instead of 6,054 with 1,000 entries, 33 instead of 79 with 10, and 35 instead of 20 with none. `bloodmoon/no-size-in-loop` is quiet about it.
 
 ## 0.1.0-alpha.10
 
