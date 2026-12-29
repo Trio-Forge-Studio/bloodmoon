@@ -1,0 +1,200 @@
+namespace project
+
+// From a Rojo project file to the folders of a game and `game` in `bloodmoon.json`. It reads and writes no file.
+
+/// What becomes of a project file.
+pub struct ToFolders {
+    /// The section `game` as JSON. `.None` when the folders say it all.
+    pub game: Option<str> = .None
+    /// The instances that get another name or place in the game: the way to them before and after, as `ReplicatedStorage.TS`. The
+    /// imports follow by themselves. Code that looks an instance up by its name does not.
+    pub renamed: Vec<(str, str)> = []
+    /// What has no place in the new form. Nothing should be written while there is any.
+    pub left: Vec<LeftBehind> = []
+}
+
+/// Something that a person has to decide.
+pub struct LeftBehind {
+    /// Line and column in the project file, from 1.
+    pub at: (u64, u64)
+    pub text: str
+}
+
+/// What a game without a project file leaves out by itself.
+const PLAIN_IGNORES: [str; 5] = ["**/package.json", "**/tsconfig.json", "**/*.spec.luau", "**/*.spec.lua", "**/*.d.ts"]
+
+priv struct OnTheWay {
+    text: str
+    out: ToFolders = ToFolders {}
+    /// The folders and files that go into the game.
+    folders: Vec<rojo.Mounted> = []
+    /// Whether the project leaves the specs out.
+    skips_specs: bool = false
+    settings: Vec<(str, str)> = []
+    /// Whether the project says anywhere what should become of what is in Studio alone. Some say it for every instance.
+    has_unknown: bool = false
+}
+
+/// Turns the project file that says `text` into the new form. `exists` has the paths of the project's files and folders, from the
+/// folder that the project file is in, with `/` and none at the end. Its Luau has to be in `out`, made of `src`.
+pub fn to_folders(text: str, exists: Set<str>) -> ToFolders fails { rojo.NotJson } {
+    let whole = std.json.Value.parse(plain_json(text)) catch {
+        std.json.Bad { .. } => fail rojo.NotJson { path: "", why: if rojo.loose_json_error(text) is .Some((_, _, why)) { why } else { "not JSON" } }
+    }
+    let l = OnTheWay { text: text.clone() }
+    let .Object { keys, values } = whole else {
+        l.leave([], "a project file is an object")
+        return l.out
+    }
+    for i in 0..keys.len() {
+        match keys[i] {
+            "name" | "tree" | "$$schema" => {}
+            "globIgnorePaths" => l.ignored(values[i])
+            // As without the line.
+            "emitLegacyScripts" => if values[i].as_bool() != Option<bool>.Some(true) { l.leave([keys[i].clone()], "scripts with a RunContext can't be asked for") }
+            _ => l.leave([keys[i].clone()], "\"game\" in bloodmoon.json has no setting for ${keys[i]}")
+        }
+    }
+    let .Some(tree) = whole.get_view("tree") else {
+        l.leave([], "it has no tree")
+        return l.out
+    }
+    if !(tree.get_view("$$className") is .Some(class) && class.as_str() == Option<str>.Some("DataModel")) {
+        l.leave(["tree"], "this is the project of a model or a package, not of a game: keep it")
+        return l.out
+    }
+    l.walk(tree, [], exists)
+    // Who has them in the game may run them there.
+    if !l.skips_specs && l.has_specs(exists) { l.leave(["tree"], "the specs are in the game, and without a project file they would not be. Leave them out with globIgnorePaths first, as in \"**/*.spec.luau\"") }
+    // A folder with a place of its own that the project left out would be in the game from now on.
+    for (from, _) in rojo.HOMES {
+        if exists.contains(from) && !l.folders.any({ f => f.from == from }) { l.leave(["tree"], "the project leaves out $from, and without a project file it would be in the game. Move it to another folder") }
+    }
+    l.finish()
+}
+
+priv fn OnTheWay.leave(mut l: OnTheWay, way: Vec<str>, why: str) { l.out.left.push(LeftBehind { at: settings.place_in(l.text, way), text: why.clone() }) }
+
+priv fn OnTheWay.ignored(mut l: OnTheWay, all: std.json.Value) {
+    let .List { items } = all else { return l.leave(["globIgnorePaths"], "it should be a list") }
+    for i in 0..items.len() {
+        let glob = items[i].as_str() ?? ""
+        if glob.starts_with("**/*.spec.lua") { l.skips_specs = true }
+        if !PLAIN_IGNORES.any({ known => known == glob }) { l.leave(["globIgnorePaths", "$i"], "files can't be left out by a pattern any more. Move them out of the folders that go into the game") }
+    }
+}
+
+/// Goes through `node`, the instance at `way` in the game.
+priv fn OnTheWay.walk(mut l: OnTheWay, node: std.json.Value, way: Vec<str>, exists: Set<str>) {
+    let here: Vec<str> = ["tree"]
+    here.append_cloned(way)
+    let .Object { keys, values } = node else { return l.leave(here, "an instance is an object") }
+    let has_path = node.get_view("$$path") is .Some(_)
+    let has_kids = false
+    for i in 0..keys.len() { if !keys[i].starts_with("$$") { has_kids = true } }
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        let field = here.clone()
+        field.push(key.clone())
+        if key == "$$path" {
+            let (given, is_optional) = if values[i].get_view("optional") is .Some(v) { (v.as_str() ?? "", true) } else { (values[i].as_str() ?? "", false) }
+            l.mount(given, is_optional, way, field, exists)
+        } else if key == "$$className" {
+            let class = values[i].as_str() ?? ""
+            // A service, or what Roblox puts into one by itself.
+            let is_known = way.len() == 0 || class == way[way.len() - 1] && (way.len() == 1 || way[0] == "StarterPlayer" && class.starts_with("Starter") || class == "Terrain")
+            if !is_known && class != "Folder" { l.leave(field, "a $class can't be made here. Make it in Studio, or put a model file into a folder") }
+            if !is_known && class == "Folder" && !has_path && !has_kids { l.leave(field, "an empty folder can't be made here") }
+        } else if key == "$$properties" {
+            if way.len() == 1 { l.settings.push((way[0].clone(), values[i].encode())) } else { l.leave(field, "only a service can have properties here") }
+        } else if key == "$$ignoreUnknownInstances" {
+            // For a service without files of its own that is so anyway.
+            let is_said = way.len() > 1 || has_path || values[i].as_bool() != Option<bool>.Some(true)
+            if is_said && !l.has_unknown { l.leave(field, "what is in Studio alone can't be kept or removed by a setting, here and wherever else the project says it") }
+            if is_said { l.has_unknown = true }
+        } else if key.starts_with("$$") {
+            l.leave(field, "$key can't be said here")
+        } else {
+            let next = way.clone()
+            next.push(key)
+            l.walk(values[i], next, exists)
+        }
+    }
+}
+
+/// Puts what is at `given` where the project has it: at `way`. The line of the project is at `field`.
+priv fn OnTheWay.mount(mut l: OnTheWay, given: str, is_optional: bool, way: Vec<str>, field: Vec<str>, exists: Set<str>) {
+    let path = rojo.clean(given)
+    // Both have their place without a line.
+    if path == "include" { return l.rename(way, "ReplicatedStorage.bloodmoon") }
+    if path == "node_modules" || path.starts_with("node_modules/@") && path.split("/").len() == 2 {
+        return l.rename(way, "ReplicatedStorage.bloodmoon.${path.replace("/", ".")}")
+    }
+    if path.starts_with("node_modules/") { return l.leave(field, "a single package can't be given a place. All of them are in ReplicatedStorage.bloodmoon.node_modules") }
+    if way.len() == 0 || !rojo.SERVICES.any({ name => name == way[0] }) { return l.leave(field, "nothing can be put into ${if way.len() == 0 { "the game itself" } else { way[0] }}") }
+    if path == "out" { return l.leave(field, "all of out goes to one place. Say where each of its folders goes") }
+    if path.starts_with("..") || path == "." || rojo.is_absolute(path) { return l.leave(field, "only a folder of the project can go into the game, not $given") }
+    let from = path.clone()
+    if path.starts_with("out/") {
+        from = "src/${path["out/".len()..]}"
+        if rojo.ext(from) != "" { return l.leave(field, "a single file of out can't be given a place. Put it into a folder") }
+    } else if path.starts_with("src/") {
+        return l.leave(field, "what is in src is compiled. Move $path out of it")
+    }
+    if !exists.contains(from) {
+        if !is_optional { l.leave(field, "there is no $from${if from != path { ", which $path would be made of" } else { "" }}") }
+        return
+    }
+    for other in l.folders {
+        if rojo.is_under(from, other.from) || rojo.is_under(other.from, from) { return l.leave(field, "$from is in the game twice, here and by the line of ${other.from}") }
+    }
+    let name = rojo.name_in_game(from, rojo.ext(from) == "" || holds_any(exists, from))
+    let into = if way.len() == 1 { way[0].clone() } else { std.text.join([way[i].clone() for i in 0..way.len() - 1], "/") }
+    l.rename(way, "${into.replace("/", ".")}.$name")
+    l.folders.push(rojo.Mounted { from: move from, into: move into, name })
+}
+
+/// Notes that what is at `way` is at `after` from now on, unless that says itself, as with all of a folder that is moved.
+priv fn OnTheWay.rename(mut l: OnTheWay, way: Vec<str>, after: str) {
+    let before = std.text.join(way, ".")
+    let is_said = before == after || l.out.renamed.any({ r => before.starts_with("${r.0}.") && "${r.1}${before[r.0.len()..]}" == after })
+    if !is_said { l.out.renamed.push((before, after.clone())) }
+}
+
+/// Whether anything is in the folder `dir`.
+priv fn holds_any(exists: Set<str>, dir: str) -> bool {
+    for path in exists.items_view() { if path.starts_with("$dir/") { return true } }
+    false
+}
+
+/// Whether there are specs in what goes into the game, of TypeScript or of Luau.
+priv fn OnTheWay.has_specs(l: OnTheWay, exists: Set<str>) -> bool {
+    for path in exists.items_view() {
+        let is_spec = path.ends_with(".spec.ts") || path.ends_with(".spec.tsx") || path.ends_with(".spec.luau") || path.ends_with(".spec.lua")
+        if is_spec && (path.starts_with("src/") || l.folders.any({ f => rojo.is_under(path, f.from) })) { return true }
+    }
+    false
+}
+
+priv fn OnTheWay.finish(move l: OnTheWay) -> ToFolders {
+    let parts: Vec<str> = []
+    // Those with a place of their own have it whether or not they are there.
+    let all = l.folders.clone()
+    for (from, into) in rojo.HOMES {
+        if !all.any({ f => f.from == from }) { all.push(rojo.Mounted { from: from.clone(), into: into.clone(), name: rojo.name_in_game(from, true) }) }
+    }
+    if rojo.clash(all) is .Some((i, _, why)) { l.leave(["tree"], "${all[i].from} would be ${all[i].into.replace("/", ".")}.${all[i].name}, and $why") }
+    let own = ["${quoted(f.from)}: ${quoted(f.into)}" for f in l.folders if !rojo.HOMES.any({ home => home.0 == f.from && home.1 == f.into })]
+    if own.len() > 0 { parts.push("\"folders\": { ${std.text.join(own, ", ")} }") }
+    let set = ["${quoted(s.0)}: ${s.1}" for s in l.settings]
+    if set.len() > 0 { parts.push("\"settings\": { ${std.text.join(set, ", ")} }") }
+    let out = move l.out
+    if parts.len() > 0 { out.game = .Some("{ ${std.text.join(parts, ", ")} }") }
+    out
+}
+
+priv fn quoted(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, text)
+    out.to_str() ?? "\"\""
+}

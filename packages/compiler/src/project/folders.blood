@@ -1,0 +1,43 @@
+namespace project
+
+// A game without a Rojo project file, of which `folders.blood` of the package `rojo` tells.
+
+/// Whether the settings in `dir` say what is in the game. Whoever goes by them says what is wrong with them.
+priv fn has_game(dir: str) -> bool needs { std.sys.Fs } {
+    let path = "$dir/${settings.FILE}"
+    if !rojo.is_file(path) { return false }
+    let s = settings.read(path) catch { settings.Bad { .. } => return false }
+    s.section("game") is .Some(_)
+}
+
+/// Says what is wrong in a game that goes by its folders, where the user wrote it.
+priv fn check_folders(c: Config) needs { std.sys.Fs } fails { Refused } {
+    let path = "${c.dir}/${settings.FILE}"
+    if rojo.is_file(path) {
+        let s = settings.read(path) catch { settings.Bad { text } => fail Refused { text } }
+        let game: Option<std.json.Value> = if s.section("game") is .Some(v) { .Some(v.to_owned()) } else { .None }
+        let _ = rojo.made_text(c.dir, game) catch {
+            rojo.WrongGame { way, text, is_key } => {
+                let at: Vec<str> = ["game"]
+                at.append_cloned(way)
+                let bad = if is_key { s.wrong_key(at, text) } else { s.wrong_value(at, 0, text) }
+                fail Refused { text: bad.text }
+            }
+        }
+    }
+    let out = rojo.join(c.dir, rojo.OUT)
+    let from = c.root_dirs()
+    if c.text("outDir") == out && from.len() == 1 && from[0] == rojo.join(c.dir, "src") { return }
+    fail Refused { text: "${c.path}: error: without a Rojo project file, \"rootDir\" has to be \"src\" and \"outDir\" has to be \"out\"" }
+}
+
+/// The Rojo project at `path`, or what the folders beside it amount to.
+pub fn rojo_json(path: str) -> std.json.Value needs { std.sys.Fs } fails { Refused } {
+    if !rojo.is_made(path) { return read_json(path)? }
+    let text = rojo.project_text(path) catch {
+        rojo.NotJson { path: at, why } => fail Refused { text: "$at: error: $why" }
+        std.sys.IoError { path: at, .. } => fail Refused { text: "error: cannot read $at" }
+        std.Malformed { .. } => fail Refused { text: "$path: error: not UTF-8" }
+    }
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => fail Refused { text: "$path: error: not a JSON file" } }
+}
