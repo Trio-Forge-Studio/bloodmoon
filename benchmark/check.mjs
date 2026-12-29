@@ -18,12 +18,12 @@
 // - `work/`: a project folder for each run, its packages hard-linked, deleted afterwards.
 //
 // After the first run, a check is the time of four Bloodmoon builds and a few hundred small files.
-import "../oracle-7/on-six.mjs";
+import "../tests/reference/typescript/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { version } from "../oracle-7/judge.mjs";
+import { version } from "../tests/reference/typescript/judge.mjs";
 import { BENCH, GAME, assemble } from "./lib/assemble.mjs";
 import { keepLatest, once, packages } from "./lib/kept.mjs";
 import { cacheRoot } from "./lib/references.mjs";
@@ -118,7 +118,7 @@ function outputs(dir) {
 }
 
 /** What of the output is ours for every game: the files of `runtime/`, which began as stock's. */
-const RUNTIME = path.join(REPO, "runtime");
+const RUNTIME = path.join(REPO, "packages/compiler/runtime");
 const library = Object.fromEntries(fs.readdirSync(RUNTIME).map(f => [`include/${f}`, fs.readFileSync(path.join(RUNTIME, f))]));
 
 /** Stock's output for `variant`, made once for this game, this assembly and these packages, with our own library in it. */

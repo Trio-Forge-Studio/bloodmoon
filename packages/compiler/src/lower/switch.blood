@@ -1,0 +1,126 @@
+namespace lower
+
+/// Whether `id` reads a member of an enum, which nothing changes.
+pub fn Lower.is_enum_read(l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let object = id
+    // The node that names the member: roblox-ts takes `E[E.B]` for one too.
+    let named = id
+    match a.nodes[id].data {
+        .Member { object: of, .. } => { object = of }
+        .Index { object: of, index, .. } => {
+            object = of
+            if a.nodes[index].data is .Member { .. } { named = index } else if !(a.nodes[index].data is .Str(_) | .TplText(_)) { return false }
+        }
+        _ => { return false }
+    }
+    let .Some(member) = l.c.node_prop.lookup(named) else { return false }
+    if !(a.nodes[member].data is .EnumMember { .. }) { return false }
+    let base = a.skip_down(object)
+    if a.nodes[base].data is .Ident(_) {
+        let sym = l.c.b.of[base]
+        return sym != check.NO_SYM && l.c.b.syms[sym].kind is .Enum | .ConstEnum
+    }
+    let .Some(decl) = l.c.node_prop.lookup(base) else { return false }
+    a.nodes[decl].data is .Enum { .. }
+}
+
+/// Whether the cases of a `switch` can compare the variable it is given as it is, though it is
+/// not constant: no label can change it.
+priv fn Lower.stays(l: Lower, a: syntax.Ast, subject: u32, cases: Vec<u32>) -> bool {
+    let .Ident(name) = a.nodes[subject].data else { return false }
+    for id in cases {
+        let .Case { cond, stmts } = a.nodes[id].data else { continue }
+        // A variable of that name in a case may end up declared above the comparisons.
+        for s in stmts {
+            if declares(a, s, name) { return false }
+        }
+        if cond is .Some(label) && !is_plain_label(a, label) { return false }
+    }
+    true
+}
+
+/// Whether the statement `s` declares `name` in the list it stands in.
+pub fn declares(a: syntax.Ast, s: u32, name: str) -> bool {
+    let names: Vec<u32> = match a.nodes[s].data {
+        .Var { kind, decls, .. } => {
+            let all: Vec<u32> = []
+            if kind == syntax.VarKind.Var { return false }
+            for d in decls {
+                if a.nodes[d].data is .Decl { name: whole, .. } { all.append_move(declared_names(a, whole)) }
+            }
+            all
+        }
+        .Func { name: .Some(n), .. } => [n]
+        .Class { name: .Some(n), .. } => [n]
+        .Enum { name: n, .. } => [n]
+        _ => []
+    }
+    for n in names {
+        if a.nodes[n].data is .Ident(own) && own == name { return true }
+    }
+    false
+}
+
+/// A `switch` becomes a loop that runs once, so `break` still works.
+pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, expr: u32, cases: Vec<u32>) {
+    let value = l.expr(a, mut out, expr)
+    let kept = l.might_change(a, value, .Some(expr)) && !(value.is_id() && l.stays(a, a.skip_down(expr), cases))
+    let subject = if kept { l.keep(mut out, move value, "exp") } else { l.keep_if_complex(mut out, move value, "exp") }
+    let id = a.parent(expr)
+    if l.is_chain(a, id, cases) {
+        l.chain_of_cases(a, mut out, mut done, id, subject, cases)
+        return
+    }
+    let fell = l.temp("fallthrough")
+    let needs_flag = false
+    let falls_in = false
+    let code: Vec<luau.Stmt> = []
+    let last = last_default(a, cases)
+    // What enters the clauses from a `default` between others on, and where that one is.
+    let entered: Vec<luau.Expr> = []
+    let between: u64 = 0
+    for i in 0..last {
+        let .Case { cond, stmts } = a.nodes[cases[i]].data else { continue }
+        let before: Vec<luau.Stmt> = []
+        let holds: luau.Expr = .None
+        if cond is .None {
+            between = i
+            entered = l.default_between(a, mut before, subject, if falls_in { .Some(fell.clone()) } else { .None }, cases.slice(i + 1, cases.len()))
+        }
+        if entered.len() > 0 {
+            holds = entered[i - between].clone()
+        } else if cond is .Some(label) {
+            let wanted = l.expr(a, mut before, label)
+            if l.might_change(a, wanted, .Some(label)) { wanted = l.keep(mut before, move wanted, "caseValue") }
+            holds = luau.binary(subject.clone(), "==", move wanted)
+        }
+        if falls_in {
+            if before.len() > 0 && cond is .Some(_) {
+                before.push(.Assign { target: fell.clone(), op: "=", value: move holds })
+                before = [.If { cond: luau.unary("not", fell.clone()), yes: before.clone(), no: [], chained: false }]
+                holds = fell.clone()
+            } else {
+                holds = luau.binary(fell.clone(), "or", move holds)
+            }
+        }
+        let real: Vec<u32> = []
+        for s in stmts {
+            if !(a.nodes[s].data is .Empty) { real.push(s) }
+        }
+        let body = if real.len() == 1 && a.nodes[real[0]].data is .Block(inner) { l.statements(a, real[0], inner) } else { l.statements(a, cases[i], stmts) }
+        falls_in = !ends_final(body)
+        // A `default` at the end does not read the flag.
+        if falls_in && i + 1 < last {
+            body.push(.Assign { target: fell.clone(), op: "=", value: .True })
+            needs_flag = true
+        }
+        code.append_move(move before)
+        l.push_hoists(mut code, cases[i])
+        code.push(.If { cond: move holds, yes: move body, no: [], chained: false })
+    }
+    if last < cases.len() && a.nodes[cases[last]].data is .Case { stmts, .. } { code.append_move(l.statements(a, cases[last], stmts)) }
+    let whole: Vec<luau.Stmt> = []
+    if needs_flag { whole.push(.Local { names: [fell.clone()], values: [.False] }) }
+    whole.append_move(move code)
+    l.close_switch(a, mut done, id, move whole)
+}

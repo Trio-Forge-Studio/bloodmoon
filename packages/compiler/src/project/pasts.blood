@@ -1,0 +1,158 @@
+namespace project
+
+// What a build knew of its files, kept beside what [[build_again]] keeps, so that another process
+// can leave alone what a change does not reach.
+
+/// Changes with the way it is written down, and with what it means.
+const PASTS_FORM: str = "bloodmoon files 11"
+
+/// Where builds of the project that `args` name keep it, when it has packages.
+pub fn pasts_path(args: Vec<str>, here: str) -> Option<str> needs { std.sys.Fs } {
+    let config = try { find_config(command(args, here)?)? } catch { Refused { .. } => { return .None } }
+    let .Some(about) = find_up(rojo.parent(config), "package.json") else { return .None }
+    let modules = rojo.join(rojo.parent(about), "node_modules")
+    if !rojo.is_dir(modules) { return .None }
+    .Some(rojo.join(modules, ".cache/bloodmoon/${std.hash.xxh64(std.bytes.of_str(config), 0)}.files"))
+}
+
+/// Keeps what is known of each project in the file at `path`, for this same Bloodmoon, `own`.
+/// Answers whether it did. Without them the next build makes every file.
+pub fn Held.save(held: Held, path: str, own: str) -> bool needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("$PASTS_FORM\n$own\n")
+    for config in held.pasts.keys_view() {
+        let .Some(past) = held.pasts.get_view(config) else { continue }
+        if config.contains("\n") { return false }
+        out.push_str("project\t$config\t${past.world}\n")
+        for root in past.roots {
+            if root.contains("\n") || root.contains("\t") { return false }
+            out.push_str("root\t$root\n")
+        }
+        for file in past.globals.keys_view() {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("global\t$file\t${past.globals.lookup(file) ?? ""}\n")
+        }
+        for file in past.added.keys_view() {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("added\t$file\t${past.added.lookup(file) ?? ""}\n")
+        }
+        for pair in past.pairs.items_view() {
+            if [pair.0.clone(), pair.1.clone()].any({ path => path.contains("\n") || path.contains("\t") }) { return false }
+            out.push_str("pair\t${pair.0}\t${pair.1}\n")
+        }
+        for file in past.seen {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("seen\t$file\n")
+        }
+        // The names first, which the others have by their places.
+        for name in past.led.names {
+            if name.contains("\n") || name.contains("\t") { return false }
+            out.push_str("leads\t$name\n")
+        }
+        for file in past.led.by.keys_view() {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("led\t$file\t${std.text.join(["$at" for at in past.led.by.lookup(file) ?? []], " ")}\n")
+        }
+        for file in past.lines.keys_view() {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("lines\t$file\t${past.lines.lookup(file) ?? ""}\n")
+        }
+        for file in past.shared.keys_view() {
+            let .Some(s) = past.shared.get_view(file) else { continue }
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("shared\t$file\t${s.text}\t${s.made}\n")
+        }
+        for file in past.files.keys_view() {
+            let .Some(k) = past.files.get_view(file) else { continue }
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("$file\t${k.text}\t${k.shape}${if k.face == "" { "" } else { " ${k.rim} ${k.face}" }}\t${k.links}\t${k.made}\t")
+            for i in 0..k.to.len() { out.push_str(if i == 0 { "${k.to[i]}" } else { " ${k.to[i]}" }) }
+            // A name that does not fit on a line makes it a file that is always read.
+            let fits = k.can_be_left && !k.names.any({ n => n.contains("\n") || n.contains("\r") || n.contains("\t") })
+            out.push_str(if fits { "\ty" } else { "\tn" })
+            if fits {
+                for name in k.names { out.push_str("\t$name") }
+            }
+            out.push_str("\n")
+        }
+    }
+    for config in held.takes.keys_view() {
+        let .Some(files) = held.takes.get_view(config) else { continue }
+        if config.contains("\n") || config.contains("\t") { return false }
+        for file in files.keys_view() {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("takes\t$config\t$file\t${files.lookup(file) ?? ""}\n")
+        }
+    }
+    for config in held.built.keys_view() {
+        let .Some(built) = held.built.get_view(config) else { continue }
+        if config.contains("\n") || config.contains("\t") { return false }
+        out.push_str("built\t$config\t${built.options}\n")
+        for file in built.files.keys_view() {
+            if file.contains("\n") || file.contains("\t") { return false }
+            out.push_str("${if built.open.contains(file) { "open" } else { "held" }}\t$file\t${built.files.lookup(file) ?? ""}\n")
+        }
+    }
+    let whole = std.bytes.Bytes.new()
+    whole.push_str("${std.hash.xxh64(out, 0)}\n")
+    whole.push_bytes(out)
+    try {
+        put_file(path, std.bytes.Bytes.into_vec(move whole))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Takes up what [[Held.save]] kept, if it is whole and from the same Bloodmoon.
+pub fn Held.load(mut held: Held, path: str, own: str) needs { std.sys.Fs } {
+    let whole = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return } }
+    let cut = whole.find("\n") catch { NotFound { .. } => { return } }
+    let head = "$PASTS_FORM\n$own\n"
+    if whole[0..cut] != "${std.hash.xxh64(std.bytes.of_str(whole[cut + 1..].clone()), 0)}" || !whole[cut + 1..].starts_with(head) { return }
+    let config = ""
+    let past = Past { world: "" }
+    for line in whole[cut + 1 + head.len()..].clone().split("\n") {
+        let parts = line.split("\t")
+        if parts.len() == 3 && parts[0] == "global" {
+            past.globals.insert(parts[1].clone(), parts[2].clone())
+        } else if parts.len() == 3 && parts[0] == "added" {
+            past.added.insert(parts[1].clone(), parts[2].clone())
+        } else if parts.len() == 3 && parts[0] == "pair" {
+            let _ = past.pairs.insert((parts[1].clone(), parts[2].clone()))
+        } else if parts.len() == 3 && parts[0] == "led" {
+            let to = [past.led.names[std.num.parse_u64(n) ?? 0].clone() for n in parts[2].split(" ") if n != ""]
+            past.led.put(parts[1].clone(), to)
+        } else if parts.len() == 3 && parts[0] == "lines" {
+            past.lines.insert(parts[1].clone(), parts[2].clone())
+        } else if parts.len() == 3 && parts[0] == "built" {
+            held.built.insert(parts[1].clone(), Built { options: parts[2].clone() })
+        } else if parts.len() == 3 && (parts[0] == "open" || parts[0] == "held") && held.built.len() > 0 {
+            held.built.with_value_mut(held.built.len() - 1) { b =>
+                b.files.insert(parts[1].clone(), parts[2].clone())
+                if parts[0] == "open" { let _ = b.open.insert(parts[1].clone()) }
+            }
+        } else if parts.len() == 3 {
+            if config != "" { held.pasts.insert(config.clone(), past.clone()) }
+            config = parts[1].clone()
+            past = Past { world: parts[2].clone() }
+        } else if parts.len() == 2 && parts[0] == "seen" {
+            past.seen.push(parts[1].clone())
+        } else if parts.len() == 2 && parts[0] == "leads" {
+            past.led.places.insert(parts[1].clone(), past.led.names.len().to_u32())
+            past.led.names.push(parts[1].clone())
+        } else if parts.len() == 2 {
+            past.roots.push(parts[1].clone())
+        } else if parts.len() == 4 && parts[0] == "takes" {
+            let files = held.takes.remove(parts[1]) ?? Map.new()
+            files.insert(parts[2].clone(), parts[3].clone())
+            held.takes.insert(parts[1].clone(), move files)
+        } else if parts.len() == 4 {
+            past.shared.insert(parts[1].clone(), Shown { text: parts[2].clone(), made: parts[3].clone() })
+        } else if parts.len() >= 7 {
+            let to: Vec<u32> = [(std.num.parse_u64(n) ?? 0).to_u32() for n in parts[5].split(" ") if n != ""]
+            let names = [parts[i].clone() for i in 7..parts.len()]
+            let shows = parts[2].split(" ")
+            past.files.insert(parts[0].clone(), Known { text: parts[1].clone(), shape: shows[0].clone(), rim: if shows.len() == 3 { shows[1].clone() } else { "" }, face: if shows.len() == 3 { shows[2].clone() } else { "" }, links: parts[3].clone(), made: parts[4].clone(), to: move to, names: move names, can_be_left: parts[6] == "y" })
+        }
+    }
+    if config != "" { held.pasts.insert(move config, move past) }
+}

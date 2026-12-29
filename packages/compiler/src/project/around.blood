@@ -1,0 +1,133 @@
+namespace project
+
+// A project that is read again and again, for the sake of one file: what an editor asks after each pause in
+// typing. The declarations of its packages and the trees of its files stay in memory in between, and only
+// the file, what it reaches and what speaks to every file are in the program.
+
+/// A project to read. Without [[Around.kept]] nothing stays.
+pub struct Around {
+    /// The folder or the project file.
+    pub place: str
+    held: Held = Held { keeps_deprecated: true }
+    /// The trees of the files that were in a program so far, by path.
+    trees: Map<str, syntax.Ast> = Map.new()
+    /// The declarations of the projects it refers to, once they are built.
+    made: Option<Map<str, str>> = .None
+    /// How many files of the program that is out are not the project's.
+    given: u64 = 0
+    /// By source: the digest of its text, and whether it says something to files that do not import it.
+    speaks: Map<str, (u64, bool)> = Map.new()
+}
+
+/// The project of the project file `place`, to be read several times.
+pub fn Around.kept(place: str) -> Around { Around { place: place.clone(), held: Held { is_kept: true, keeps_deprecated: true } } }
+
+/// Reads the project. `changed` and `aside` are those of [[read_sources]]. With `only`, the path of a source, the
+/// program has that file with all it reaches, and besides only what every file sees something of.
+/// Whoever wants to read it again gives the answer back to [[Around.take_back]].
+pub fn Around.read(mut w: Around, move changed: Map<str, str>, aside: Vec<(str, str)>, only: Option<str>) -> Sources needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+    let cmd = Command { dir: w.place.clone(), is_survey: true }
+    let notes = Problems {}
+    try {
+        let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
+        let last = nodes.len() - 1
+        if w.made is .None {
+            // The projects it refers to are built, but only in memory.
+            let made: Map<str, str> = Map.new()
+            for i in 0..last {
+                if nodes[i].is_solution { continue }
+                for f in build_apart(nodes, i, made, mut notes)? {
+                    if f.0.ends_with(".d.ts") { made.insert(f.0.clone(), f.1.clone()) }
+                }
+            }
+            w.made = .Some(move made)
+        }
+        let behind = behind_of(nodes, last)
+        let site = nodes[last].site.clone()
+        let known = library_of(site.config, .None, mut w.held)?
+        w.given = known.0.files.len()
+        let finder = Finder.new(site.config)
+        finder.others = behind.others.clone()
+        finder.made = w.made.clone() ?? Map.new()
+        let aliases = [p.pattern.clone() for p in finder.paths]
+        let files = site.config.files.clone()
+        let homes = Homes { rojo: site.rojo.clone(), translator: site.translator() }
+        if only is .Some(path) { site.config.files = files.filter { f => f == path || w.is_heard(f) } }
+        for one in aside {
+            site.config.files.push(one.0.clone())
+            changed.insert(one.0.clone(), one.1.clone())
+        }
+        let ahead = Trees { kept: std.mem.replace(mut w.trees, Map.new()) }
+        let program = read_program(site.config, mut finder, move known.0, move known.1, move changed, false, move ahead, Leaving {})?
+        w.trees = std.mem.replace(mut program.kept, Map.new())
+        let missing = missing_types(program.ast)
+        if missing.len() > 0 { fail Refused { text: std.text.join(missing, "\n") } }
+        // Only an editor asks for one file, and hears what is refused there.
+        let (leading, stops) = if only is .Some(_) { leading_of(site, behind, mut program) } else { (Option<Leading>.None, "") }
+        Sources { leading: move leading, stops: move stops, program: move program, dir: site.config.dir.clone(), files: move files, type_roots: site.config.list("typeRoots"), aliases: move aliases, homes: move homes, is_whole: only is .None }
+    } catch {
+        std.Malformed { .. } => fail Refused { text: "error: a file of the project is not UTF-8" }
+        std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read $path" }
+        _ => ?
+    }
+}
+
+/// Keeps what `s` was read from, for the next time.
+pub fn Around.take_back(mut w: Around, move s: Sources) {
+    let more = trees_after(mut s.program.ast, w.given, Map.new())
+    for path in [p.clone() for p in more.keys_view()] {
+        let tree = more.remove(path)
+        if move tree is .Some(one) { w.trees.insert(path.clone(), move one) }
+    }
+    w.held.keep(w.place, move s.program.ast, w.given, Map.new())
+    // They are kept here, by path.
+    w.held.trees = Map.new()
+}
+
+/// Has the projects it refers to built again, as something in them has changed.
+pub fn Around.forget_others(mut w: Around) { w.made = .None }
+
+/// Whether files that do not import the file at `path` can see something of it. That is asked of its text, and
+/// rather once too often: such a file only makes the program larger.
+priv fn Around.is_heard(mut w: Around, path: str) -> bool needs { std.sys.Fs } {
+    if source_ext(path) == ".d.ts" { return true }
+    let text = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { return true } }
+    let now = std.hash.xxh64(text, 0)
+    if w.speaks.lookup(path) is .Some(was) && was.0 == now { return was.1 }
+    let speaks = match try std.text.from_utf8(text) {
+        .Ok(source) => says_to_all(source) || !library.is_module(source)
+        .Err(_) => true
+    }
+    w.speaks.insert(path.clone(), (now, speaks))
+    speaks
+}
+
+/// The sources that the project file `place` names, declarations too, and its options.
+pub fn named_files(place: str) -> (Vec<str>, Ways) needs { std.sys.Fs } fails { Refused } {
+    let cmd = Command { dir: place.clone(), is_survey: true }
+    let notes = Problems {}
+    try {
+        let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
+        let config = nodes[nodes.len() - 1].site.config.clone()
+        let files = std.mem.take(mut config.files)
+        let aliases = [p.pattern.clone() for p in Finder.new(config).paths]
+        (move files, Ways { type_roots: config.list("typeRoots"), aliases: move aliases, config: move config })
+    } catch {
+        std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read $path" }
+        _ => ?
+    }
+}
+
+/// What the options of a project ask of its files.
+pub struct Ways {
+    /// As in [[Sources]].
+    pub type_roots: Vec<str>
+    pub aliases: Vec<str>
+    priv config: Config
+}
+
+/// Has `a`, a tree of one file on its own, as a program of the project has it.
+pub fn Ways.settle(w: Ways, mut a: syntax.Ast) {
+    jsx_makers(w.config, mut a.files[0])
+    ways_of(w.config, mut a, [0])
+}
