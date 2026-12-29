@@ -42,6 +42,10 @@
 - **A function that gives several values could lose all but the first**, when its type is an interface of a package that extends `LuaTuple`, such as
   `interface Row extends LuaTuple<[number, string]> {}`. `const row = read()` kept the first value in place of a table of both, without an error.
   The same could happen with such an interface in another file of your game, when the build used several cores.
+- **The value of a field reads the variable outside the class, not the constructor's parameter of the same name.** `const speed = 42;` and
+  `class Car { top = speed; constructor(speed: number) {} }`: `new Car(11).top` was 11, without an error and as with roblox-ts, and is 42 now. So it is
+  with `constructor(readonly speed: number)`, and with a variable of the constructor above `super(…)`. If you count on the parameter, set the field in
+  the constructor: `this.top = speed`.
 
 #### `try`, promises and generators
 
