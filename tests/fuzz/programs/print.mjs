@@ -139,10 +139,11 @@ export function print(program) {
 				const list = n.array
 					? `[${Array.from({ length: n.items.at(-1).at + 1 }, (_, at) => { const x = n.items.find(x => x.at === at); return x ? value(x) : ""; }).join(", ")}]`
 					: `{ ${n.items.map(x => `${x.at}: ${value(x)}`).join(", ")} }`;
-				// Told what it takes apart: TypeScript would go by the pattern, or by a `yield*` that only fails, and refuse it.
+				// Told what it takes apart: TypeScript would go by the pattern, by a `yield*` that only fails, or by what a property was
+				// given last, and refuse it.
 				const of = type(n.array ? "arr" : "obj");
-				if (n.declare) return `${n.items.some(x => changed.has(x.n)) ? "let" : "const"} ${list}: ${of} = ${e(n.e)};\n`;
 				const value_of = `${e(n.e)} as ${of}`;
+				if (n.declare) return `${n.items.some(x => changed.has(x.n)) ? "let" : "const"} ${list}: ${of} = ${value_of};\n`;
 				return n.array ? `${list} = ${value_of};\n` : `(${list} = ${value_of});\n`;
 			}
 			case "do": {

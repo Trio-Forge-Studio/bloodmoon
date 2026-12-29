@@ -205,6 +205,34 @@ assert(
 		"closed, paid of 80, closed, paid of 80, closed, closed, paid of 200, paid of 150, paid of 100, paid of 60, closed",
 );
 
+// What a variable holds shows when it runs: TypeScript goes by what it was given last, also after a function gave it something else
+const changed = Effect.fn(function* (isSpoiled: boolean) {
+	let held: Effect<number, NoCoins> | NoCoins = Effect.gen(function* () {
+		return yield* pay(80);
+	});
+	const spoil = () => {
+		if (isSpoiled) held = new NoCoins({ missing: 1 });
+	};
+	spoil();
+	return yield* held;
+});
+const mended = Effect.fn(function* (isMended: boolean) {
+	let held: Effect<number, NoCoins> | NoCoins = new NoCoins({ missing: 2 });
+	const mend = () => {
+		if (isMended)
+			held = Effect.gen(function* () {
+				return yield* pay(90);
+			});
+	};
+	mend();
+	return yield* held;
+});
+assert(ran(changed(false)) === "gave 30");
+assert(ran(changed(true)) === "NoCoins 1");
+assert(ran(mended(true)) === "gave 40");
+assert(ran(mended(false)) === "NoCoins 2");
+assert(heard() === "paid of 80, paid of 90");
+
 // A program in a program, and one that gives nothing
 Effect.run(
 	Effect.gen(function* () {

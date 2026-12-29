@@ -25,7 +25,7 @@ local function TaggedError(tag: string)
 	return class
 end
 
--- Runs what is a program or a failure, where the types do not say which.
+-- Runs what is a program or a failure. Which of the two shows only when it runs: TypeScript's types can be behind.
 local function perform(it: any): (any, any)
 	if it._tag ~= nil then
 		return it

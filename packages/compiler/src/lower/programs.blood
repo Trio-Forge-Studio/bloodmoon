@@ -182,7 +182,11 @@ priv fn Lower.program_later(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>
     }
     let kind = l.yielded(a, l.type_of(a, id))
     let value = l.expr(a, mut out, id)
-    if kind is .Program { return luau.prop(move value, "run") }
+    if kind is .Program {
+        // Worked out now. It may be a failure all the same, as for `yield*` in `run_here`.
+        let held = if value.is_primitive() || l.is_fixed(value) { value.clone() } else { l.keep(mut out, value.clone(), "program") }
+        return .Func { params: [], varargs: false, body: [.Return([luau.call(l.effect_function(a, id, "perform"), [move held])])] }
+    }
     l.report(id, "This is no program that can run by itself")
     .None
 }
@@ -198,11 +202,10 @@ priv fn Lower.run_here(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
         return .Failed(.Nil)
     }
     let value = l.expr(a, mut out, id)
-    match kind {
-        .Failure => .Failed(move value)
-        .Either => .Call(luau.call(l.effect_function(a, id, "perform"), [move value]))
-        _ => .Call(luau.call(luau.prop(move value, "run"), []))
-    }
+    // Only what is made right here is surely what its type says: TypeScript goes by what a variable was given last, also after a
+    // function has given it something else. So all other values are asked when they run.
+    if kind is .Failure && a.nodes[at].data is .New { .. } { return .Failed(move value) }
+    .Call(luau.call(l.effect_function(a, id, "perform"), [move value]))
 }
 
 /// `yield*` in a program: runs what it is given, and ends the program when that failed.
