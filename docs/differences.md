@@ -97,7 +97,6 @@ With an error in the game:
 | `called-above` | A function called above its line | `miscompiled_early`, `async_functions`, `exports_function`, `more`, `tuple_checks` |
 | `search-from` | `indexOf` and `includes` from a negative place, one beyond all numbers of a list such as `1e21`, or `NaN` | |
 | `nan-key` | `NaN` as a key: `map.set(0 / 0, 7)`, `set.add` | `miscompiled_nan_key` |
-| `static-super` | A method that uses `this`, called through `super` in the value of a static field, `static start = super.read()` | `miscompiled_static_super` |
 | `made-list-size` | `size()` of an interface that is made from a list's type and declares it anew, `interface List extends Omit<number[], "push"> { size(): number }` | `miscompiled_size_of_made_list` |
 
 Rare, and later: `tagged-escapes`, `\65` and `\8` in a tagged template (`templates_tagged_escapes`).

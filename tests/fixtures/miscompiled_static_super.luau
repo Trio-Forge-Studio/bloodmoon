@@ -40,7 +40,7 @@ local plain = { pcall(function()
 		function Bazaar:constructor(...)
 			super.constructor(self, ...)
 		end
-		Bazaar.start = super.five(self)
+		Bazaar.start = super.five(Bazaar)
 	end
 	return Bazaar.start
 end) }
@@ -64,7 +64,7 @@ local own = { pcall(function()
 			super.constructor(self, ...)
 		end
 		Bazaar.price = 3
-		Bazaar.start = super.read(self)
+		Bazaar.start = super.read(Bazaar)
 	end
 	return Bazaar.start
 end) }
