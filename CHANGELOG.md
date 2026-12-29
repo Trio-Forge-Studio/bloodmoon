@@ -56,6 +56,11 @@
   of each function is declared. Ours could differ where these types share a signature, through a common base or an alias as in
   `Fn & { kind: "walk" }`, in error messages, in `.d.ts` files and in what Flamework writes. A guard accepts the same as before. If your game
   packs data of such a type, that list can move, and the build warns of it. The error TS2635 also names the member that TypeScript names.
+- A variable that `declare global` declares in one file and another file assigns no longer keeps your program from building: `const known = level !== undefined`
+  still tells what `level` is, as in TypeScript, which looks for what assigns it in the file that declares it. A build after an edit now says the same as a
+  whole one there. The value can be another by then: see `not-its-type` in `docs/differences.md`.
+- `const known = level !== undefined` no longer tells what `level` is where it is a `var`, or declared in a `.d.ts` file without an import or export:
+  TypeScript refuses `known ? level + 1 : 0` there, and so does Bloodmoon.
 
 #### Builds, `--watch` and the command line
 
