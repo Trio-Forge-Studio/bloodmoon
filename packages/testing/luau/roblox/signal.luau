@@ -94,7 +94,15 @@ function methods.Wait(self: any): ...any
 		state.guard()
 	end
 	local thread = coroutine.running()
-	local link = { signal = state, connected = true, dropped = false, ran = false, once = true, thread = thread }
+	local link = {
+		signal = state,
+		connected = true,
+		dropped = false,
+		ran = false,
+		once = true,
+		thread = thread,
+		owner = state.clock.owner(),
+	}
 	table.insert(state.links, link)
 	state.clock.sleeps(`{state.label}:Wait()`)
 	if state.opened then
@@ -168,7 +176,8 @@ function signal.new(
 	}, signal_meta)
 end
 
-function signal.fire(self: any, ...: any)
+-- `hears`, when it is there, says of an owner whether what is theirs gets it.
+function signal.fire_for(self: any, hears: ((any) -> boolean)?, ...: any)
 	local state = rawget(self, STATE)
 	if #state.links == 0 then
 		return
@@ -180,7 +189,9 @@ function signal.fire(self: any, ...: any)
 	local deferred = state.is_deferred()
 	for at = #links, 1, -1 do
 		local link = links[at]
-		if not deferred then
+		if state.clock.is_over(link.owner) or (hears and not hears(link.owner)) then
+			continue
+		elseif not deferred then
 			if link.connected then
 				call(state, link, args)
 			end
@@ -195,6 +206,10 @@ function signal.fire(self: any, ...: any)
 	end
 end
 
+function signal.fire(self: any, ...: any)
+	signal.fire_for(self, nil, ...)
+end
+
 function signal.disconnect_all(self: any)
 	local state = rawget(self, STATE)
 	for _, link in table.clone(state.links) do
@@ -202,11 +217,14 @@ function signal.disconnect_all(self: any)
 	end
 end
 
--- How many functions are connected, and how many threads wait.
-function signal.count(self: any): (number, number)
+-- How many functions are connected, and how many threads wait. With `hears` only those of the owners it takes.
+function signal.count(self: any, hears: ((any) -> boolean)?): (number, number)
 	local functions, threads = 0, 0
-	for _, link in rawget(self, STATE).links do
-		if link.work then
+	local state = rawget(self, STATE)
+	for _, link in state.links do
+		if state.clock.is_over(link.owner) or (hears and not hears(link.owner)) then
+			continue
+		elseif link.work then
 			functions += 1
 		elseif coroutine.status(link.thread) == "suspended" then
 			threads += 1

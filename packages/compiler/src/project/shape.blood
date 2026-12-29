@@ -74,7 +74,7 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
         } else { hidden.push((a.nodes[s].full, a.nodes[s].end)) }
     }
     for name in assigned_in(a, i, hidden, bodies) { h.update(std.bytes.of_str("$name\n")) }
-    for said in types_in(a, i, bodies) { h.update(std.bytes.of_str("$said\n")) }
+    for at in asking(a, i, bodies) { h.update(std.bytes.of_str("$at asks\n")) }
     "${h.finish()}"
 }
 
@@ -163,73 +163,15 @@ priv fn add_assigned(a: syntax.Ast, id: u32, mut out: Map<str, bool>) {
     for k in a.children(id) { add_assigned(a, k, mut out) }
 }
 
-/// What the methods with one of `bodies`, places of the file at `i` in order, say there of the type parameters around them, and which
-/// bodies ask for `this`.
-/// TypeScript puts two types of one method in order by those its whole declaration names: see `check.Checker.params_around`.
-priv fn types_in(a: syntax.Ast, i: u64, bodies: Vec<(u32, u32)>) -> Vec<str> {
-    let said: Map<u64, Set<str>> = Map.new()
-    // The bodies that declare types of their own, which can have the name of one around them.
-    let own: Set<u64> = Set.new()
-    // Those that ask for `this`: a method that does not may be given where a function is wanted. See `check.Checker.meets_unlike`.
-    let asking: Set<u64> = Set.new()
+/// Which of `bodies`, places of the file at `i` in order, ask for `this`. A method that does not may be given where a function is
+/// wanted, so whether a file that imports one is right hangs on it: see `check.Checker.meets_unlike`.
+priv fn asking(a: syntax.Ast, i: u64, bodies: Vec<(u32, u32)>) -> Vec<u64> {
+    let found: Set<u64> = Set.new()
     for id in a.files[i].first..=a.files[i].root {
-        let name = match a.nodes[id].data {
-            .TName { name, .. } => name.clone()
-            .TThis => "this"
-            .This | .Super => {
-                if place_among(bodies, a.nodes[id].start) is .Some(at) { let _ = asking.insert(at) }
-                continue
-            }
-            .TTypeof { .. } => "typeof"
-            .Alias { .. } | .Interface { .. } | .Class { .. } | .Enum { .. } | .TypeParam { .. } => ""
-            _ => { continue }
-        }
-        let .Some(at) = place_among(bodies, a.nodes[id].start) else { continue }
-        if name == "" {
-            let _ = own.insert(at)
-            continue
-        }
-        let .Some(is_generic) = method_around(a, id) else { continue }
-        // Every class has a `this`.
-        if !is_generic && name != "this" && name != "typeof" { continue }
-        let names = said.lookup(at) ?? Set.new()
-        let _ = names.insert(move name)
-        said.insert(at, move names)
+        if !(a.nodes[id].data is .This | .Super) { continue }
+        if place_among(bodies, a.nodes[id].start) is .Some(at) { let _ = found.insert(at) }
     }
-    let out: Vec<str> = []
-    for at in 0..bodies.len() {
-        if asking.contains(at) { out.push("$at asks") }
-        let .Some(names) = said.lookup(at) else { continue }
-        let all = [name.clone() for name in names.items_view()]
-        all.sort()
-        let what = if own.contains(at) { a.files[i].text[bodies[at].0.to_u64()..bodies[at].1.to_u64()].clone() } else { std.text.join(all, " ") }
-        out.push("$at $what")
-    }
-    out
-}
-
-/// Whether the method of a class or an object that `id` is in has type parameters around it. `.None` when it is in none of a class,
-/// and nothing around it has any.
-priv fn method_around(a: syntax.Ast, id: u32) -> Option<bool> {
-    let is_met = false
-    let is_class = false
-    let at = id
-    loop {
-        if is_met {
-            match a.nodes[at].data {
-                .Func { type_params, .. } if type_params.len() > 0 => { return .Some(true) }
-                .Class { type_params, .. } => {
-                    if type_params.len() > 0 { return .Some(true) }
-                    is_class = true
-                }
-                _ => {}
-            }
-        }
-        let up = a.parent(at)
-        if up == at { return if is_class { .Some(false) } else { .None } }
-        if a.nodes[up].data is .MethodDef { .. } | .CMethod { .. } { is_met = true }
-        at = up
-    }
+    [at for at in 0..bodies.len() if found.contains(at)]
 }
 
 /// Which of `places`, which are in order and apart, `at` stands in.
