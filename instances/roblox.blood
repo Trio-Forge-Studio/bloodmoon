@@ -1,0 +1,100 @@
+namespace instances
+
+// What the declarations of `@rbxts/types` have, whichever version is installed: a class that they lack cannot be named, and
+// a child called like a member of its parent cannot be one.
+
+priv struct Declared {
+    bases: Vec<str> = []
+    members: Set<str> = Set.new()
+}
+
+/// The global interfaces of a program.
+pub struct Types {
+    priv by_name: Map<str, Declared> = Map.new()
+    /// Every other global name for a type.
+    priv others: Set<str> = Set.new()
+}
+
+/// What a file of the project declares for all others, and where: a member of a global interface, or a name.
+pub struct Written {
+    /// "" for a name.
+    pub owner: str
+    /// "" for an index signature.
+    pub name: str
+    pub path: str
+    pub line: u64
+}
+
+/// Adds the global interfaces of `a`, and gives each member with its place.
+pub fn Types.add(mut t: Types, a: syntax.Ast, mut found: Vec<Written>) {
+    for i in 0..a.files.len() {
+        // Every other file of a project is a module, as `moduleDetection` has to be "force".
+        let is_open = a.files[i].origin != syntax.Origin.Module || a.files[i].path.ends_with(".d.ts") && !library.is_module(a.files[i].text)
+        for s in a.children(a.files[i].root) {
+            if a.nodes[s].data is .Global(body) {
+                for inner in a.children(body) { t.add_statement(a, inner, i, mut found) }
+            } else if is_open {
+                t.add_statement(a, s, i, mut found)
+            }
+        }
+    }
+}
+
+priv fn Types.add_statement(mut t: Types, a: syntax.Ast, s: u32, file: u64, mut found: Vec<Written>) {
+    let is_own = a.files[file].origin == syntax.Origin.Module
+    match a.nodes[s].data {
+        .Var { decls, .. } if is_own => {
+            for d in decls {
+                if a.nodes[d].data is .Decl { name, .. } { found.push(place_of(a, file, "", a.text(name), name)) }
+            }
+        }
+        .Alias { name, .. } | .Enum { name, .. } | .Class { name: .Some(name), .. } => { let _ = t.others.insert(a.text(name)) }
+        .Interface { name, bases, members, .. } => {
+            let owner = a.text(name)
+            let own = t.by_name.remove(owner) ?? Declared {}
+            for b in a.list(bases) {
+                if a.nodes[b].data is .TName { name: base, .. } { own.bases.push(base.clone()) }
+            }
+            for m in members {
+                let key = match a.nodes[m].data {
+                    .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } => key
+                    .MIndex { key, .. } => {
+                        if is_own { found.push(place_of(a, file, owner, "", key)) }
+                        continue
+                    }
+                    _ => continue
+                }
+                if !(a.nodes[key].data is .Ident(_) | .Str(_) | .Num(_)) { continue }
+                let member = a.outer_name(key)
+                if is_own { found.push(place_of(a, file, owner, member, key)) }
+                own.members.insert(member)
+            }
+            t.by_name.insert(owner, move own)
+        }
+        _ => {}
+    }
+}
+
+priv fn place_of(a: syntax.Ast, file: u64, owner: str, name: str, at: u32) -> Written {
+    Written { owner: owner.clone(), name: name.clone(), path: a.files[file].path.clone(), line: syntax.line_col(a.files[file].text, a.nodes[at].start).0 }
+}
+
+/// Whether there is an interface `name`.
+pub fn Types.has(t: Types, name: str) -> bool { t.by_name.contains(name) }
+
+/// Whether `name` stands for any type.
+pub fn Types.is_taken(t: Types, name: str) -> bool { t.by_name.contains(name) || t.others.contains(name) }
+
+/// Whether an instance of `class` has a member that `f` takes, its own or one of a class above.
+pub fn Types.any_member(t: Types, class: str, f: (str) -> bool) -> bool {
+    let to_do: Vec<str> = [class.clone()]
+    let at: u64 = 0
+    while at < to_do.len() {
+        if t.by_name.get_view(to_do[at]) is .Some(d) {
+            for m in d.members.items_view() { if f(m) { return true } }
+            for b in d.bases { if !to_do.contains(b) { to_do.push(b.clone()) } }
+        }
+        at += 1
+    }
+    false
+}

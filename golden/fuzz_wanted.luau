@@ -41,12 +41,16 @@ local function asNever(x)
 end
 -- Neither `undefined` nor `null` is left of an `unknown` before `||`.
 local function spreadUnknown(u, x)
+	local _object = {}
 	local _condition = u
 	if not (_condition ~= 0 and _condition == _condition and _condition ~= "" and _condition) then
 		_condition = x
 	end
-	local _object = table.clone(_condition)
-	setmetatable(_object, nil)
+	if type(_condition) == "table" then
+		for _k, _v in _condition do
+			_object[_k] = _v
+		end
+	end
 	return _object
 end
 -- The function is not tested here, but the `0` would be if it decided the `if` alone.

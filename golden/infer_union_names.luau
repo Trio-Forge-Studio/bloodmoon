@@ -10,7 +10,7 @@ local function dark()
 end
 local function copy(base, change)
 	local _object = {}
-	if base then
+	if type(base) == "table" then
 		for _k, _v in base do
 			_object[_k] = _v
 		end

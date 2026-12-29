@@ -21,14 +21,14 @@ local function either(t, u, w)
 	local _object = {
 		x = 1,
 	}
-	if u then
+	if type(u) == "table" then
 		for _k, _v in u do
 			_object[_k] = _v
 		end
 	end
 	local one = _object
 	local _object_1 = {}
-	if w then
+	if type(w) == "table" then
 		for _k, _v in w do
 			_object_1[_k] = _v
 		end
@@ -37,7 +37,7 @@ local function either(t, u, w)
 	local two = _object_1
 	local _object_2 = {}
 	local _spread = (u or t)
-	if _spread then
+	if type(_spread) == "table" then
 		for _k, _v in _spread do
 			_object_2[_k] = _v
 		end
@@ -63,7 +63,7 @@ end
 local function defaults(d, p)
 	local _object = table.clone(d)
 	setmetatable(_object, nil)
-	if p ~= 0 and p == p and p ~= "" and p then
+	if type(p) == "table" then
 		for _k, _v in p do
 			_object[_k] = _v
 		end
@@ -72,12 +72,12 @@ local function defaults(d, p)
 end
 local function both(a, b)
 	local _object = {}
-	if a then
+	if type(a) == "table" then
 		for _k, _v in a do
 			_object[_k] = _v
 		end
 	end
-	if b then
+	if type(b) == "table" then
 		for _k, _v in b do
 			_object[_k] = _v
 		end

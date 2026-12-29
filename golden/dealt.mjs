@@ -1,8 +1,9 @@
 // node golden/dealt.mjs EXE [--seed N|new] [--rounds N] [--jobs N] [--only TEXT] [--whole] [PROJECT...]
 // Holds that what a file becomes, and what is said of a wrong program, does not hang on which files
-// were checked before it by the same checker. Each round deals the files of each program to two, three
-// or four groups at random and builds it with a core for each; it must come out as with one core: the
-// same files, or the same problems with the same words in the same order. The programs:
+// were checked before it by the same checker, nor on where its tree stands among those of the others.
+// Each round deals the files of each program to two, three or four groups at random, puts their trees
+// in an order of its own, and builds it with a core for each group; it must come out as with one core:
+// the same files, or the same problems with the same words in the same order. The programs:
 // - the fixtures of `golden/` as one project, and the tests of roblox-ts as one, with the cases that
 //   `conformance.mjs` cuts out of them if it has run here;
 // - what does not compile of both, and the cases of `golden/refused`: those TypeScript refuses, and
