@@ -39,6 +39,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `empty-pattern` | A pattern without names, `const {} = box.inner!`, where there is nothing | An error | Goes on | It reads nothing, so nothing stops it | `differs_empty_pattern` |
 | `short-descriptor` | The descriptor it is given | Has four fields | Has `value` | Luau's tables have no such settings | `fuzz_loops` |
 | `field-declared-again` | A field declared again in a subclass, without a value | Is `undefined` | Keeps the value of the base class | A field without a value writes nothing | `declared_again` |
+| `tagged-escapes` | An escape that means nothing in a tagged template, `` tag`\8` `` | Makes the whole text `undefined`, and the tag reads it from `raw` | Is in the text as it is written | There is no `raw`, so the text would be lost, and the list would have a hole | `templates_tagged_escapes` |
 | `fields-see-properties` | What a field sees of `constructor(private speed: number)`, where its value calls a method that reads `this.speed`, `top = this.compute()` | `undefined`: the fields are set first | The number: `this.speed` is set first. Where a class has both, what the parameters start with is worked out before the fields too. A field whose value doesn't say `this` is set first, as in JavaScript | Code may rely on it, and would find `undefined` without an error. TypeScript refuses the plain case, `top = this.speed` | `differs_fields_see_properties` |
 | `range-is-a-loop` | `$range` in a loop | - | Is a loop of numbers, never a call | It is a macro | `fuzz_loops` |
 | `type-is-userdata` | `typeIs(value, "userdata")` for a value of Roblox, such as an Instance | Has no `typeIs`. Its types say "Returns true if `typeof(value) == type`", which would be `false` | `true` | For the names that Luau itself has, the macro asks `type`, as roblox-ts does, and games may use it to ask whether something is a value of Roblox | |
@@ -91,5 +92,3 @@ The file does not load:
 | Name | What | Test |
 |---|---|---|
 | `brace-in-text` | A value in a template that begins with a table, `${new Set<number>() !== undefined}` | `miscompiled_brace_in_text` |
-
-Rare, and later: `tagged-escapes`, `\65` and `\8` in a tagged template (`templates_tagged_escapes`).

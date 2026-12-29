@@ -497,20 +497,52 @@ priv fn Printer.string(mut p: Printer, text: str, quote: u8, in_brackets: bool) 
         p.quoted(text, if quote == '\'' { "'" } else { "\"" })
         return
     }
-    if !text.contains("\n") {
+    // Between brackets Luau reads everything as it is, but for these two.
+    let unreadable = text.contains("\r") || text.contains("\0")
+    if unreadable || !text.contains("\n") {
         if !text.contains("\"") {
-            p.quoted(text, "\"")
+            p.escaped(text, "\"")
             return
         }
-        if !text.contains("'") {
-            p.quoted(text, "'")
+        if unreadable || !text.contains("'") {
+            p.escaped(text, "'")
             return
         }
     }
     let eq = bracket_equals(text)
+    // Luau leaves out a line break right after the bracket.
+    let extra = if text.starts_with("\n") { "\n" } else { "" }
     // `[[[` would open a different bracket.
     let space = if in_brackets { " " } else { "" }
-    p.out.push("$space[$eq[$text]$eq]$space")
+    p.out.push("$space[$eq[$extra$text]$eq]$space")
+}
+
+/// Writes `text` between two `quote`s, so that Luau reads it as it is.
+priv fn Printer.escaped(mut p: Printer, text: str, quote: str) {
+    p.out.push(quote)
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let by = if c == '\\' {
+            "\\\\"
+        } else if c == '\n' {
+            "\\n"
+        } else if c == '\r' {
+            "\\r"
+        } else if c == 0 {
+            // A digit may follow.
+            "\\000"
+        } else if c == '\'' && quote == "'" {
+            "\\'"
+        } else {
+            continue
+        }
+        p.out.push(text[from..i])
+        p.out.push(by)
+        from = i + 1
+    }
+    p.out.push(text[from..])
+    p.out.push(quote)
 }
 
 /// Escapes braces and line breaks. What is escaped already stays, as do the braces of `\u{...}`.
@@ -564,7 +596,20 @@ test "temporaries avoid the names around them" {
 test "strings choose their quotes" {
     assert one(string("a\"b")) == "return 'a\"b'\n"
     assert one(string("a\"b'c")) == "return [[a\"b'c]]\n"
+    assert one(string("a\nb")) == "return [[a\nb]]\n"
     assert one(prop(name("t"), "end")) == "return t[\"end\"]\n"
+}
+
+test "a string is what Luau reads" {
+    assert one(string("\na")) == "return [[\n\na]]\n"
+    assert one(string("\n")) == "return [[\n\n]]\n"
+    assert one(string("a\\n")) == "return \"a\\\\n\"\n"
+    assert one(string("a\\\"")) == "return 'a\\\\\"'\n"
+    assert one(string("a\\\"'")) == "return [[a\\\"']]\n"
+    assert one(string("a\\\n")) == "return [[a\\\n]]\n"
+    assert one(string("a\r\n")) == "return \"a\\r\\n\"\n"
+    assert one(string("a\01'")) == "return \"a\\0001'\"\n"
+    assert one(string("\r\"'")) == "return '\\r\"\\''\n"
 }
 
 test "a statement opening with a parenthesis is kept apart" {

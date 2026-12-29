@@ -73,6 +73,9 @@
   `settings: unknown`. A number or `true` there stopped the game with an error, as with roblox-ts. The same in JSX, `<frame {...value} />`.
 - `list[key]` finds the place that a text such as `"0"` names where the type of `key` hangs on a type parameter, as `keyof T` does, or is any text. It
   gave `undefined` in 0.1.0-alpha.10 alone, without an error. It is right as well in a function that has a variable called `tonumber`.
+- Texts of tagged templates and of enums arrive as they are, which they did not with roblox-ts either. A line break at the start was lost, as
+  in `` tag`\n…` `` or `A = "\n…"`. A `\` counted as an escape of Luau, so that `` tag`\\65` `` was `A`. With a carriage return, a zero or a
+  `\` at the end the Luau did not load, or Bloodmoon refused the template.
 
 #### Names
 
