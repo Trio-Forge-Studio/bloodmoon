@@ -30,15 +30,15 @@ local function bare()
 	end)
 end
 local function defaults(a, _param)
+	if a == nil then
+		a = 1
+	end
+	local b = _param.b
+	local c = _param.c
+	if c == nil then
+		c = 2
+	end
 	return TS.generator(function()
-		if a == nil then
-			a = 1
-		end
-		local b = _param.b
-		local c = _param.c
-		if c == nil then
-			c = 2
-		end
 		coroutine.yield(a + b + c)
 		return "end"
 	end)
