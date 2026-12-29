@@ -1,0 +1,95 @@
+namespace bloodmoon
+
+/// The Luau for `text`, or its problems as `path:line:col: error CODE: message` lines.
+/// `shared` holds the declarations it sees.
+pub fn compile(move shared: syntax.Ast, path: str, text: str) -> Result<str, str> {
+    match compile_all(move shared, [Source { path: path.clone(), text: text.clone() }]) {
+        .Ok(files) => .Ok(files[0].clone())
+        .Err(found) => .Err(found.clone())
+    }
+}
+
+/// The Luau for each module, in order, or the problems of all of them, one per line.
+pub fn compile_all(move shared: syntax.Ast, modules: Vec<Source>) -> Result<Vec<str>, str> {
+    match build(move shared, modules) {
+        .Ok(made) => .Ok(made.clone())
+        .Err(refusal) => .Err(report.plain(refusal.files, refusal.problems))
+    }
+}
+
+test "a file compiles end to end" {
+    assert compile(syntax.Ast.new(), "t.ts", "export const x = 1 + 2;") == Result<str, str>.Ok("-- Compiled with roblox-ts v3.0.0-dev-d850993\nlocal x = 1 + 2\nreturn {\n\tx = x,\n}\n")
+}
+
+test "modules see global names and not each other's" {
+    let first = Source { path: "a.ts", text: "const mine = shared;" }
+    let shared = syntax.parse_as(syntax.Ast.new(), "g.d.ts", "declare const shared: number; declare function print(x: unknown): void;", .Global)?
+    let made = compile_all(shared.clone(), [first.clone(), Source { path: "b.ts", text: "const mine = 'x' + shared;" }])
+    assert made is .Ok(files) && files.len() == 2 && files[1].contains("'x'")
+    let refused = compile_all(move shared, [move first, Source { path: "b.ts", text: "print(mine);" }])
+    assert refused == Result<Vec<str>, str>.Err("b.ts:1:7: error TS2304: Cannot find name 'mine'.\n")
+}
+
+test "nothing is said of a declaration file, whatever is wrong with it" {
+    let text = "//@ts-expect-error\ntype Id = number;\ndeclare const a: Lost;\ndeclare const b: string = 1;\ninterface { }\n"
+    for (path, told) in [("src/g.d.ts", false), ("src/g.ts", true)] {
+        let a = syntax.parse_as(syntax.Ast.new(), path, text, .Global)?
+        let c = check.check(a)
+        assert (report.before_lowering(a, 0, c.diags, false).len() > 0) == told
+    }
+}
+
+test "a problem is reported where it is" {
+    assert compile(syntax.Ast.new(), "t.ts", "let a = 1;\nlet b: string = a;") == Result<str, str>.Err("t.ts:2:5: error TS2322: Type 'number' is not assignable to type 'string'.\n")
+}
+
+test "type errors keep roblox-ts from saying anything else" {
+    assert compile(syntax.Ast.new(), "t.ts", "var a = 1;\nlet b: string = a;") is .Err(why) && !why.contains("var")
+    assert compile(syntax.Ast.new(), "t.ts", "var a = 1;") is .Err(why) && why.starts_with("t.ts:1:1: error roblox-ts: `var` keyword is not supported! Suggestion: ")
+}
+
+test "import attributes ask for a type the library lacks" {
+    let made = compile_all(syntax.Ast.new(), [Source { path: "a.ts", text: "export default 1;" }, Source { path: "b.ts", text: "import a from \"./a\" with { type: \"json\" };\nexport const b = a;" }])
+    assert made is .Err(why) && why.contains("TS2318: Cannot find global type 'ImportAttributes'.")
+}
+
+fn same_names(value: u64) -> str { "export interface Deep { a: $value }\nexport enum E { A = $value }\nclass Own { a = '$value'; private z = 1; }\nexport { Own as Out };\nexport default class Def { private y = 1; }" }
+
+test "types with one name are told apart by their files" {
+    let use = "import One, { type Deep, E, type Out } from './a';\nimport Two, * as B from './b';\ndeclare const x: any;\nexport const v: Deep = x as B.Deep;\nexport const w: { o: One } = x as { o: Two };\nexport const n: string = E.A;\nexport const o: Out = x as B.Out;"
+    let a = match read(syntax.Ast.new(), [Source { path: "a.ts", text: same_names(1) }, Source { path: "b.ts", text: same_names(2) }, Source { path: "c.ts", text: use }]) {
+        .Ok(tree) => move tree
+        .Err(_) => syntax.Ast.new()
+    }
+    a.files[2].links.insert("./a", 0)
+    a.files[2].links.insert("./b", 1)
+    let why = std.text.join([d.text.clone() for d in check.check(a).diags], "\n")
+    assert why.contains("Type 'import(\"b\").Deep' is not assignable to type 'import(\"a\").Deep'.")
+    assert why.contains("Type '{ o: import(\"b\").default; }' is not assignable to type '{ o: import(\"a\").default; }'.")
+    assert why.contains("Type 'import(\"a\").E' is not assignable to type 'string'.")
+    assert why.contains("Type 'import(\"b\").Out' is not assignable to type 'import(\"a\").Out'.")
+}
+
+test "`@ts-nocheck` leaves syntax errors alone" {
+    assert compile(syntax.Ast.new(), "t.ts", "// @ts-nocheck\nlet b: string = 1;\nlet a = ;") is .Err(why) && why.contains("t.ts:3:9: error TS1109: Expression expected.") && !why.contains("TS2322")
+}
+
+test "the version is that of the package, and of the roblox-ts that `tests/reference/roblox-ts` installs" {
+    provide { std.sys.Host } {
+        let own = std.sys.Fs.read_text("apps/bloodmoon/package.blood")?
+        let theirs = std.sys.Fs.read_text("tests/reference/roblox-ts/package.json")?
+        let said = asked(["build", "-p", "nowhere", "--version"]) ?? ""
+        let parts = said.trim().split(" (roblox-ts ")
+        assert own.contains("    version: \"${parts[0]}\"\n")
+        assert parts[0] == kit.VERSION
+        assert theirs.contains("\"roblox-ts\": \"${parts[1].replace(")", "")}\"")
+    }
+}
+
+test "help goes before the version, and only these words ask for them" {
+    assert asked(["-v", "-h"]) == Option<str>.Some(USAGE)
+    assert asked(["test", "--help"]) == Option<str>.Some(testing.USAGE)
+    assert asked(["tree", "--help"]) == Option<str>.Some(instances.USAGE)
+    assert (asked(["pack", "-h"]) ?? "").contains("bloodmoon pack [PROJECT] -o")
+    assert asked(["--no-version", "--version=false", "-w"]) is .None
+}
