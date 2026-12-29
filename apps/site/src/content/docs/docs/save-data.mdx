@@ -1,0 +1,91 @@
+---
+title: Save player data
+searchTitle: "Save player data in a Roblox TypeScript game"
+description: "Save what a player has in a Roblox data store from TypeScript: load it when they join, save it when they leave, and never overwrite a save."
+---
+
+Roblox keeps what players have in a [data store](https://create.roblox.com/docs/cloud-services/data-stores). Load it when a player joins, and save it when they leave:
+
+```ts title="src/server/coins.ts"
+const Players = game.GetService("Players");
+const store = game.GetService("DataStoreService").GetDataStore("Coins");
+
+/** Only the players whose coins could be read. Nobody else is saved. */
+const coins = new Map<Player, number>();
+
+/** Gives coins, or takes them with a number below 0. Returns `false` if the player has too few. */
+export function addCoins(player: Player, more: number) {
+	const now = coins.get(player);
+	if (now === undefined || now + more < 0) return false;
+	coins.set(player, now + more);
+	return true;
+}
+
+function load(player: Player) {
+	try {
+		const [saved] = store.GetAsync(`Player_${player.UserId}`);
+		// The player may have left while Roblox was reading.
+		if (player.Parent) coins.set(player, typeIs(saved, "number") ? saved : 0);
+	} catch (why) {
+		warn(`The coins of ${player.Name} could not be loaded: ${why}`);
+		player.Kick("Your coins could not be loaded. Please join again.");
+	}
+}
+
+function save(player: Player) {
+	const now = coins.get(player);
+	if (now === undefined) return;
+	try {
+		store.SetAsync(`Player_${player.UserId}`, now, [player.UserId]);
+	} catch (why) {
+		warn(`The coins of ${player.Name} could not be saved: ${why}`);
+	}
+}
+
+Players.PlayerAdded.Connect(load);
+for (const player of Players.GetPlayers()) task.spawn(load, player);
+
+Players.PlayerRemoving.Connect((player) => {
+	save(player);
+	coins.delete(player);
+});
+
+// When the server stops, Roblox waits up to 30 seconds for this.
+game.BindToClose(() => {
+	for (const [player] of coins) save(player);
+});
+```
+
+Import `addCoins` in `main.server.ts` to give coins, or to take them. The file only runs when a script imports it.
+
+## Try it in Studio
+
+1. [Publish your game](/docs/publish/) once. A place that was never published has no data stores.
+2. In Studio, open **File > Experience Settings > Security**.
+3. Turn on **Enable Studio Access to API Services**, and click **Save**.
+
+Studio then uses the same saves as the published game. When real players have saves, test in a second game instead.
+
+Without Studio, [`bloodmoon test`](/docs/integrations/tests/#test-code-that-saves) has data stores too. They are empty, and nothing reaches Roblox.
+
+## Notes
+
+- **If a save cannot be loaded, do not go on with 0.** The 0 would be saved over what the player had. This is why the player is asked to join again.
+- **Write `const [saved] = store.GetAsync(…)`, with the brackets.** `GetAsync` returns two values. Without the brackets, `saved` is a list of both, and never the number.
+  [`bloodmoon lint`](/docs/commands/lint/) finds this.
+- **Check the type of what you load.** An older version of your game may have saved something else.
+- **To save more than a number, save an object**, such as `{ coins: 5, items: ["Sword"] }`. A `Vector3`, a `Color3` or an instance cannot be saved.
+- **If a server crashes, what happened since the last save is lost.** Save every few minutes too, if that matters in your game.
+- **If players trade, or join another server quickly**, two servers can write the same save. A package such as `@rbxts/profile-store` prevents that.
+
+## Troubleshooting
+
+<div class="bm-stack">
+
+| Problem | Fix |
+|---|---|
+| `StudioAccessToApisNotAllowed`, or you are kicked in Studio | Turn on the access [as above](#try-it-in-studio) |
+| Every player starts at 0 | Look for `GetAsync` without brackets around the name |
+| A data store fails in a client script | Only the server can use them. Ask it with a [remote](/docs/remotes/) |
+
+</div>
