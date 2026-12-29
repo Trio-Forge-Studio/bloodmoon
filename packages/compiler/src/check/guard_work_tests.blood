@@ -1,0 +1,37 @@
+namespace check
+
+// How much is compared for a guard that is a guard for hundreds of types: as many pairs as there are, or a few
+// for each of them. Counted, so that a busy machine changes nothing. Each with each takes seconds.
+
+/// How many pairs of types were compared and are remembered.
+pub fn pairs_in(c: Checker) -> u64 { c.r.done.len() }
+
+/// How many pairs of types are remembered as compared after `text`, with `count` classes in `Classes` and one of
+/// them without a name there.
+fn compared(count: u64, text: str) -> u64 fails { syntax.Syntax } {
+    let all = "interface Base { kind: string; is<T extends keyof Classes>(name: T): this is Classes[T] }\n"
+    let held = ""
+    for i in 0..count {
+        all.push("interface Class$i extends Base { own$i: number; mark$i(): void }\n")
+        held.push("C$i: Class$i; ")
+    }
+    all.push("interface Classes { $held}\ninterface List<T> { keep<S extends T>(by: (item: T) => item is S): List<S>; keep(by: (item: T) => boolean): List<T> }\ndeclare const list: List<Base>;\n$text")
+    pairs_in(check(syntax.parse_file(syntax.Ast.new(), "t.ts", all)?))
+}
+
+/// Whether four times the classes take much more than four times the pairs.
+fn grows(text: str) -> bool fails { syntax.Syntax } { compared(160, text)? > 6 * compared(40, text)? + 200 }
+
+test "a function with a name that does not exist is not looked into for a guard" {
+    assert compared(80, "export function f(x: Base) { return x.is(\"Nope\"); }\n")? < 20
+}
+
+test "a guard for every class leaves nothing without comparing each with each" {
+    assert !grows("export const left = list.keep((x) => x.is(\"Nope\"));\n")?
+    assert !grows("export function f(x: Base, name: keyof Classes) { if (x.is(name)) { return 1; } return x.kind; }\nexport const kept = list.keep((x) => x.is(name));\ndeclare const name: keyof Classes;\n")?
+}
+
+test "a class that is not among them has all compared" {
+    let more = "interface Other extends Base { other: 1 }\ndeclare function is(x: unknown): x is Classes[keyof Classes];\nexport function f(x: Classes[keyof Classes] | Other) { if (is(x)) { return 1; } return x.other; }\n"
+    assert grows(more)?
+}

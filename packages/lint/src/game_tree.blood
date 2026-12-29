@@ -1,0 +1,78 @@
+namespace lint
+
+// The types of what is in the game when it starts, for the rules about it: interfaces that list the children of an instance under a
+// symbol of their own, `readonly [CHILDREN]: { Shop: Model }`. Nearly no program has them, so nothing is looked for before a rule asks.
+
+/// The global `unique symbol` that the children stand under.
+const CHILDREN: str = "CHILDREN"
+
+/// What is known of the tree of a program. It holds for one checker, as [[Docs]] does, which it is a part of.
+pub struct GameTree {
+    pub is_known: bool = false
+    /// The name of the property that has the children, as the checker calls it. Empty when no type of the program has children.
+    pub key: str = ""
+    /// The names of all children, wherever they are.
+    pub names: Set<str> = Set.new()
+}
+
+/// Whether the program has such types at all.
+pub fn GameTree.is_there(mut t: GameTree, a: syntax.Ast, c: check.Checker) -> bool {
+    if t.is_known { return t.key != "" }
+    t.is_known = true
+    let .Some(sym) = c.b.globals.look(CHILDREN, .Value) else { return false }
+    let has_some = false
+    for f in a.files {
+        let .File(stmts) = a.nodes[f.root].data else { continue }
+        for s in stmts {
+            if a.nodes[s].data is .Global(body) {
+                for inner in a.children(body) { if t.take_names(a, c, inner, sym) { has_some = true } }
+            } else if t.take_names(a, c, s, sym) {
+                has_some = true
+            }
+        }
+    }
+    if has_some && c.b.syms[sym].decls.len() > 0 { t.key = check.symbol_key(c.b.syms[sym].decls[0]) }
+    t.key != ""
+}
+
+/// Notes the children in the interface `id`. Whether there is a list of them.
+pub fn GameTree.take_names(mut t: GameTree, a: syntax.Ast, c: check.Checker, id: u32, sym: u32) -> bool {
+    let .Interface { members, .. } = a.nodes[id].data else { return false }
+    let has_some = false
+    for m in members {
+        let .MField { key, ty: .Some(ty), .. } = a.nodes[m].data else { continue }
+        let .Computed(expr) = a.nodes[key].data else { continue }
+        if c.b.of[expr] != sym { continue }
+        has_some = true
+        for child in members_in(a, ty) { if name_of_member(a, child) is .Some(name) { let _ = t.names.insert(name) } }
+    }
+    has_some
+}
+
+/// The type that lists the children of an instance of the type `ty`, when that is one of the tree.
+pub fn GameTree.children_of(t: GameTree, a: syntax.Ast, mut c: check.Checker, ty: u32) -> Option<u32> {
+    if t.key == "" { return .None }
+    let .Some(p) = c.prop(a, ty, t.key) else { return .None }
+    if c.t.is_any(p.ty) { .None } else { .Some(p.ty) }
+}
+
+/// Whether the type `ty`, or a part of it, has the member `name`, by itself or by a pattern such as `` [name: `Tile${number}`] ``.
+priv fn has_child(a: syntax.Ast, mut c: check.Checker, ty: u32, name: str) -> bool {
+    for part in c.t.parts(ty) {
+        if c.prop(a, part, name) is .Some(_) || c.indexes_of(a, part).any({ i => c.t.text_fits(name, i.key) }) { return true }
+    }
+    false
+}
+
+/// The string that the call `id` asks a child by, in `x.WaitForChild("Shop")` or `x.FindFirstChild("Shop")`: `x`, the name of the function,
+/// the place of the string and the string.
+priv fn child_asked(a: syntax.Ast, id: u32) -> Option<(u32, str, u32, str)> {
+    let .Call { callee, args, .. } = a.nodes[id].data else { return .None }
+    let .Member { object, name, .. } = a.nodes[bare(a, callee)].data else { return .None }
+    if (name != "WaitForChild" && name != "FindFirstChild") || args.len() == 0 || args.len() > 2 { return .None }
+    // With another second argument than `false`, `FindFirstChild` may look further down.
+    if name == "FindFirstChild" && args.len() == 2 && !(a.nodes[untyped(a, args[1])].data is .False) { return .None }
+    let at = untyped(a, args[0])
+    let .Str(raw) | .TplText(raw) = a.nodes[at].data else { return .None }
+    .Some((object, name.clone(), at, syntax.cooked(raw)))
+}
