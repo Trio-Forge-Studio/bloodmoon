@@ -57,6 +57,8 @@ priv struct Orders {
 
 priv struct Used {
     syms: Set<u32> = Set.new()
+    /// The values it says `typeof` of.
+    queried: Vec<u32> = []
     this: bool = false
     all: bool = false
 }
@@ -559,7 +561,7 @@ priv fn Checker.put_in_for(c: Checker, puts: Vec<Put>, param: u32) -> u32 {
 priv fn Checker.params_around(c: Checker, a: syntax.Ast, node: u32, left: Vec<Put>, right: Vec<Put>, mut o: Orders) -> Vec<u32> {
     if !o.used.contains(node) {
         let found = Used {}
-        if a.nodes[a.parent(node)].data is .MMethod { .. } | .CMethod { .. } | .MethodDef { .. } { c.uses(a, node, mut found.syms, mut found.this, mut found.all) } else { found.all = true }
+        if a.nodes[a.parent(node)].data is .MMethod { .. } | .CMethod { .. } | .MethodDef { .. } { c.signature_uses(a, node, mut found.syms, mut found.queried, mut found.this, mut found.all) } else { found.all = true }
         o.used.insert(node, move found)
     }
     let out: Vec<u32> = []
@@ -570,7 +572,7 @@ priv fn Checker.params_around(c: Checker, a: syntax.Ast, node: u32, left: Vec<Pu
                 if out.contains(p) { continue }
                 let .Some(key) = c.param_place(a, node, p) else { continue }
                 let .Param { sym, .. } = c.t.kinds[p] else { continue }
-                let named = if o.used.get_view(node) is .Some(u) { u.all || (if key.1 == std.u64.MAX { u.this } else { u.syms.contains(sym) }) } else { false }
+                let named = if o.used.get_view(node) is .Some(u) { u.all || c.queries_under(a, sym, u.queried) || (if key.1 == std.u64.MAX { u.this } else { u.syms.contains(sym) }) } else { false }
                 // `get() { return this.value }` names no parameter, and has a type for each all the same.
                 let wanted = named || c.always_depends(a, node, p)
                 if !wanted { continue }
@@ -636,19 +638,10 @@ priv fn Checker.outermost_first(c: Checker, a: syntax.Ast, node: u32, args: Vec<
     [args[i] for i in in_places(keys)]
 }
 
-/// The delayed reference that `id` is, or that turned out to be `id`.
+/// The delayed reference that `id` is.
 priv fn Checker.delayed_as(c: Checker, a: syntax.Ast, id: u32) -> Option<(u32, Vec<u32>)> {
-    if c.t.delayed.lookup(id) is .Some(held) { return .Some((held.0, c.outermost_first(a, held.0, held.1))) }
-    let .Some(held) = c.ops.came_from.lookup(id) else { return .None }
+    let .Some(held) = c.t.delayed.lookup(id) else { return .None }
     .Some((held.0, c.outermost_first(a, held.0, held.1)))
-}
-
-/// Notes that `made` is `id` with `args` for `params`: what a delayed reference turned out to be stays that.
-pub fn Checker.came_along(mut c: Checker, a: syntax.Ast, id: u32, made: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
-    let .Some(held) = c.ops.came_from.lookup(id) else { return made }
-    if made == id || c.t.delayed.contains(made) || c.ops.came_from.contains(made) { return made }
-    c.ops.came_from.insert(made, (held.0, c.subst_all(a, held.1, params, args)))
-    made
 }
 
 /// Arrays and tuples written in an alias that leads back to itself go by where they are written, before all others.

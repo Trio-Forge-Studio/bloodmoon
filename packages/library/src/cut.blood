@@ -3,7 +3,11 @@ namespace kit
 // Our own library, `bloodmoon/...`. Its Luau is inside the program, and a game gets the functions it uses
 // with those they call. That needs modules that only declare functions: `local function` at the start of a
 // line, and `end` at the start of the line that closes it. One thing more is allowed above them, the line
-// `local state = {}`, for a module that keeps something as long as the game runs.
+// `local state = {}`, for a module that keeps something as long as the game runs. Above that line stand the modules
+// that it uses itself: `local core = require(script.Parent.state)`.
+//
+// A module whose functions share more than that is given whole, to every game that uses anything of it: it fills a table
+// `core` with `function core.set(` and `core.report = `, and ends with `return core`.
 
 /// The line of a module for what it keeps.
 const STATE: str = "local state = {}"
@@ -89,23 +93,121 @@ priv fn has_word(text: str, word: str) -> bool {
     false
 }
 
+/// The table that a whole module gives, or "" when `source` is one that is cut.
+priv fn table_of(source: str) -> str {
+    for line in source.lines() {
+        if line.starts_with("return ") { return line["return ".len()..].clone() }
+    }
+    ""
+}
+
+/// The functions of the table `table`, which `source` fills.
+priv fn functions_in(source: str, table: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in source.lines() {
+        for (before, after) in [("function $table.", "("), ("$table.", " = ")] {
+            if !line.starts_with(before) { continue }
+            let rest = line[before.len()..]
+            let name = word_at(rest, 0)
+            if rest[name.len()..].starts_with(after) && !out.contains(name) { out.push(move name) }
+        }
+    }
+    out
+}
+
+/// The word that begins at `at`.
+priv fn word_at(text: str, at: u64) -> str {
+    let end = at
+    while end < text.len() && syntax.is_word_part(text.byte(end)) { end += 1 }
+    text[at..end].clone()
+}
+
 /// The functions that `module` gives.
-pub fn functions(module: str) -> Vec<str> { [f.name.clone() for f in functions_of(source_of(module))] }
+pub fn functions(module: str) -> Vec<str> { given_by(source_of(module)) }
+
+priv fn given_by(source: str) -> Vec<str> {
+    let table = table_of(source)
+    if table != "" { functions_in(source, table) } else { [f.name.clone() for f in functions_of(source)] }
+}
+
+/// A line of a module that loads another one.
+priv struct Load {
+    line: str
+    /// What it is called there.
+    name: str
+    /// The way to it, `.Parent.state`.
+    way: str
+}
+
+priv fn loads_of(source: str) -> Vec<Load> {
+    let out: Vec<Load> = []
+    for line in source.lines() {
+        if !line.starts_with("local ") || !line.ends_with(")") { continue }
+        let name = word_at(line, "local ".len())
+        let before = "local $name = require(script"
+        if line.starts_with(before) { out.push(Load { line: line.clone(), name: move name, way: line[before.len()..line.len() - 1].clone() }) }
+    }
+    out
+}
+
+/// The module that `way` leads to from `module`: `.Parent.state` from `ui/init` is `state/init`, as `script` is the folder there.
+priv fn led_to(module: str, way: str) -> str {
+    let at = [part.clone() for part in module.split("/") if part != "init"]
+    for step in way.split(".") {
+        if step == "Parent" { let _ = at.pop() ?? "" } else if step != "" { at.push(step.clone()) }
+    }
+    let path = std.text.join(at, "/")
+    if modules().contains(path) { path } else if path == "" { "init" } else { "$path/init" }
+}
+
+/// What `module` calls of other modules when a game uses `names` of it: each module with a function of it.
+pub fn needs(module: str, names: Vec<str>) -> Vec<(str, str)> {
+    let source = source_of(module)
+    let out: Vec<(str, str)> = []
+    if names.len() == 0 { return out }
+    for (way, name) in used_ways(source, names) { out.push((led_to(module, way), move name)) }
+    out
+}
+
+/// The same with the way to each module.
+priv fn used_ways(source: str, names: Vec<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let loads = loads_of(source)
+    if loads.len() == 0 { return out }
+    for line in cut(source, names).lines() {
+        let code = line[0..line.find("--") ?? line.len()]
+        for load in loads {
+            let at: u64 = 0
+            while (try code.find_from("${load.name}.", at)) is .Ok(found) {
+                at = found + load.name.len() + 1
+                if found > 0 && (syntax.is_word_part(code.byte(found - 1)) || code.byte(found - 1) == '.') { continue }
+                let one = (load.way.clone(), word_at(code, at))
+                if !out.contains(one) { out.push(move one) }
+            }
+        }
+    }
+    out
+}
 
 /// What of `names` `module` does not have, or "". Its file would lack it without a word.
 pub fn lacks(module: str, names: Vec<str>) -> str {
     let known = functions(module)
     for n in names {
-        if !known.contains(n) { return n.clone() }
+        if !known.contains(n) && !is_note(n) { return n.clone() }
     }
     ""
 }
 
 /// The Luau of `module` with the functions `asked` and those they call, without what goes above it.
+/// `asked` can also have the notes of messages.
 pub fn luau_for(module: str, asked: Vec<str>) -> str { cut(source_of(module), asked) }
 
 priv fn cut(source: str, asked: Vec<str>) -> str {
+    if table_of(source) != "" { return source.clone() }
     let all = functions_of(source)
+    for f in mut all {
+        if f.name == "messages" { f.text = messages_of(asked.filter({ x => is_note(x) })) }
+    }
     let needed: Set<str> = Set.new()
     let next = asked.clone()
     while next.len() > 0 {
@@ -121,7 +223,10 @@ priv fn cut(source: str, asked: Vec<str>) -> str {
     let parts = [f.text.clone() for f in all if needed.contains(f.name)]
     let given = ["${f.name} = ${f.name}" for f in all if asked.contains(f.name)]
     let keeps = source.lines().any({ l => l == STATE }) && parts.any({ p => has_word(p, "state") })
-    "${if keeps { "$STATE\n\n" } else { "" }}${std.text.join(parts, "\n")}\nreturn { ${std.text.join(given, ", ")} }\n"
+    // By the code alone: a comment that names a module does not load it.
+    let codes = [f.code.clone() for f in all if needed.contains(f.name)]
+    let loads = ["${l.line}\n" for l in loads_of(source) if codes.any({ p => p.contains("${l.name}.") && has_word(p, l.name) })]
+    "${std.text.join(loads, "")}${if keeps { "$STATE\n" } else { "" }}${if keeps || loads.len() > 0 { "\n" } else { "" }}${std.text.join(parts, "\n")}\nreturn { ${std.text.join(given, ", ")} }\n"
 }
 
 /// What an author imports for `module`: `maths/init` is the one of `bloodmoon/maths`, and `init` that of `bloodmoon`.
@@ -141,6 +246,7 @@ pub fn is_ours(text: str) -> bool { text.starts_with(OURS) }
 pub struct User {
     /// Its project file, from the folder that has the runtime library.
     pub config: str
+    /// The functions, and the notes of messages.
     pub names: Vec<str>
 }
 
@@ -169,6 +275,9 @@ pub fn file_of(module: str, users: Vec<User>) -> str {
     for u in sorted {
         // An older Bloodmoon may have had others.
         let names = [n.clone() for n in known if u.names.contains(n)]
+        let notes = [n.clone() for n in u.names if is_note(n)]
+        notes.sort()
+        names.append_move(move notes)
         if names.len() == 0 { continue }
         head.push("-- ${u.config}: ${std.text.join(names, ", ")}\n")
         for n in names {

@@ -1,0 +1,44 @@
+namespace project
+
+test "the list of messages is that of a full build, whatever a watch made anew" {
+    let types = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/networking/index.d.ts")? }
+    let above = provide { std.sys.Host } { std.sys.Fs.read_text("packages/library/modules/index.d.ts")? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        lay_game()?
+        write_at("node_modules/bloodmoon/package.json", "{ \"name\": \"bloodmoon\", \"version\": \"${kit.VERSION}\" }")?
+        write_at("node_modules/bloodmoon/index.d.ts", above)?
+        write_at("node_modules/bloodmoon/networking/index.d.ts", types)?
+        let held = Held { given: .Some(syntax.Ast.new()), is_kept: true, is_partial: true }
+        let args: Vec<str> = ["-p", HOME.clone()]
+        let to = "$HOME/include/bloodmoon/networking/init.luau"
+        let begin = "import { toClient, toServer } from \"bloodmoon/networking\";\nexport const"
+        let codes: Set<str> = Set.new()
+        for (path, text, names) in [
+            ("src/a.ts", "$begin one = toServer();\n", "a.one"),
+            // One more file, one more message in it, and one that is another kind.
+            ("src/deep/net.ts", "$begin two = toServer();\n", "a.one deep/net.two"),
+            ("src/deep/net.ts", "$begin two = toServer();\nexport const six = toClient();\n", "a.one deep/net.six deep/net.two"),
+            ("src/deep/net.ts", "$begin two = toClient();\nexport const six = toClient();\n", "a.one deep/net.six deep/net.two"),
+            ("src/a.ts", "export const a = 1;\n", "deep/net.six deep/net.two"),
+            ("src/a.ts", "$begin one = toServer();\n", "a.one deep/net.six deep/net.two"),
+            // The file goes.
+            ("src/deep/net.ts", "", "a.one"),
+        ] {
+            if text == "" { std.sys.Fs.remove("$HOME/$path")? } else { write_at(path, text)? }
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            assert watched_build(args, "/work", .Plain, mut held).1 == 0
+            let made = std.sys.Fs.read_text(to)?
+            let listed = [line[3..line.len() - 2].clone() for line in made.lines() if line.starts_with("\t\t\"") && line.ends_with("\",")]
+            assert std.text.join(listed, " ") == names
+            for line in made.lines() {
+                if line.starts_with("\treturn \"") && line.ends_with("\", {") { let _ = codes.insert(line.clone()) }
+            }
+            // A build that knows nothing of those before it writes the same.
+            std.sys.Fs.remove(to)?
+            let fresh = Held { given: .Some(syntax.Ast.new()), is_kept: true, is_partial: true }
+            assert watched_build(args, "/work", .Plain, mut fresh).1 == 0
+            assert std.sys.Fs.read_text(to)? == made
+        }
+        assert codes.len() == 5
+    }
+}

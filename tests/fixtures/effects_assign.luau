@@ -459,12 +459,13 @@ local function wrapped()
 	if _exp_4.o == nil then
 		_exp_4.o = 1
 	end
-	local _original_2 = objOf().x
-	objOf().x += 1
-	local a = _original_2
 	local _exp_5 = objOf()
-	local _result = _exp_5.x + 1
-	_exp_5.x = _result
+	local _original_2 = _exp_5.x
+	_exp_5.x += 1
+	local a = _original_2
+	local _exp_6 = objOf()
+	local _result = _exp_6.x + 1
+	_exp_6.x = _result
 	local c = { _result }
 	return { a, c }
 end

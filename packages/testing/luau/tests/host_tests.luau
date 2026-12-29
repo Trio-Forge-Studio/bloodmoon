@@ -547,7 +547,7 @@ tests["each spec runs as its own side"] = function()
 		help.same(done[name].tests[1].output[1].text, sides)
 	end
 	help.same(#done.both.tests[1].failures + #done.server.tests[1].failures, 0)
-	local why = "Data stores can only be accessed by game servers.\nThis spec runs as a player, as "
+	local why = "DataStore can't be accessed from client\nThis spec runs as a player, as "
 	help.same(
 		done.client.tests[1].failures[1].message,
 		why .. "its file ends up in StarterPlayer. If it tests both sides, write `// @test-side both` in its first line."
@@ -556,6 +556,51 @@ tests["each spec runs as its own side"] = function()
 		done.asked.tests[1].failures[1].message,
 		why .. "`// @test-side client` in its first lines asks. For a test of both sides, write `both` there."
 	)
+end
+
+tests["a spec gets players, who leave after each test"] = function()
+	local files = table.clone(JEST)
+	files["include/bloodmoon/testing.luau"] = "error('the file of the game was loaded')"
+	files["out/a.spec.luau"] = TOP
+		.. [[
+local testing = require(game.ReplicatedStorage.include.bloodmoon.testing)
+local Players = game:GetService("Players")
+local function names()
+	local list = {}
+	for _, player in Players:GetPlayers() do
+		table.insert(list, player.Name)
+	end
+	return table.concat(list, " ")
+end
+jest.beforeAll(function()
+	testing.addPlayer("Stays")
+end)
+jest.it("lets one join", function()
+	testing.addPlayer("Anna")
+	print(names())
+end)
+jest.it("begins without them", function()
+	print(names())
+	testing.asPlayer(Players.Stays, function()
+		jest.expect(Players.LocalPlayer.Name).toBe("Somebody")
+	end)
+end)
+jest.it("hears of what goes wrong when they leave", function()
+	Players.PlayerRemoving:Connect(function()
+		task.wait(0.1)
+		error("not saved", 0)
+	end)
+	testing.addPlayer("Bob")
+end)
+return nil]]
+	local done = run(files, { "out/a.spec.luau" }).a
+	help.same(message(done), "none")
+	help.same(done.tests[1].output[1].text, "Stays Anna")
+	help.same(#done.tests[1].failures, 0)
+	help.same(done.tests[2].output[1].text, "Stays")
+	assert(string.find(done.tests[2].failures[1].message, "Somebody", 1, true), done.tests[2].failures[1].message)
+	assert(string.find(done.tests[2].failures[1].trace, "a.spec:%d+"), done.tests[2].failures[1].trace)
+	help.same(done.tests[3].failures[1].message, "not saved")
 end
 
 return tests

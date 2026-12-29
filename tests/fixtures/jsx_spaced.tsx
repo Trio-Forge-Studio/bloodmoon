@@ -1,5 +1,5 @@
-// What stands between the parts of a tag. A text is one of JSX, without escapes, only right after the `=`. For the errors
-// of TypeScript 7.1 it is that after a space too, so a quote with a `\` before it ends it.
+// What stands between the parts of a tag. A text is one of JSX, without escapes, also behind a space, but not behind a comment.
+// roblox-ts follows escapes behind a space too, as TypeScript before 7.1 does.
 
 declare namespace React {
 	function createElement(tag: string, props: unknown, ...children: Array<unknown>): string;

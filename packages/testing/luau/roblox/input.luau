@@ -68,7 +68,12 @@ return function(parts: any)
 		},
 	})
 	-- Nobody types, so no box has the focus. `CaptureFocus` is absent.
-	instances.define("TextBox", { methods = { IsFocused = always(false), ReleaseFocus = function() end } })
+	-- The cursor is at -1 while nobody edits the box, also when a place was set.
+	instances.define("TextBox", {
+		methods = { IsFocused = always(false), ReleaseFocus = function() end },
+		get = { CursorPosition = always(-1), SelectionStart = always(-1) },
+		set = { CursorPosition = function() end, SelectionStart = function() end },
+	})
 	instances.define("Camera", { get = { ViewportSize = always(WINDOW) } })
 	-- An input a test makes: nothing yet.
 	instances.define("InputObject", {

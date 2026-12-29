@@ -21,7 +21,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { random } from "./gen.mjs";
 import { reasons } from "../scripts/ours.mjs";
-import { writesHidden } from "./forms_hidden.mjs";
+import { stepsHidden, writesHidden } from "./forms_hidden.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	only: { type: "string" },
@@ -119,6 +119,7 @@ const isLater = (c, x, y) => {
 const OWN = [
 	["what `pairs` gives is gone over with a `for`", "spread_pairs.ts", (c, x, y) => x.code !== y.code && gathers(x.code ?? "") > gathers(y.code ?? "") && /^\s*for _\w+, _\w+ in /m.test(y.code ?? "")],
 	["a `continue` in a `switch` goes on with the loop", "switch_continue.ts", c => /^exits: (continue|return, break and continue); in (?=[^;]*\bcase\b)[^,;]+, in [^,;]+, in (labelled )?(while|for|for of)( \[|$)/.test(c.name)],
+	["a search in a list begins where JavaScript does", "search_from.ts", c => /^orders: .*\bys\.indexOf\(/.test(c.name)],
 	["equal entries of a sorted list keep their order", "sort_stable.ts", (c, x, y) => x.code !== y.code && y.code?.includes("TS.sort(") && unsorted(x.code ?? "") === unsorted(y.code)],
 	["what may be no object is spread only when it is one", "spread_no_table.tsx", (c, x, y) => x.code !== y.code && /^\s*if type\(\w+\) == "table" then$/m.test(y.code ?? "") && untested(x.code ?? "") === untested(y.code)],
 	["a `continue` in a `do` makes the test, with all that the test does", "do_continue.ts", c => /^exits: (continue( in an if)?|(return, )?break and continue); in ((?!(labelled )?(while|for|for of|do)\b)[^,;]+, in )*do with a step\b/.test(c.name)],
@@ -130,15 +131,21 @@ const OWN = [
 	["`yield*` goes over a list", "yield_star.ts", c => /^functions: .*; yield \*/.test(c.name)],
 	["`[Symbol.iterator]` is a string as a key", "differs_symbol_iterator.ts", c => /^classes: .*; a generator by a symbol\b/.test(c.name)],
 	["the clauses of a `switch` see what the others declare", "switch_scope.ts", c => /^(functions|classes): statement, in a case and used in another\b/.test(c.name)],
+	["`++` and `--` work out a target in parentheses once", "miscompiled_target_twice.ts", c => stepsHidden(c.text) && /^\s*(?!\s|\w+(\.\w+|\[(\w+|"[^"]*")\])? [-+]= 1$).+ [-+]= 1$/m.test(c.theirs)],
 	["a method that a static field or block calls through `super` gets the class", "static_super.ts", c => /^classes: .*; base: super (in a static block|static in a field)\b/.test(c.name)],
 	["the defaults and patterns of a generator run at the call", "generator_defaults.ts", (c, x, y) => x.code !== y.code && /\bgenerator; /.test(c.name) && /TS\.generator\(function\(\)\n\s*(if|local) /.test(x.code ?? "")],
 	["a `try` is a `pcall`, and what comes after it stands as it is", "try_leaves.ts", (c, x) => x.code !== undefined && x.code.includes("TS.try(")],
 	["a function is there from the start of its list", "functions_above.ts", c => /^functions: statement, (used before|exported (by a namespace )?and used before|default and used|in a function)[;,]/.test(c.name)],
+	["the left side of `in` runs before the right one", "effects_in.ts", (c, x, y) => keptKey.test(y.code ?? "") && flat(inPlace(y.code)) === flat(x.code ?? "")],
 ];
 /** Without the numbers that keep names of the compiler apart: `_exp_1` is `_exp`, and `_2` is `_`. */
 const unnumbered = luau => luau?.replace(/\b(_[a-zA-Z]\w*?)_\d+\b/g, "$1").replace(/\b_\d+\b/g, "_");
 /** With Luau's own sort, and without the import of the runtime library. */
 const unsorted = luau => luau.replaceAll("TS.sort(", "table.sort(").replace(/^local TS = .*\n/m, "");
+/** What calls something on the left of `in` and is kept for that: `local _key = f()`, then `q[_key] ~= nil`. */
+const keptKey = /^\s*local (_key\w*) = (.*\w\(.*)\n(?=.*\[\1\] ~= nil)/m;
+/** With that key where stock has it. */
+const inPlace = luau => luau.replace(new RegExp(`${keptKey.source}(.*\\[)\\1(?=\\] ~= nil)`, "m"), (_, name, value, before) => before + value);
 /** Without what the loops that copy fields ask before. */
 const untested = luau => luau.replace(/^(\s*)if .* then(?=\n\s*for _k)/gm, "$1if");
 for (const [, fixture] of OWN) if (!reasons().has(fixture)) throw new Error(`\`OWN\` names ${fixture}, which tests/fixtures/ours.txt does not list`);

@@ -83,9 +83,8 @@ pub fn Settings.options_for(mut s: Settings, path: str) -> Options needs { std.s
         if s.config != "" { found = .Some(s.load(s.config.clone())?) } else { found = s.nearest(rojo.above(path))? }
         if found is .Some(at) { s.files[at].add_to(path, mut given) }
     }
-    let options = s.normalized(given)?
-    options.plain_ts = path.ends_with(".ts")
-    options
+    let options = s.normalized(given, is_json_file(path))?
+    options.for_file(path)
 }
 
 /// The config file that counts for the files of a folder: a `bloodmoon.json` with a section `format`,
@@ -434,7 +433,7 @@ const OPTION_NAMES: [str; 30] = [
 ]
 
 /// The options that count, from what files gave. A wrong value is an error, with Prettier's text.
-priv fn Settings.normalized(mut s: Settings, given: Vec<GivenOption>) -> Options fails { BadSettings } {
+priv fn Settings.normalized(mut s: Settings, given: Vec<GivenOption>, is_json: bool) -> Options fails { BadSettings } {
     let out = Options {}
     for g in given {
         let .Some(kind) = option_kind(g.name) else {
@@ -448,7 +447,7 @@ priv fn Settings.normalized(mut s: Settings, given: Vec<GivenOption>) -> Options
             .Any => ""
         }
         if expected != "" { fail BadSettings { text: "${g.from}: error: Invalid ${g.name} value. Expected $expected, but received ${g.value.show()}." } }
-        s.apply(g, mut out)?
+        s.apply(g, is_json, mut out)?
     }
     out
 }
@@ -495,7 +494,7 @@ priv fn letters_apart(a: str, b: str) -> u64 {
 }
 
 /// Sets an option that has a value it can have.
-priv fn Settings.apply(mut s: Settings, g: GivenOption, mut out: Options) fails { BadSettings } {
+priv fn Settings.apply(mut s: Settings, g: GivenOption, is_json: bool, mut out: Options) fails { BadSettings } {
     let yes = g.value is .Bool(true)
     let text = if g.value is .Text(t) { t.clone() } else { "" }
     let number = if g.value is .Number(n) { n } else { 0.0 }
@@ -532,11 +531,21 @@ priv fn Settings.apply(mut s: Settings, g: GivenOption, mut out: Options) fails 
             let is_default = if g.name == "rangeStart" { number == 0.0 } else if g.name == "rangeEnd" { number == INFINITY } else { number == 0.0 - 1.0 }
             if !is_default { fail BadSettings { text: "${g.from}: error: Bloodmoon does not support the option ${g.name}" } }
         }
-        "parser" => if text != "typescript" { fail BadSettings { text: "${g.from}: error: Bloodmoon formats TypeScript with the parser \"typescript\" only, not with ${g.value.show()}" } }
+        "parser" => if is_json {
+            // `typescript` was given for the other files. An error here would keep them from being formatted.
+            match text {
+                "json" => { out.language = .Json }
+                "jsonc" => { out.language = .Jsonc }
+                "json5" => { out.language = .Json5 }
+                "json-stringify" => { out.language = .JsonStringify }
+                "typescript" => {}
+                _ => s.warn("${g.from}: warning: Bloodmoon has no parser ${g.value.show()} for JSON, and does not use this option")
+            }
+        } else if text != "typescript" { fail BadSettings { text: "${g.from}: error: Bloodmoon formats TypeScript with the parser \"typescript\" only, not with ${g.value.show()}" } }
         "plugins" => {
             let is_empty = false
             if g.value is .List(items) { is_empty = items.len() == 0 }
-            if !is_empty { fail BadSettings { text: "${g.from}: error: Bloodmoon does not support plugins of Prettier" } }
+            if !is_empty && is_json { s.warn("${g.from}: warning: Bloodmoon does not support plugins of Prettier, and formats JSON without them") } else if !is_empty { fail BadSettings { text: "${g.from}: error: Bloodmoon does not support plugins of Prettier" } }
         }
         _ => {}
     }

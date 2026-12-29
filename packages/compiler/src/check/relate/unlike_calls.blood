@@ -1,0 +1,131 @@
+namespace check
+
+// A method behind a type that has a function there, or a function behind one that has a method. TypeScript takes both, but Luau calls a
+// method with its object before the arguments, and what is called goes by the type: `{ Destroy: () => void }` calls the `Destroy` of a
+// class without its object. `lower/unlike_calls.blood` refuses a value that is given so, where the program shows both sides.
+
+/// A member as it is and as it is asked for, by where they are declared.
+@derive(Copy, Eq)
+pub struct Unlike {
+    pub have: u32
+    pub want: u32
+}
+
+pub struct UnlikeCalls {
+    /// Whether a comparison came past such a member. In nearly every program none does, and then nothing more is asked.
+    pub is_met: bool = false
+    /// Set while a comparison takes such a member for one that does not fit.
+    priv is_strict: bool = false
+    priv found: Vec<Unlike> = []
+    /// What is asked already, by the two types.
+    priv known: Map<(u32, u32), Option<Unlike>> = Map.new()
+}
+
+/// Whether a comparison that asks for no such members has to stop at this one, which fits otherwise.
+pub fn Checker.meets_unlike(mut c: Checker, a: syntax.Ast, have: Prop, want: Prop) -> bool {
+    // Nearly all are told by this.
+    if have.decl == want.decl || is_method_node(a, have.decl) == is_method_node(a, want.decl) { return false }
+    if c.unlike.is_met && !c.unlike.is_strict { return false }
+    c.note_unlike(a, have, want.decl, want.ty)
+}
+
+/// The same for the member `have` where an index signature asks for `ty`: `{ [name: string]: (n: number) => void }`.
+pub fn Checker.meets_unlike_by_index(mut c: Checker, a: syntax.Ast, have: Prop, ty: u32) -> bool {
+    if !is_method_node(a, have.decl) || (c.unlike.is_met && !c.unlike.is_strict) { return false }
+    let sigs = c.calls_of(a, c.non_null(ty))
+    sigs.len() > 0 && c.note_unlike(a, have, c.t.sigs[sigs[0]].node, ty)
+}
+
+priv fn Checker.note_unlike(mut c: Checker, a: syntax.Ast, have: Prop, want: u32, ty: u32) -> bool {
+    if !c.is_unlike_call(a, have, want, ty) { return false }
+    c.unlike.is_met = true
+    c.given.are_asked = true
+    if c.unlike.is_strict { c.unlike.found.push(Unlike { have: have.decl, want }) }
+    c.unlike.is_strict
+}
+
+/// Compares the members of a union that is given, while no such member may be met: one that fits is enough, since nothing says that the
+/// value is one of the others. `.None` in every other comparison.
+pub fn Checker.some_alike(mut c: Checker, a: syntax.Ast, rel: Rel, sources: Vec<u32>, y: u32, state: u8) -> Option<u8> {
+    if !c.unlike.is_strict { return .None }
+    let there = [x for x in sources if !c.is_nullish(x)]
+    let best = NO
+    for x in if there.len() == 0 { sources.clone() } else { there } { best = std.num.max(best, c.relate(a, rel, x, y, BOTH_SIDES, state)) }
+    .Some(best)
+}
+
+/// The member for which a value of type `from` can't be given where `to` is asked for, although it fits. Of several, the first declared.
+pub fn Checker.unlike_in(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Option<Unlike> {
+    if !c.unlike.is_met || from == to { return .None }
+    if c.unlike.known.lookup((from, to)) is .Some(known) { return known }
+    let out: Option<Unlike> = .None
+    if c.assignable(a, from, to) && !c.fits_strictly(a, from, to) {
+        for one in c.unlike.found {
+            if out is .None || (out is .Some(first) && (one.have, one.want) < (first.have, first.want)) { out = .Some(one) }
+        }
+    }
+    c.unlike.found = []
+    c.unlike.known.insert((from, to), out)
+    out
+}
+
+/// Whether the member `have` is a method and `ty`, which `want` asks for, a function, or the other way round, and the program shows that
+/// the call goes wrong: both are written in it, and what is called has a parameter or says `this`.
+priv fn Checker.is_unlike_call(mut c: Checker, a: syntax.Ast, have: Prop, want: u32, ty: u32) -> bool {
+    // Who calls by a type from a package is not to be seen, and may well do it with the object.
+    if is_declared_only(a, have.decl) || is_declared_only(a, want) { return false }
+    let .Some(func) = shown_function(a, have.decl) else { return false }
+    let .Func { params, .. } = a.nodes[func].data else { return false }
+    let takes = params.any({ p => !is_this_param(a, p) })
+    let .Some(mine) = c.one_way_called(a, c.non_null(have.ty)) else { return false }
+    let .Some(asked) = c.one_way_called(a, c.non_null(ty)) else { return false }
+    if mine.0 == asked.0 { return false }
+    // A function without parameters does not mind the object, nor does a method that never asks for it and is given nothing else.
+    if mine.0 { (takes && asked.1) || says_this(a, func) } else { takes }
+}
+
+/// Whether what is called by `ty` is a method, and whether it is given anything. `.None` where that is not to be told: `ty` is no
+/// function, may be several, or has signatures of both kinds.
+priv fn Checker.one_way_called(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<(bool, bool)> {
+    if !(c.t.kinds[ty] is .Object(_) | .Ref { .. }) { return .None }
+    let sigs = c.calls_of(a, ty)
+    if sigs.len() == 0 { return .None }
+    let is_method = c.t.sigs[sigs[0]].is_method
+    let takes = false
+    for s in sigs {
+        if c.t.sigs[s].is_method != is_method { return .None }
+        takes = takes || c.t.sigs[s].params.len() > 0
+    }
+    .Some((is_method, takes))
+}
+
+pub fn is_method_node(a: syntax.Ast, decl: u32) -> bool { a.nodes[decl].data is .CMethod { .. } | .MethodDef { .. } | .MMethod { .. } }
+
+/// Whether `node` stands in a file that only declares.
+pub fn is_declared_only(a: syntax.Ast, node: u32) -> bool { a.files[a.file_of(node)].path.ends_with(".d.ts") }
+
+/// The function that the member `decl` is, when it is written there with its body.
+pub fn shown_function(a: syntax.Ast, decl: u32) -> Option<u32> {
+    let at = match a.nodes[decl].data {
+        .CMethod { func, .. } | .MethodDef { func, .. } => func
+        .Prop { value, .. } => a.skip_down(value)
+        .CField { init: .Some(value), .. } => a.skip_down(value)
+        _ => { return .None }
+    }
+    if a.nodes[at].data is .Func { body: .Some(_), .. } { .Some(at) } else { .None }
+}
+
+pub fn is_this_param(a: syntax.Ast, param: u32) -> bool { a.nodes[param].data is .Param { name, .. } && a.nodes[name].data is .This }
+
+/// Whether the `this` of the function `func` is asked for in it. A class or a `function` in it has its own.
+pub fn says_this(a: syntax.Ast, func: u32) -> bool { a.children(func).any({ k => asks_this(a, k) }) }
+
+priv fn asks_this(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .This | .Super => { return !(a.nodes[a.parent(id)].data is .Param { .. }) }
+        .Class { .. } => { return false }
+        .Func { kind, .. } if kind != syntax.FuncKind.Arrow => { return false }
+        _ => {}
+    }
+    a.children(id).any({ k => asks_this(a, k) })
+}

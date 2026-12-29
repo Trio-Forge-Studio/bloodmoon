@@ -429,6 +429,10 @@ pub struct SourceFile {
     pub broken: bool = false
     /// How many of its problems, the first ones, are syntax errors.
     pub syntax_errors: u64 = 0
+    /// Whether `import()` was read in it, as a call or in a type, and whether a call of `$getModuleTree`. What the
+    /// parser gave up counts too, so either may be true of a file that has none.
+    pub asks_inside: bool = false
+    pub asks_tree: bool = false
     /// The modules it asks for, when it was added without its tree; see [[leave_file]].
     pub left: Option<Vec<str>> = .None
     /// It has no tree because no other file sees anything of it, whatever is built.
@@ -807,9 +811,32 @@ pub fn Ast.add_children(a: Ast, id: u32, mut out: Vec<u32>) {
 pub fn Ast.link(mut a: Ast, first: u32, root: u32) {
     let kids: Vec<u32> = []
     for id in first..root + 1 {
-        kids.clear()
-        a.add_children(id, mut kids)
+        match a.kids(id) {
+            .None => continue
+            .One(x) => {
+                a.nodes[x].parent = id
+                continue
+            }
+            .Two(x, y) => {
+                a.nodes[x].parent = id
+                a.nodes[y].parent = id
+                continue
+            }
+            .Three(x, y, z) => {
+                a.nodes[x].parent = id
+                a.nodes[y].parent = id
+                a.nodes[z].parent = id
+                continue
+            }
+            .List(items) => add_all(mut kids, items)
+            .Led(x, items) => {
+                kids.push(x)
+                add_all(mut kids, items)
+            }
+            .Listed => a.add_children(id, mut kids)
+        }
         for c in kids { a.nodes[c].parent = id }
+        kids.clear()
     }
     a.nodes[root].parent = root
     if first == 0 { a.cut_first(root) }
