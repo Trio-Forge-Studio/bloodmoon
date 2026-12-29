@@ -1,0 +1,33 @@
+namespace check
+
+/// What is wrong with `text` where a statement may make `most` types.
+priv fn said_of(text: str, most: u64) -> str fails { syntax.Syntax } {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", text)?
+    let c = start(a)
+    c.limit.most = most
+    c.check_file(a, 0)
+    c.complete(a, [0])
+    std.text.join(["${syntax.line_col(text, a.nodes[d.node].start).0}: ${d.code}${if d.is_final { " for good" } else { "" }}" for d in c.diags], ", ")
+}
+
+// The third line makes a tuple for each pair of 10 and 10 digits, and one for each of 100 and 10.
+const PAIRED: str = r#"
+type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+type Pair<A, B> = A extends A ? B extends B ? [A, B] : never : never;
+const pairs = 0 as unknown as Pair<Pair<Digit, Digit>, Digit>;
+const before: string = 1;
+"#
+
+test "a statement that makes more types than one may is an error for good, the only one from there on" {
+    assert said_of("const first: string = 1;$PAIRED", 500)? == "1: 2322, 4: 2589 for good"
+}
+
+test "a statement that makes many types is right" {
+    assert said_of("const first: string = 1;$PAIRED", MOST_TYPES)? == "1: 2322, 5: 2322"
+}
+
+test "what one statement makes is not held against the next one" {
+    let text = "type Tag<A> = [A, A];\n"
+    for i in 0..50 { text.push("const a$i = 0 as unknown as [Tag<$i>, Tag<\"$i\">];\n") }
+    assert said_of(text, 100)? == ""
+}

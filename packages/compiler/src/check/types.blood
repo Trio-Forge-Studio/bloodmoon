@@ -476,6 +476,12 @@ priv fn Types.add(mut t: Types, move kind: Kind) -> u32 {
     (t.kinds.len() - 1).to_u32()
 }
 
+/// Counts what costs memory as `count` types would, though it makes none.
+pub fn Types.spend(mut t: Types, count: u64) {
+    if t.kinds.len() + count >= t.end { t.is_full = true }
+    t.end = if t.end > count { t.end - count } else { 0 }
+}
+
 pub fn Types.intern(mut t: Types, move key: str, move kind: Kind) -> u32 {
     if t.interned.lookup(key) is .Some(id) { return id }
     let id = t.add(move kind)
@@ -569,6 +575,10 @@ pub fn Types.inner_param(mut t: Types, own: u32, sym: u32, name: str, bound: Opt
     t.with_outer(own, made)
 }
 
+/// What another turn of a search counts for: all that the types hold is looked through again, and that is remembered. No search needs
+/// more than a few.
+const TURN_COST: u64 = 1000
+
 /// The type parameter `sym` as one that neither `args` nor the signature `sig` has.
 pub fn Types.free_param(mut t: Types, sym: u32, name: str, bound: Option<u32>, args: Vec<u32>, sig: u32) -> u32 {
     let limit = if bound is .Some(b) { "$b" } else { "-" }
@@ -582,6 +592,8 @@ pub fn Types.free_param(mut t: Types, sym: u32, name: str, bound: Option<u32>, a
         let asked: Vec<u32> = [found, SURELY, AS_READ]
         if !t.sig_mentions(sig, asked) && !args.any({ x => t.mentions(x, asked) }) { return found }
         turn += 1
+        t.spend(TURN_COST)
+        if t.is_full { return found }
     }
 }
 
