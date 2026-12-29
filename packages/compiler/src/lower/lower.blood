@@ -167,15 +167,19 @@ pub fn Lower.file(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Do
 }
 
 pub fn Lower.tree(mut l: Lower, a: syntax.Ast, at: u64, move place: Place) -> Tree {
-    let used = usage(l.c.b, a, at)
+    let used = usage(l.c.b, a, at, place.has_own_elements(a, at))
     l.turn_to(move place, move used)
     let root = a.files[at].root
+    l.c.site = root
+    let known = l.c.r.gave_up.len()
     l.find_slots(a, at)
     l.find_kit_names(a, at)
     let all = l.find_imported_lets(a, at)
     let body = l.statements(a, root, all)
     l.exports(a, at, mut body)
     l.check_given(a, at)
+    // A comparison that was given up says that the types do not fit, which may be wrong, and so may the Luau.
+    for d in l.c.r.gave_up[known..] { l.diags.push(d.clone()) }
     if l.uses_runtime && l.place.no_runtime != "" { l.refuse(root, l.place.no_runtime.clone()) }
     // Directives such as `--!strict` only count at the very top.
     let out: Vec<luau.Stmt> = []
@@ -1051,12 +1055,9 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
 pub fn Lower.default(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: luau.Expr, init: u32) {
     let body: Vec<luau.Stmt> = []
     let value = l.expr(a, mut body, init)
-    if a.nodes[init].data is .Ident(text) && a.nodes[a.parent(init)].data is .ShortInit { name, .. } {
-        // roblox-ts looks up the `b` of `{ a = b }` as if it were the `a`, which leaves it as it is
-        // written, unless `a` is exported.
-        let place = l.expr(a, mut body, name)
-        if !place.is_id() { value = move place } else if !value.is_id() { value = luau.name(text) }
-    }
+    // roblox-ts takes the `b` of `({ a = b } = …)` for the `a`, and loses it when one of the two is exported and changes. Its
+    // `undefined` is a global that is not there, which is as good as `nil`.
+    if value is .Nil && a.nodes[init].data is .Ident(text) && a.nodes[a.parent(init)].data is .ShortInit { .. } { value = luau.name(text) }
     body.push(.Assign { target: id.clone(), op: "=", value: move value })
     out.push(.If { cond: luau.binary(id.clone(), "==", .Nil), yes: move body, no: [], chained: false })
 }

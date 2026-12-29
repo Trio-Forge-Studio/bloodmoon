@@ -1,6 +1,10 @@
 // What comes straight from `bloodmoon`. Only what says `export` is there for a game.
 export {};
 
+// held: typed programs are being built. `release/npm/pack.mjs` leaves out what stands between such marks.
+export * from "./framework";
+// end held
+
 // What the types below say to the compiler. No value has it, and to TypeScript two of them are the same: so a
 // `u8` goes where a `number` is asked for, and a `number` where a `u8` is, without a cast.
 declare const kind: unique symbol;

@@ -1,0 +1,68 @@
+namespace lower
+
+// What an element of `bloodmoon/ui` follows. A property that may have read something alive is written by a function, which runs at once
+// and again when what it read has changed:
+//
+//     local _text
+//     _jsx_runtime.follow(function()
+//         local _value = `{save.coins} coins`
+//         if _value ~= _text then
+//             textlabel.Text = _value
+//             _text = _value
+//         end
+//     end)
+
+/// `follow` or `part` of the library, for the element at `id`.
+priv fn Lower.element_helper(mut l: Lower, a: syntax.Ast, id: u32, name: str) -> luau.Expr {
+    let file = a.file_of(id)
+    let .Some(at) = a.files[file].links.lookup(a.files[file].jsx_module) else { return .None }
+    let .Some(module) = l.place.kit.lookup(a.files[at].path) else { return .None }
+    l.kit_function(a, id, module, name)
+}
+
+/// Whether `value`, what an attribute is given, has to be followed. One that waits is an error.
+pub fn Lower.is_followed(mut l: Lower, a: syntax.Ast, value: u32) -> bool {
+    if l.is_settled(a, given_in(a, value)) { return false }
+    if waits_in(a, value) is .Some(at) { l.report(at, "What an element shows cannot wait: it is worked out again when a value that it reads has changed. Wait for it before the element") }
+    true
+}
+
+/// Keeps the property `name` of `made` at what `value` gives. While that is `undefined`, it is as it was before.
+pub fn Lower.follow_property(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, name: str, value: u32) {
+    let body: Vec<luau.Stmt> = []
+    let held = l.element_value(a, mut body, value)
+    let now = l.keep(mut body, move held, "value")
+    if l.maybe(l.type_of(a, given_in(a, value)), .Undefined) {
+        let start = l.keep(mut out, luau.prop(made.clone(), name), "start")
+        body.push(.If { cond: luau.binary(now.clone(), "==", .Nil), yes: [.Assign { target: now.clone(), op: "=", value: move start }], no: [], chained: false })
+    }
+    let last = l.temp(std.text.lower(name))
+    out.push(.Local { names: [last.clone()], values: [] })
+    body.push(.If { cond: luau.binary(now.clone(), "~=", last.clone()), yes: [
+        .Assign { target: luau.prop(made.clone(), name), op: "=", value: now.clone() },
+        .Assign { target: last.clone(), op: "=", value: now.clone() },
+    ], no: [], chained: false })
+    out.push(.Call(luau.call(l.element_helper(a, value, "follow"), [.Func { params: [], varargs: false, body: move body }])))
+}
+
+/// The same for a word such as `corner`: the instance that it stands for is made again.
+pub fn Lower.follow_word(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, made: luau.Expr, name: str, value: u32) {
+    let body: Vec<luau.Stmt> = []
+    l.elements.gives_part = true
+    l.element_word(a, mut body, made, name, value)
+    l.elements.gives_part = false
+    out.push(.Call(luau.call(l.element_helper(a, value, "part"), [.Func { params: [], varargs: false, body: move body }])))
+}
+
+/// The first `await` or `yield` in `id`, but for those of functions in it.
+priv fn waits_in(a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .Func { .. } => { return .None }
+        .Yield { .. } | .Unary { op: .Await, .. } => { return .Some(id) }
+        _ => {}
+    }
+    for kid in a.children(id) {
+        if waits_in(a, kid) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
