@@ -297,13 +297,32 @@ tests["nobody touches the mouse until the test says so"] = function()
 	box:ReleaseFocus()
 	help.same(box:IsFocused(), false)
 	help.raises(function() box:CaptureFocus() end, "TextBox:CaptureFocus does not exist in bloodmoon test")
-	local moved = 0
-	box:GetPropertyChangedSignal("CursorPosition"):Connect(function() moved += 1 end)
-	box.CursorPosition = 3
-	box.SelectionStart = 1
-	same(box.CursorPosition, -1)
+end
+
+tests["the cursor of a box stays where it was set, without the focus"] = function()
+	local w = world()
+	local box, seen = w.env.Instance.new("TextBox"), {}
+	same(box.CursorPosition, 1)
 	same(box.SelectionStart, -1)
-	same(moved, 0)
+	box.Text = "héllo"
+	box.Changed:Connect(function(name) table.insert(seen, name) end)
+	-- The third byte is in the middle of a letter.
+	box.CursorPosition, box.SelectionStart = 3, 1
+	same(box.CursorPosition, 2)
+	same(box.SelectionStart, 1)
+	list(seen, "CursorPosition SelectionStart")
+	for _, pair in { { 4, 4 }, { 100, 7 }, { 0, 1 }, { -1, -1 }, { 7, 7 } } do
+		box.CursorPosition = pair[1]
+		same(box.CursorPosition, pair[2])
+	end
+	table.clear(seen)
+	box.Text = "hi"
+	same(box.CursorPosition, 3)
+	same(box.SelectionStart, 1)
+	box.Text = "a longer one"
+	box.Text = "a longer one"
+	same(box.CursorPosition, 3)
+	list(seen, "CursorPosition Text Text")
 end
 
 tests["a property goes back to its default"] = function()

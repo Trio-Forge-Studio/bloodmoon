@@ -13,6 +13,21 @@ local function always(value: any)
 	end
 end
 
+-- Where the letter with this byte begins.
+local function letter_at(text: string, place: number): number
+	while place > 1 and bit32.band(string.byte(text, place) or 0, 0xC0) == 0x80 do
+		place -= 1
+	end
+	return place
+end
+
+-- A cursor or the start of a selection: -1 for none, or from 1 to behind the last byte.
+local function fitted(text: string, wanted: number): number
+	return if wanted < 0 then -1 else letter_at(text, math.clamp(wanted, 1, #text + 1))
+end
+
+type Cursor = { CursorPosition: number, SelectionStart: number }
+
 -- parts: instances
 return function(parts: any)
 	local instances = parts.instances
@@ -68,11 +83,58 @@ return function(parts: any)
 		},
 	})
 	-- Nobody types, so no box has the focus. `CaptureFocus` is absent.
-	-- The cursor is at -1 while nobody edits the box, also when a place was set.
+	-- Its cursor stays where it was set all the same, as Roblox Studio 0.751 showed it.
+	local cursors: { [any]: Cursor } = setmetatable({}, { __mode = "k" }) :: any
+
+	local function cursor_of(box: any): Cursor
+		local found = cursors[box]
+		if not found then
+			found = { CursorPosition = 1, SelectionStart = -1 }
+			cursors[box] = found
+		end
+		return found
+	end
+
+	local function move(box: any, cursor: number, selection: number)
+		local now = cursor_of(box)
+		local moved, chosen = now.CursorPosition ~= cursor, now.SelectionStart ~= selection
+		now.CursorPosition, now.SelectionStart = cursor, selection
+		if moved then
+			instances.changed(box, "CursorPosition")
+		end
+		if chosen then
+			instances.changed(box, "SelectionStart")
+		end
+	end
+
 	instances.define("TextBox", {
 		methods = { IsFocused = always(false), ReleaseFocus = function() end },
-		get = { CursorPosition = always(-1), SelectionStart = always(-1) },
-		set = { CursorPosition = function() end, SelectionStart = function() end },
+		get = {
+			CursorPosition = function(self: any): number
+				return cursor_of(self).CursorPosition
+			end,
+			SelectionStart = function(self: any): number
+				return cursor_of(self).SelectionStart
+			end,
+		},
+		set = {
+			CursorPosition = function(self: any, wanted: number)
+				move(self, fitted(self.Text, wanted), cursor_of(self).SelectionStart)
+			end,
+			SelectionStart = function(self: any, wanted: number)
+				move(self, cursor_of(self).CursorPosition, fitted(self.Text, wanted))
+			end,
+			Text = function(self: any, text: string)
+				if self.Text == text then
+					return
+				end
+				instances.set_quiet(self, "Text", text)
+				-- Only what is behind the new text moves, and it is told first.
+				local now = cursor_of(self)
+				move(self, fitted(text, now.CursorPosition), fitted(text, now.SelectionStart))
+				instances.changed(self, "Text")
+			end,
+		},
 	})
 	instances.define("Camera", { get = { ViewportSize = always(WINDOW) } })
 	-- An input a test makes: nothing yet.

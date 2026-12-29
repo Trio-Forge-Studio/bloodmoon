@@ -55,7 +55,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `HttpService` JSON, GUID, `UrlEncode` | real | GUIDs come from a fixed row. Requests absent |
 | `ReflectionService:GetClasses` | stand-in | The names of the 575 classes known here by name, also where the class is absent. Another field, a filter and the other methods raise |
 | `Players`, `Humanoid` | stand-in | No player until the test adds one, or sends something to the server; a client has `Player1`. A humanoid loses health and dies, see below, also in a world that is both server and client, though `IsRunning()` is false there. It never walks or heals |
-| `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called. No `TextBox` has the focus: `IsFocused` is false, `CursorPosition` and `SelectionStart` are -1 whatever is set, as documented for a box that nobody edits, and `CaptureFocus` is absent |
+| `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called. No `TextBox` has the focus: `IsFocused` is false, `CursorPosition` starts at 1 and `SelectionStart` at -1 and both keep what is set, as in Studio, and `CaptureFocus` is absent |
 | `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums |
 | `DataStoreService` | stand-in | In memory, empty for each spec file. See "Data stores" |
 | `MemoryStoreService` | stand-in | Hash maps and sorted maps. Queues and counters absent |
