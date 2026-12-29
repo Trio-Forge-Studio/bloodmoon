@@ -1025,7 +1025,7 @@ same, also in its spaces.
   the type tells what other code returns: in `() => LuaTuple<[T]>`, `type A = LuaTuple<[T]>`,
   `IterableFunction<LuaTuple<[T]>>` and `f<LuaTuple<[T]>>()`, on an overload, in a class that implements an
   interface, and on a function that is an argument or in an object. `$tuple` has a fix only when the function
-  around it has one. None for `LuaTuple<[boolean, any]>`, nor
+  around it has one. None for a `LuaTuple` or a `$tuple` of your own that is still reported, none for `LuaTuple<[boolean, any]>`, nor
   for `LuaTuple<[boolean, T]>` where `T` is a type parameter, which may be given an `any`: roblox-ts refuses
   `const [a, b] = get()` where `get` returns a list with an `any`, and takes a tuple with one. None for
   `LuaTuple<A | B>`, also behind a name for the type: with `[true, ...Array<defined>] | [false, ...Array<undefined>]`,
