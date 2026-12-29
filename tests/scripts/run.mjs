@@ -79,11 +79,11 @@ function waits(name, source) {
 
 /**
  * The JavaScript that TypeScript 7.1.2 makes of a fixture with Luau of our own. That version says what a program means, and
- * the one of roblox-ts, which is older, may read it otherwise. Needs `node oracle-7/setup.mjs`.
+ * the one of roblox-ts, which is older, may read it otherwise. Needs `node tests/reference/typescript/setup.mjs`.
  */
 function bySeven(name, source) {
-	const tsc = path.join(root, "oracle-7/node_modules/typescript-7/bin/tsc");
-	if (!fs.existsSync(tsc)) throw new Error(`${name} has Luau of our own, and runs as TypeScript 7.1.2 has it: run \`node oracle-7/setup.mjs\` first`);
+	const tsc = path.join(root, "tests/reference/typescript/node_modules/typescript-7/bin/tsc");
+	if (!fs.existsSync(tsc)) throw new Error(`${name} has Luau of our own, and runs as TypeScript 7.1.2 has it: run \`node tests/reference/typescript/setup.mjs\` first`);
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-seven-"));
 	try {
 		const file = path.join(dir, sourceOf(name));
