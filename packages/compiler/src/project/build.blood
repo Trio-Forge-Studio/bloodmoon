@@ -7,6 +7,8 @@ pub struct Site {
     /// The folder the compiler was started in.
     here: str
     is_package: bool
+    /// The name in its `package.json`, or "".
+    package_name: str
     modules: str
     include: str
     rojo: Option<str>
@@ -65,7 +67,8 @@ priv fn make_site(c: Config, options: Options, here: str, mut notes: Problems) -
     let dir = c.dir.clone()
     let .Some(about) = find_up(dir, "package.json") else { fail stop("Unable to find package.json") }
     let named = try { read_json(about)? } catch { Refused { .. } => std.json.Value.Null }
-    let is_package = named.get_view("name") is .Some(v) && v.as_str() is .Some(name) && is_scoped(name)
+    let package_name = if named.get_view("name") is .Some(v) && v.as_str() is .Some(name) { name.clone() } else { "" }
+    let is_package = is_scoped(package_name)
     let include = if options.include_path == "" { rojo.join(dir, "include") } else { rojo.join(here, options.include_path) }
     let config: Option<str> = .None
     if options.rojo != "" {
@@ -76,7 +79,7 @@ priv fn make_site(c: Config, options: Options, here: str, mut notes: Problems) -
         if found.1 is .Some(why) { notes.say(why) }
     }
     if !c.is_solution() { check_options(c, dir)? }
-    Site { config: c.clone(), options: options.clone(), here: here.clone(), is_package, modules: rojo.join(rojo.parent(about), "node_modules"), include: move include, rojo: move config, out: c.text("outDir") }
+    Site { config: c.clone(), options: options.clone(), here: here.clone(), is_package, package_name: move package_name, modules: rojo.join(rojo.parent(about), "node_modules"), include: move include, rojo: move config, out: c.text("outDir") }
 }
 
 /// Whether it is built as a package, as far as that is known before its Rojo project is read.
@@ -745,7 +748,7 @@ priv fn routes_of(site: Site, translator: rojo.Translator, move shown: Map<str, 
     for w in resolver.warnings { notes.say(w) }
     let kind = site.options.kind ?? (if site.is_package { Kind.Package } else if resolver.is_game { Kind.Game } else { Kind.Model })
     let r = Router {
-        kind, translator: translator.clone(), resolver: move resolver, shown: move shown, dir: site.config.dir.clone(),
+        kind, translator: translator.clone(), resolver: move resolver, shown: move shown, dir: site.config.dir.clone(), package_name: site.package_name.clone(),
         modules: site.modules.clone(), type_roots: site.config.list("typeRoots"), is_printed: site.config.transformers.len() > 0, cuts_end: site.config.entry(FLAMEWORK) is .Some(_),
         no_comments: site.config.is_on("removeComments"), cuts_exports: site.config.declares() && site.config.printing() is .Marked, strips: site.config.is_on("stripInternal")
     }

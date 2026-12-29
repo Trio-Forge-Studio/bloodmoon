@@ -1,0 +1,152 @@
+namespace lower
+
+// The members of our types for lists. `member_marks.blood` says which there are, and which of them are functions of the
+// runtime library.
+
+/// The member `name` of a list that is the function `name` of the runtime library, with the list first.
+pub fn Lower.runtime_member(mut l: Lower, id: u32, name: str, move list: luau.Expr, move args: Vec<luau.Expr>) -> luau.Expr {
+    // Luau's own copies a whole list, also a frozen one, and gives one that is not.
+    if name == "slice" && args.len() == 0 { return luau.lib_call("table", "clone", [move list]) }
+    let all: Vec<luau.Expr> = [move list]
+    all.append_move(move args)
+    luau.call(l.newer(id, name), move all)
+}
+
+/// `TS.name`, for a function that the runtime library did not always have. A package asks at its start whether the
+/// library of the game that uses it has it.
+pub fn Lower.newer(mut l: Lower, node: u32, name: str) -> luau.Expr {
+    if l.newer_used == "" { l.newer_used = name.clone() }
+    l.ts(node, name)
+}
+
+/// What stands at the start of a package that uses such a function. It asks for the first one the file uses, which is
+/// enough while one version brought them all: once a second adds some, it has to ask for the newest.
+pub fn Lower.newer_test(l: Lower) -> Option<luau.Stmt> {
+    if l.newer_used == "" || !(l.place.runtime is .Package) { return .None }
+    let package = if l.place.package_name == "" { "This package" } else { "The package ${l.place.package_name}" }
+    let text = "$package was built with Bloodmoon ${kit.VERSION}, and needs the runtime library of that version or a later one: build the game with it"
+    .Some(when(luau.unary("not", luau.prop(luau.name("TS"), l.newer_used)), [.Call(luau.call(luau.name("error"), [luau.string(text)]))]))
+}
+
+/// `list.at(index)`, which counts from 0, and from the end below that. A number that is written out is worked out here.
+pub fn Lower.list_at(mut l: Lower, a: syntax.Ast, id: u32, move list: luau.Expr, mut args: Vec<luau.Expr>) -> luau.Expr {
+    let written = luau.literal_value(args[0])
+    if written is .None {
+        if a.nodes[id].data is .Call { args: given, .. } && given.len() > 0 { written = number_in(a, given[0]) }
+    }
+    if written is .Some(n) && n > 0.0 - ENDLESS && n < ENDLESS {
+        // What is not whole is cut off.
+        let whole = n.to_i64()
+        if whole >= 0 { return luau.index(move list, luau.number(whole + 1)) }
+        // Below the first there is nothing in a list, so this needs no test.
+        let count = luau.unary("#", list.clone())
+        return luau.index(move list, luau.offset(count, whole + 1))
+    }
+    luau.call(l.newer(id, "at"), [move list, luau.take(mut args[0])])
+}
+
+/// Hands `TS.sort` a function that says `true` for what comes before, when the one in `args`, of the call `id`, may
+/// say it by a number, as JavaScript's do.
+pub fn Lower.compared(mut l: Lower, a: syntax.Ast, id: u32, mut args: Vec<luau.Expr>) {
+    if args.len() == 0 || args[0] is .Nil { return }
+    let .Call { args: given, .. } = a.nodes[id].data else { return }
+    if given.len() == 0 { return }
+    // What a `...` hands on is asked at runtime.
+    if !(a.nodes[given[0]].data is .Spread(_)) && !l.says_numbers(a, l.type_of(a, given[0])) { return }
+    let compare = luau.take(mut args[0])
+    args[0] = luau.call(l.newer(id, "before"), [move compare])
+}
+
+priv fn Lower.says_numbers(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    for part in l.bounded_parts(l.c.non_null(ty)) {
+        for sig in l.c.calls_of(a, part) {
+            if l.maybe(l.c.ret_of(a, sig), .Num) { return true }
+        }
+    }
+    false
+}
+
+/// What a read of `length` is.
+pub enum LengthOf {
+    /// The count of a list: `#list`.
+    Count
+    /// A field of the object, or the count of a list that is seen as an object with a `length`.
+    Either
+    /// A field like any other.
+    Field
+}
+
+/// What `length` of a value of type `ty` is.
+pub fn Lower.length_of(mut l: Lower, a: syntax.Ast, ty: u32) -> LengthOf {
+    let lists = false
+    let others: Vec<u32> = []
+    for part in l.bounded_parts(l.c.non_null(ty)) {
+        let .Some(p) = l.c.prop(a, part, "length") else { continue }
+        // A tuple's is of no declaration. It is a list's where our types give a list one.
+        if l.c.t.kinds[part] is .Tuple { .. } {
+            if l.lists_have_length(a) { lists = true }
+            continue
+        }
+        if l.is_list_length(a, p.decl) { lists = true } else { others.push(part) }
+    }
+    if others.len() == 0 { return if lists { .Count } else { .Field } }
+    if lists { return .Either }
+    for part in others {
+        if l.may_be_list(a, part) { return .Either }
+    }
+    .Field
+}
+
+/// Whether `decl` declares the `length` of our lists.
+priv fn Lower.is_list_length(l: Lower, a: syntax.Ast, decl: u32) -> bool {
+    if decl == 0 { return false }
+    let .Interface { name: owner, .. } = a.nodes[a.parent(decl)].data else { return false }
+    let .Ident(text) = a.nodes[owner].data else { return false }
+    text == "ArrayLike" && l.c.b.of[owner] != check.NO_SYM && l.c.b.of[owner] == l.c.b.lib_type(text)
+}
+
+/// Whether the program's types give a list a `length`, as ours do and those of roblox-ts don't.
+priv fn Lower.lists_have_length(mut l: Lower, a: syntax.Ast) -> bool {
+    let empty = l.c.array_of(check.NEVER)
+    let .Some(p) = l.c.prop(a, empty, "length") else { return false }
+    l.is_list_length(a, p.decl)
+}
+
+/// Whether a list can be where a value of type `ty` is asked for. Not for a class, whose values `new` makes.
+pub fn Lower.may_be_list(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    if l.c.t.kinds[ty] is .Ref { sym, .. } && sym != check.NO_SYM && l.c.b.syms[sym].kind is .Class { return false }
+    let empty = l.c.array_of(check.NEVER)
+    // Only where our types declare it does a list have a `length` for TypeScript.
+    l.c.assignable(a, empty, ty)
+}
+
+/// `base.length`, for the access `id` of a value of type `ty`.
+pub fn Lower.read_length(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, ty: u32, move base: luau.Expr) -> luau.Expr {
+    match l.length_of(a, ty) {
+        .Count => luau.unary("#", move base)
+        .Either => {
+            if l.may_be_missing(a, ty) {
+                l.report(id, "Bloodmoon does not support `length` here: a list may be seen as this type, and so may an object without a `length`, which Luau can't tell from an empty list. Type the list as `readonly number[]` or the like, or `length` as `number`")
+                return .None
+            }
+            let of = l.keep_if_complex(mut out, move base, "exp")
+            luau.binary(luau.prop(of.clone(), "length"), "or", luau.unary("#", move of))
+        }
+        .Field => luau.prop(move base, "length")
+    }
+}
+
+/// Whether some object among `ty` may leave `length` out.
+priv fn Lower.may_be_missing(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    for part in l.bounded_parts(l.c.non_null(ty)) {
+        let .Some(p) = l.c.prop(a, part, "length") else { continue }
+        if p.opt { return true }
+    }
+    false
+}
+
+/// Refuses to write `length` of a value of type `ty` that can be a list.
+pub fn Lower.check_length_write(mut l: Lower, a: syntax.Ast, id: u32, ty: u32) {
+    if l.length_of(a, ty) is .Field { return }
+    l.report(id, "Bloodmoon does not support writing `length` here: a list may be seen as this type, and Luau has no `length` of a list to write")
+}

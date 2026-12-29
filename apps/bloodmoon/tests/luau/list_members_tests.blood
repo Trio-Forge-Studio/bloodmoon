@@ -1,0 +1,41 @@
+namespace bloodmoon
+
+// The members of our types for lists, declared here as `packages/types/language/lists.d.ts` has them.
+
+priv const LISTS: str = "declare global { interface ArrayLike<T> { readonly length: number } interface ReadonlyArray<T> { concat<U extends ReadonlyArray<defined>>(this: ReadonlyArray<defined>, ...items: U): Array<defined>; flat(this: ReadonlyArray<defined>): Array<defined>; } }\ninterface Pet { name: string }\n"
+
+/// What comes of `text`, which sees those members.
+priv fn made(text: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Stdio } fails { NotInstalled } {
+    compile(installed()?, "a.ts", "$LISTS$text\nexport {};\n")
+}
+
+test "an entry whose type does not say whether it is a list is refused" {
+    provide { std.sys.Host } {
+        for text in [
+            "declare const pets: Pet[]; declare const more: Pet | Pet[]; pets.concat(more);",
+            "declare const pets: Pet[]; declare const other: unknown; pets.concat(other as defined);",
+            "declare const pets: (Pet | Pet[])[]; pets.flat();",
+            "function f<T extends defined>(list: T[], one: T) { return list.concat(one); }"
+        ] {
+            assert made(text)? is .Err(said) && said.contains("can't tell whether this is a list")
+        }
+    }
+}
+
+test "an entry that is a list or no table is asked at runtime" {
+    provide { std.sys.Host } {
+        assert made("declare const a: number[]; declare const b: number | number[]; a.concat(b);")? is .Ok(luau) && luau.contains("type(b) == \"table\"")
+        assert made("declare const a: Vector3[]; declare const b: Vector3 | Vector3[]; a.concat(b);")? is .Ok(vectors) && vectors.contains("type(b) == \"table\"")
+        assert made("declare const a: Pet[]; declare const b: Pet; a.concat(b, [b]);")? is .Ok(pets) && !pets.contains("type(")
+    }
+}
+
+test "the `length` of what a list may be seen as is not written, and not read where it may be left out" {
+    provide { std.sys.Host } {
+        assert made("function f(of: { length: number }) { of.length = 1; }")? is .Err(written) && written.contains("writing `length`")
+        assert made("function f(of: { length: number }) { of[\"length\"] += 1; }")? is .Err(added) && added.contains("writing `length`")
+        assert made("function f(of: { length?: number }) { return of.length; }")? is .Err(left_out) && left_out.contains("may be seen as this type")
+        assert made("class Queue { length = 0; add() { this.length += 1; } }")? is .Ok(own) && own.contains("self.length += 1")
+        assert made("function f(of: { length: number; name: string }) { of.length = 1; }")? is .Ok(record) && record.contains("of.length = 1")
+    }
+}

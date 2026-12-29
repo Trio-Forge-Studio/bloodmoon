@@ -261,6 +261,141 @@ function TS.generator(callback)
 	}
 end
 
+-- Where the index `index`, which counts from 0, stands in a list of `length` entries, or `default` without one: cut to a
+-- whole number, counted from the end below 0, and never outside the list. `NaN` is 0.
+local function place(index, length, default)
+	if index == nil then
+		return default
+	elseif index ~= index then
+		return 0
+	end
+	local whole = math.modf(index)
+	if whole < 0 then
+		return math.max(length + whole, 0)
+	end
+	return math.min(whole, length)
+end
+
+-- `list.at(index)` of an index that is not written out.
+function TS.at(list, index)
+	local whole = if index == index then math.modf(index) else 0
+	if whole < 0 then
+		whole += #list
+	end
+	return list[whole + 1]
+end
+
+-- `list.slice(start, finish)`, as JavaScript has it.
+function TS.slice(list, start, finish)
+	local length = #list
+	local from = place(start, length, 0)
+	local to = place(finish, length, length)
+	return table.move(list, from + 1, to, 1, table.create(math.max(to - from, 0)))
+end
+
+-- `list.lastIndexOf(value, start)`, which counts from 0 and gives -1 when `value` is not there.
+function TS.lastIndexOf(list, value, start)
+	local last = #list
+	if start ~= nil then
+		local whole = if start == start then math.modf(start) else 0
+		if whole < 0 then
+			whole += last
+		end
+		last = math.min(whole + 1, last)
+	end
+	for i = last, 1, -1 do
+		if list[i] == value then
+			return i - 1
+		end
+	end
+	return -1
+end
+
+function TS.toReversed(list)
+	local count = #list
+	local result = table.create(count)
+	for i = 1, count do
+		result[i] = list[count - i + 1]
+	end
+	return result
+end
+
+function TS.reverse(list)
+	local low, high = 1, #list
+	while low < high do
+		list[low], list[high] = list[high], list[low]
+		low += 1
+		high -= 1
+	end
+	return list
+end
+
+-- `list.with(index, value)`, which raises an error where the list has no such entry.
+function TS.with(list, index, value)
+	local count = #list
+	local whole = if index == index then math.modf(index) else 0
+	if whole < 0 then
+		whole += count
+	end
+	if whole < 0 or whole >= count then
+		error(`with: a list of {count} entries has none at {index}`, 2)
+	end
+	local result = table.clone(list)
+	result[whole + 1] = value
+	return result
+end
+
+function TS.fill(list, value, start, finish)
+	local length = #list
+	for i = place(start, length, 0) + 1, place(finish, length, length) do
+		list[i] = value
+	end
+	return list
+end
+
+-- `list.splice(start)` takes all from `start` on, and `list.splice(start, count, ...)` puts the other arguments where it
+-- takes `count`. Gives what it took.
+function TS.splice(list, start, count, ...)
+	local length = #list
+	local from = place(start, length, 0)
+	local gone = length - from
+	if count ~= nil then
+		gone = if count == count then math.clamp(math.modf(count), 0, gone) else 0
+	end
+	local taken = table.move(list, from + 1, from + gone, 1, table.create(gone))
+	local added = select("#", ...)
+	if added ~= gone then
+		table.move(list, from + gone + 1, length, from + added + 1)
+		for i = length, length - gone + added + 1, -1 do
+			list[i] = nil
+		end
+	end
+	if added > 0 then
+		table.move({ ... }, 1, added, from + 1, list)
+	end
+	return taken
+end
+
+function TS.toSpliced(list, ...)
+	local result = table.clone(list)
+	TS.splice(result, ...)
+	return result
+end
+
+-- What `compare` says of two entries, as `TS.sort` asks it: a number below 0 and `true` mean that the first comes before.
+function TS.before(compare)
+	if compare == nil then
+		return nil
+	end
+	return function(a, b)
+		local said = compare(a, b)
+		if type(said) == "number" then
+			return said < 0
+		end
+		return said
+	end
+end
+
 -- How many entries are put in order one by one, before they are merged.
 local SORT_RUN = 8
 

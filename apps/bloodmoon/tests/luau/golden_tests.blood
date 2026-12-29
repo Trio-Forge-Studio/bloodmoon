@@ -8,6 +8,10 @@ priv fn source_stem(file: str) -> Option<str> {
     .None
 }
 
+/// Whether a fixture declares members of our types for the library's interfaces. Every file of a program sees those,
+/// so it is compiled on its own.
+pub fn declares_our_types(name: str) -> bool { name.starts_with("types_") }
+
 /// The lines of `tests/fixtures/pending.txt`: what still differs since the roblox-ts pin last moved.
 /// `NAME.ts` is a fixture, and `refused/NAME.ts: CASE` a case.
 fn pending() -> Set<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -41,7 +45,21 @@ test "output matches roblox-ts byte for byte" {
             wanted.push(std.sys.Fs.read_text("tests/fixtures/$stem.luau")?)
         }
         assert sources.len() > 0
-        let made = compile_apart(installed()?, sources)
+        let shared: Vec<Source> = []
+        for s in sources {
+            if !declares_our_types(s.path) { shared.push(s.clone()) }
+        }
+        let together = compile_apart(installed()?, shared)
+        let next: u64 = 0
+        let made: Vec<Result<str, Refusal>> = []
+        for s in sources {
+            if declares_our_types(s.path) {
+                made.push(compile_apart(installed()?, [s.clone()])[0].clone())
+            } else {
+                made.push(together[next].clone())
+                next += 1
+            }
+        }
         for i in 0..sources.len() {
             let same = false
             let why = ""

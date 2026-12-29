@@ -233,6 +233,7 @@
 		table: {
 			sort: (list, before) => void list.sort(before),
 			create: (n, v) => Array.from({ length: n }, () => v),
+			freeze: value => Object.freeze(value),
 			clone: list => (Array.isArray(list) ? [...list] : { ...list }),
 			concat: (list, by = "") => list.join(by),
 			clear: list => void list.clear(),
@@ -244,6 +245,12 @@
 		for (const [name, value] of Object.entries(all)) Object.defineProperty(on, name, { value, writable: true, configurable: true });
 	};
 	const sortArray = Array.prototype.sort;
+	// A function says whether the first comes before the second, by `true` or by a number below 0, as the types have it.
+	const compared = before => before && ((a, b) => {
+		const said = before(a, b);
+		if (typeof said === "number") return said;
+		return said ? -1 : before(b, a) ? 1 : 0;
+	});
 	methods(Array.prototype, {
 		size() {
 			return this.length;
@@ -271,9 +278,12 @@
 		filterUndefined() {
 			return this.filter(v => v !== undefined);
 		},
-		// A function says whether the first comes before the second, as the types have it. Without one it is JavaScript's own.
+		// Without a function it is JavaScript's own.
 		sort(before) {
-			return sortArray.call(this, before && ((a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0)));
+			return sortArray.call(this, compared(before));
+		},
+		toSorted(before) {
+			return sortArray.call([...this], compared(before));
 		},
 		clear() {
 			this.length = 0;
