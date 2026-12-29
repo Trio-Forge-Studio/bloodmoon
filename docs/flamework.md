@@ -30,9 +30,6 @@ It fills in the events and functions of `@flamework/networking`, and hides their
 `tsconfig.json` lists it (`packages/compiler/src/project/transform.blood`); any other transformer is refused. Every
 `idGenerationMode` works, and `flamework.build`, `include/flamework/config.json` and `globs.json` are written.
 
-`--writeTransformedFiles` puts `NAME.transformed.ts` in the output, as roblox-ts does. What is in
-it means the same, but keeps the layout of the source where roblox-ts prints it anew.
-
 Not yet: the labels of a tuple that names none of its elements, `guardGenerationDedupLimit`, and
 constraints that name something generic or not at the top of their file. Of globs, those with braces, brackets or other letters than ASCII, that start with `**`, that leave
 the project, or that go through links.

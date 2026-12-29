@@ -5,7 +5,7 @@ What Bloodmoon compiles as roblox-ts does, and what it does not compile yet.
 ## What works
 
 Functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
-narrowing, enums, optional chains, every operator roblox-ts takes, all loops (with `optimizedLoops` on or off), `switch`, object and
+narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
 array literals with spreads (also of mapped types, enums, namespaces and classes), `text[index]`, destructuring, templates, tagged templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, calls of a `Function`, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `$getModuleTree`, `new` on
@@ -361,11 +361,10 @@ A build warns when a package that the code imports, or one that it needs itself,
 project covers that scope: `@rbxts/react` without `@rbxts-js`. In Roblox it would wait for that folder forever. Nothing is said of a project that is built as a package:
 who uses it has the Rojo project.
 
-It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
-`--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,
-`--writeOnlyChanged`, `--writeTransformedFiles`, `--logTruthyChanges`, `--optimizedLoops` and
-`--allowCommentDirectives`. As in roblox-ts, `--verbose` is taken on the command line only. A file that
-would not change is never written again, with or without `--writeOnlyChanged`.
+It takes these options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
+`--type`, `--rojo`, `-i`/`--includePath`, `--verbose` and `--allowCommentDirectives`. The others are refused, with what to do
+about each (`packages/compiler/src/project/old_settings.blood`). As in roblox-ts, `--verbose` is taken on the command line only. A file that
+would not change is never written again.
 
 `--traces`, also with `-w`, adds the folder `traces` to the first output folder that the Rojo project puts into
 `ServerScriptService`, and changes no other file. In the game it writes each error once more, with its places in TypeScript: on
@@ -440,8 +439,7 @@ only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-erro
 `@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.
 
 roblox-ts's warnings show as well, and stop nothing: a call of the runtime library from
-`ReplicatedFirst`, a transformer that is neither installed nor built in, and with `--logTruthyChanges` each test that
-asks more of a value than Luau does. In `--json` each entry has a `category`, `error` or `warning`.
+`ReplicatedFirst`, and a transformer that is neither installed nor built in. In `--json` each entry has a `category`, `error` or `warning`.
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
 Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.

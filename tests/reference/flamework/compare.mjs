@@ -1,24 +1,18 @@
 // node tests/reference/flamework/compare.mjs [NAME...]
 // Builds every fixture of tests/fixtures/flamework, or the ones named, as a project with the real
-// packages, and compares what comes out: the TypeScript Flamework leaves, its `flamework.build`
-// and the Luau. `blood test` does it without the packages of Flamework, which some fixtures import.
+// packages, and compares what comes out: the `flamework.build` and the Luau. `blood test` does it without the
+// packages of Flamework, which some fixtures import, and compares the TypeScript that Flamework leaves too.
 // Needs `node tests/reference/flamework/setup.mjs` once, and a built `bloodmoon.exe`. Exits with 1 when
 // something Bloodmoon made is different, or it refuses one.
 import "../typescript/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { compilerOptions } from "./options.mjs";
 
 const here = import.meta.dirname;
 const golden = path.join(here, "../../fixtures/flamework");
 const exe = path.join(here, "../../..", process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
-const ts = createRequire(path.join(here, "package.json"))("typescript");
-
-const print = text => ts.createPrinter().printFile(ts.createSourceFile("a.ts", text, ts.ScriptTarget.ESNext, true));
-// How a list was laid out is not part of the comparison.
-const lines = text => print(text).replace(/\s+/g, " ").replace(/([[({]) | (?=[\])}])/g, "$1").replace(/,(?=[\])}])/g, "").split(/(?<=;)/);
 
 const asked = process.argv.slice(2);
 const names = fs
@@ -44,7 +38,7 @@ for (const name of names) {
 	clean();
 	fs.writeFileSync(`${here}/tsconfig.json`, JSON.stringify({ compilerOptions: { ...compilerOptions, plugins: [options] }, include: ["src"] }));
 	fs.copyFileSync(`${golden}/${name}.ts`, `${here}/src/${name}.ts`);
-	const done = spawnSync(exe, ["-p", here, "--writeTransformedFiles"], { cwd: here, encoding: "utf8" });
+	const done = spawnSync(exe, ["-p", here], { cwd: here, encoding: "utf8" });
 	const want = ext => fs.readFileSync(`${golden}/${name}${ext}`, "utf8");
 	const have = ext => fs.readFileSync(`${here}/out/${name}${ext}`, "utf8");
 	if (done.status !== 0) {
@@ -52,7 +46,6 @@ for (const name of names) {
 		continue;
 	}
 	const wrong = [
-		["TypeScript", differs(lines(have(".transformed.ts")), lines(want(".transformed.ts")))],
 		["flamework.build", differs(fs.readFileSync(`${here}/flamework.build`, "utf8").split("\n"), want(".build").trimEnd().split("\n"))],
 		["Luau", differs(have(".luau").split("\n"), want(".luau").split("\n"))],
 	].filter(w => w[1] !== undefined);

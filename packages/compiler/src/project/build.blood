@@ -62,6 +62,7 @@ pub fn find_config(cmd: Command) -> str needs { std.sys.Fs } fails { Refused } {
 
 /// `here` is the folder that paths on the command line start from.
 priv fn make_site(c: Config, options: Options, here: str, mut notes: Problems) -> Site needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    c.refuse_old_settings()?
     let dir = c.dir.clone()
     let .Some(about) = find_up(dir, "package.json") else { fail stop("Unable to find package.json") }
     let named = try { read_json(about)? } catch { Refused { .. } => std.json.Value.Null }
@@ -120,9 +121,9 @@ priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.F
     for n in nodes {
         held.made.append_move(n.site.outputs())
         held.made.push(n.site.include.clone())
-        if n.has_runtime && !n.site.options.no_include && !n.site.acts_as_package() {
+        if n.has_runtime && !n.site.options.shares_include && !n.site.acts_as_package() {
             let from = held.steps.now()
-            put_include(n.site.include, n.site.ext())?
+            put_include(n.site.include)?
             held.steps.done(notes, "copy include files", from)
         }
     }
@@ -148,8 +149,6 @@ priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.F
     wrong.settle()?
 }
 
-pub fn Site.ext(s: Site) -> str { if s.options.luau { ".luau" } else { ".lua" } }
-
 /// The files the project at `at` can lose or write. `is_survey` is for when nothing is written.
 priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
@@ -160,9 +159,9 @@ priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs 
         skips.made.append_move(n.site.outputs())
         if n.has_runtime {
             skips.made.push(n.site.include.clone())
-            if !n.site.options.no_include && !n.site.acts_as_package() {
-                runtime.append_move(runtime_files(n.site.include, n.site.ext()))
-                runtime.append_move(kit_files(n.site.include, n.site.ext()))
+            if !n.site.options.shares_include && !n.site.acts_as_package() {
+                runtime.append_move(runtime_files(n.site.include, ".luau"))
+                runtime.append_move(kit_files(n.site.include))
             }
         }
         if n.resolver is .Some(r) { skips.files.append_cloned(r.configs) } else if n.site.rojo is .Some(_) { skips.files.append_cloned(read_rojo(n.site)?.configs) }
@@ -234,7 +233,7 @@ pub fn source_root(c: Config) -> str {
 
 /// Where each source goes.
 pub fn Site.translator(s: Site) -> rojo.Translator {
-    rojo.Translator { root: source_root(s.config), out: s.out.clone(), ext: if s.options.luau { ".luau" } else { ".lua" } }
+    rojo.Translator { root: source_root(s.config), out: s.out.clone() }
 }
 
 /// The declarations of the project's packages, and what reads more.
@@ -425,7 +424,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     held.steps.say(notes, "compiling as ${router.kind.word()}..")
     let built = built_of(site, router, p)
     p.built = built.clone()
-    if overwritten.len() > 0 && is_clear && !site.options.write_transformed && has_output(c, p, translator) {
+    if overwritten.len() > 0 && is_clear && has_output(c, p, translator) {
         if built is .Some(now) && held.built.get_view(c.path) is .Some(old) && now.stays(old, p) && told.stays(old, mut o) {
             let found = Problems {}
             let files = hand_written(c, o, mut finder, mut found)
@@ -506,14 +505,6 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             Refused { text, files, problems } => {
                 before.blame(site.options, mut wrong)?
                 fail Refused { text, files, problems }
-            }
-        }
-        if site.options.write_transformed {
-            for i in p.order {
-                if onward.stay.contains(p.ast.files[i].path) { continue }
-                let to = translator.transformed(p.ast.files[i].path)
-                o.add_other(to, p.ast.files[i].path)?
-                made.files.push((to, p.ast.files[i].text.clone()))
             }
         }
         router.shown = take_shown(mut p)

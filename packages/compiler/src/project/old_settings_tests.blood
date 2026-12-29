@@ -1,0 +1,32 @@
+namespace project
+
+const NAMES: [str; 6] = ["luau", "noInclude", "optimizedLoops", "writeOnlyChanged", "writeTransformedFiles", "logTruthyChanges"]
+
+test "an option that is gone is refused on the command line, however it is written" {
+    let none: Vec<str> = []
+    for name in NAMES {
+        for arg in ["--$name", "--$name=false", "--no${std.text.ascii_upper_str(name[0..1].clone())}${name[1..]}"] {
+            // The one whose own name starts that way can't be turned off so.
+            if arg.starts_with("--noNo") { continue }
+            let said = try command([arg.clone()], "/p")
+            assert said is .Err(why) && why.text.starts_with("error: There is no option $arg any more. ") && why.text.ends_with(gone(name))
+        }
+    }
+    assert try command(["--no-luau"], "/p") is .Err(why) && why.text.contains("`.luau`")
+    assert (try command(none, "/p")) is .Ok(_)
+}
+
+test "a project with settings that are gone is loaded, and a build refuses it" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/src")?
+        std.sys.write_text("/p/src/a.ts", "export {};\n")?
+        std.sys.write_text("/p/base.json", "{ \"rbxts\": { \"luau\": false, \"type\": \"model\" } }")?
+        std.sys.write_text("/p/tsconfig.json", "{ \"extends\": \"./base.json\", \"include\": [\"src\"], \"rbxts\": { \"noInclude\": \"yes\", \"rojo\": \"a.project.json\" } }")?
+        let c = load("/p/tsconfig.json")?
+        assert c.old == [("/p/base.json", "luau"), ("/p/tsconfig.json", "noInclude")]
+        assert [o.0.clone() for o in c.rbxts] == ["type", "rojo"]
+        assert try c.refuse_old_settings() is .Err(why) && why.text == "error: There is no option \"luau\" under \"rbxts\" in \"/p/base.json\" any more. ${gone("luau")}\nerror: There is no option \"noInclude\" under \"rbxts\" in \"/p/tsconfig.json\" any more. ${gone("noInclude")}"
+        std.sys.write_text("/p/tsconfig.json", "{ \"include\": [\"src\"] }")?
+        load("/p/tsconfig.json")?.refuse_old_settings()?
+    }
+}

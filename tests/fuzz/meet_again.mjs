@@ -53,7 +53,7 @@ const put = (dir, files, before = {}) => {
 };
 const build = dir => new Promise(done => {
 	let said = "";
-	const child = spawn(binary, ["--project", dir, "--noInclude"], { stdio: ["ignore", "pipe", "pipe"] });
+	const child = spawn(binary, ["--project", dir], { stdio: ["ignore", "pipe", "pipe"] });
 	child.stdout.on("data", x => (said += x));
 	child.stderr.on("data", x => (said += x));
 	child.on("close", code => done({ code, said: said.replaceAll("\\", "/").replaceAll(dir.replaceAll("\\", "/"), "DIR") }));

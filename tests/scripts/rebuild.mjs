@@ -63,7 +63,7 @@ const NEITHER = 'typeIs(value, "string") && value !== ""';
 /** By project: edits, what they do to either copy, and with which words the build after them comes. */
 const planned = {
 	// A build of nothing writes nothing, but takes the old output away.
-	declaration_order: [["remove the only source", side => fs.rmSync(path.join(side, "src/index.ts")), "--noInclude"]],
+	declaration_order: [["remove the only source", side => fs.rmSync(path.join(side, "src/index.ts"))]],
 	// The return type is `boolean` in all of them.
 	unwritten_guards: testing(TEXT, NUMBER, NEITHER, TEXT, NEITHER, NUMBER, TEXT),
 	// No build writes this file, whatever it says.
@@ -202,7 +202,7 @@ function runClean(dir, words) {
 	const outDir = path.posix.normalize(settings.match(/"outDir"\s*:\s*"([^"]+)"/)?.[1] ?? "out");
 	const stays = f => {
 		if (declared.has(`${f}\n${all.get(f)}`)) return true;
-		if (isRuntime(f)) return isPackage || words.includes("--noInclude");
+		if (isRuntime(f)) return isPackage;
 		return f.startsWith("include/") || (outDir !== "out" && f.startsWith("out/")) || (!outDir.startsWith("src/") && f.startsWith("src/")) || (keeps && /\.d\.ts(\.map)?$/.test(f));
 	};
 	const before = [...all].filter(([f]) => isWritten(f) && !stays(f));
@@ -576,7 +576,7 @@ for (const name of only.length > 0 ? only : goesByPlan ? Object.keys(planned) : 
 	const plan = goesByPlan ? planned[name] : undefined;
 	for (let n = 1; n <= (plan?.length ?? (goesByCase ? 2 * cases.length : steps)); n++) {
 		const [what, apply, word] = plan?.[n - 1] ?? edit(again, first, cases, n, isWrong, told);
-		const words = watches ? usual : word !== undefined ? [...usual, word] : !goesByPlan && below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
+		const words = watches ? usual : word !== undefined ? [...usual, word] : !goesByPlan && below(8) === 0 ? [...usual, pick(["--json", "--allowCommentDirectives"])] : usual;
 		past.push(`${what}${words === usual ? "" : ` with ${words.at(-1)}`}`);
 		const changed = watches && files(again);
 		const texts = () => brought.map(f => (fs.existsSync(path.join(again, f)) ? fs.readFileSync(path.join(again, f), "latin1") : undefined));
