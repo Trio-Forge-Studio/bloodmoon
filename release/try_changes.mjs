@@ -65,12 +65,12 @@ try {
 
 	// Written by hand comes first, then the files by name. The headings have the order of the list, empty ones are gone.
 	const files = {
-		"b.md": "### Faster\r\n\r\n- Faster B.\r\n\r\n### New\r\n\r\n- New B,\r\n  two lines.\r\n",
+		"b.md": "### Known faults\r\n\r\n- Known B.\r\n\r\n### Faster\r\n\r\n- Faster B.\r\n\r\n### New\r\n\r\n- New B,\r\n  two lines.\r\n",
 		"a-2.md": "### Fixed\n\n#### Names\n\n- Name.\n\n#### Lists, maps, sets and strings\n\n- List of a file:\n\n  ```md\n  # no heading\n  ```\n\n  And after.\n- Second.\n",
 		"a.md": "### New\n\n- New A.",
 	};
 	const hand = "# Changelog\n\n## Unreleased\n\n<!-- Put a line here. -->\n\n### New\n\n- By hand.\n\n### Changed\n\n### Fixed\n\n#### Loops and `switch`\n\n#### Lists, maps, sets and texts\n\n- List by hand.\n\n### Faster\n\n";
-	assert.match(run(["--check"], hand + OLD, files).said, /3 files in release\/changes\/, 8 entries/);
+	assert.match(run(["--check"], hand + OLD, files).said, /3 files in release\/changes\/, 9 entries/);
 	const { code, said } = run(["0.1.0-alpha.2"], hand + OLD, files);
 	assert.equal(code, 0, said);
 	const made = fs.readFileSync(log, "utf8");
@@ -104,6 +104,10 @@ try {
 ### Faster
 
 - Faster B.
+
+### Known faults
+
+- Known B.
 
 ${OLD}`);
 	assert.deepEqual(fs.readdirSync(folder), ["README.md"]);
