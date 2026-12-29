@@ -24,7 +24,7 @@ Bloodmoon began as a copy of roblox-ts, and its bytes were the law. They no long
 | A program that is right and was refused | A program refused that was taken, unless TypeScript refuses it or its Luau was wrong |
 
 - **A change of the Luau comes alone:** one cause for each pull request, a fixture that `tests/scripts/run.mjs` runs, the line in
-  `docs/differences.md`, and a line in `CHANGELOG.md`. If it is there for speed, also the times.
+  `docs/differences.md`, and a line for the changelog. If it is there for speed, also the times.
 - **Not before the fixtures can say so.** They still hold every byte to stock roblox-ts, and so do the checks. A fixture will be able to
   have a Luau of our own, with its reason, once `tests/scripts/run.mjs` shows that it does what JavaScript does. Until that is on `main`,
   only a repair of what roblox-ts has right can go in.
@@ -57,6 +57,7 @@ still writes the expected Luau and `.d.ts` files, where `tests/fixtures/ours.txt
 | A part of the program | `packages/NAME/src/`, with its unit tests beside it as `FILE_tests.blood` |
 | A test of several packages together, or of a whole build | `apps/bloodmoon/tests/`: `builds/`, `types/` or `luau/` |
 | A program with what has to come out of it | `tests/fixtures/` |
+| What a pull request changes for the people who use Bloodmoon | `release/changes/NAME.md`, never `CHANGELOG.md` |
 | A script that tests | `tests/scripts/`, or `tests/fuzz/` when it makes its programs up |
 | Another tool to compare with | `tests/reference/NAME/`, with its own `package.json` and `setup.mjs` |
 | What a script leaves behind | A temporary folder, or one that `.gitignore` names |
@@ -162,6 +163,8 @@ you start, and use `blood test -k TEXT` while working.
 ## Pull requests
 
 - Work in small steps. Open a pull request as soon as one useful piece passes, then go on.
+- What people should read about goes into a file of its own, `release/changes/NAME.md`, with a heading of the changelog and your lines;
+  `release/changes/README.md` has an example. Nobody writes into `CHANGELOG.md`: a script puts the files there before a release.
 - `main` takes only pull requests, by GitHub's merge queue, and only when the three jobs of
   `.github/workflows/checks.yml` are green there:
   - "blood check, lint, test", on Linux, with `tests/scripts/run.mjs`; the only one that runs for a pull

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-<!-- Put a line under the heading it belongs to. Before the release, take out the headings with nothing under them, and this. -->
+<!-- Write nothing new here: it goes into a file of its own, release/changes/NAME.md. Only pull requests from before that folder still have a line here. -->
 
 ### New
 
