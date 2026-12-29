@@ -98,6 +98,7 @@ with `...rest` over lists and objects, except a value of type `any` with `[...]`
 crashes.
 A literal that is taken apart at once may hold only what its pattern names, an empty pattern asks
 as much of its value as another, and a default sees only the parameters before its own.
+One that stands right of `??` or `||` goes by what stands left of it instead: `({ n } = load() ?? { n: 1, more: 2 })`.
 A parameter that is a pattern without a type has the type its defaults say. In a callback it has the one its
 context says, which its default must fit.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
@@ -152,6 +153,9 @@ cannot be waited for or gone through, what is wrong with an iterator of your own
 The library is the real one: every global, class, enum and service of `@rbxts/types` and
 `@rbxts/compiler-types`, with `GetService`, `Instance` trees, `RBXScriptSignal`, `typeIs` and
 `Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does.
+
+Of our own library, `stream`, `integer` and `shuffle` of `bloodmoon/maths/random`, in games and models but not yet in packages. A game holds only
+the functions it uses. Its functions are imported by name: no `import *`, `import()` or `export … from`. See [library.md](library.md).
 
 ## Known differences
 
@@ -290,8 +294,6 @@ These mistakes of roblox-ts are kept, since the output is defined to be its own:
 
 - `CE.A.method()` on a `const enum` reads a table that is not there, and so does the bare name of a member in a computed
   initializer.
-- `for (let i = 0; i < 4; i++)` becomes Luau's own loop, which goes on from its own count, also when the body writes `i` behind a
-  `...` in a pattern (`[...[i]] = [2]`), under a `!` (`i! += 1`) or under a cast.
 - Where a namespace that only holds types stands before an exported class of its name, in a namespace `M`, `M.A` is `nil` when the
   program runs: the export is written before there is a class, or not at all when the two stand in different blocks of `M`. Put
   the namespace behind the class.

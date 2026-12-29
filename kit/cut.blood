@@ -1,0 +1,182 @@
+namespace kit
+
+// Our own library, `bloodmoon/...`. Its Luau is inside the program, and a game gets the functions it uses
+// with those they call. That needs modules that only declare functions: `local function` at the start of a
+// line, and `end` at the start of the line that closes it. One thing more is allowed above them, the line
+// `local state = {}`, for a module that keeps something as long as the game runs.
+
+/// The line of a module for what it keeps.
+const STATE: str = "local state = {}"
+
+/// A function of a module.
+priv struct Function {
+    name: str
+    /// With the comment above it.
+    text: str
+    /// The same without the lines that are comments: one that says "with its answer, or" hands nothing on.
+    code: str
+}
+
+priv fn functions_of(source: str) -> Vec<Function> {
+    let out: Vec<Function> = []
+    let name = ""
+    let text = ""
+    let code = ""
+    for line in source.lines() {
+        if name == "" && line.starts_with("local function ") {
+            let rest = line["local function ".len()..]
+            // `pick` of `pick<T>(list: { T })`.
+            let end: u64 = 0
+            while end < rest.len() && syntax.is_word_part(rest.byte(end)) { end += 1 }
+            name = rest[0..end].clone()
+        } else if name == "" && !line.starts_with("--") {
+            text = ""
+            continue
+        }
+        text.push("$line\n")
+        if !line.trim().starts_with("--") { code.push("$line\n") }
+        if name == "" || line != "end" { continue }
+        out.push(Function { name: std.mem.take(mut name), text: std.mem.take(mut text), code: std.mem.take(mut code) })
+    }
+    out
+}
+
+/// Whether `text` needs the function `name`: calls it or declares it, or hands it on, as in `task.spawn(name, x)` and
+/// `event:Connect(name)`. So a module hands a function on only right before `,` or `)`. In `name: number, max: number)`
+/// the last word is a type, and a function with a `name` of its own hands that on.
+priv fn needs_function(text: str, name: str) -> bool {
+    let is_own = has_own(text, name)
+    let at: u64 = 0
+    while (try text.find_from(name, at)) is .Ok(found) {
+        at = found + 1
+        let end = found + name.len()
+        if end == text.len() || !(text.byte(end) is '(' | ',' | ')') { continue }
+        if is_own && text.byte(end) != '(' { continue }
+        if found > 0 && syntax.is_word_part(text.byte(found - 1)) { continue }
+        let before = found
+        while before > 0 && text.byte(before - 1) == ' ' { before -= 1 }
+        if before == 0 || !(text.byte(before - 1) is '.' | ':' | '>' | '|') { return true }
+    }
+    false
+}
+
+/// Whether `text` has a parameter or a local called `name`.
+priv fn has_own(text: str, name: str) -> bool {
+    for line in text.lines() {
+        let code = line.trim().clone()
+        let from = code.find("function") ?? code.len()
+        let given = code[from + (code[from..].find("(") ?? code.len() - from)..].clone()
+        for before in ["(", ", "] {
+            for after in [":", ",", ")"] {
+                if given.contains("$before$name$after") { return true }
+            }
+        }
+        if code.starts_with("local function ") || !(code.starts_with("local ") || code.starts_with("for ")) { continue }
+        let end = code.find(" = ") ?? code.find(" in ") ?? code.len()
+        if has_word(code[0..end].clone(), name) { return true }
+    }
+    false
+}
+
+/// Whether `text` has the word `word`.
+priv fn has_word(text: str, word: str) -> bool {
+    let at: u64 = 0
+    while (try text.find_from(word, at)) is .Ok(found) {
+        at = found + 1
+        let end = found + word.len()
+        if (found == 0 || !syntax.is_word_part(text.byte(found - 1))) && (end == text.len() || !syntax.is_word_part(text.byte(end))) { return true }
+    }
+    false
+}
+
+/// The functions that `module` gives.
+pub fn functions(module: str) -> Vec<str> { [f.name.clone() for f in functions_of(source_of(module))] }
+
+/// What of `names` `module` does not have, or "". Its file would lack it without a word.
+pub fn lacks(module: str, names: Vec<str>) -> str {
+    let known = functions(module)
+    for n in names {
+        if !known.contains(n) { return n.clone() }
+    }
+    ""
+}
+
+/// The Luau of `module` with the functions `asked` and those they call, without what goes above it.
+pub fn luau_for(module: str, asked: Vec<str>) -> str { cut(source_of(module), asked) }
+
+priv fn cut(source: str, asked: Vec<str>) -> str {
+    let all = functions_of(source)
+    let needed: Set<str> = Set.new()
+    let next = asked.clone()
+    while next.len() > 0 {
+        let name = next.pop() ?? ""
+        if !needed.insert(name.clone()) { continue }
+        for f in all {
+            if f.name != name { continue }
+            for other in all {
+                if needs_function(f.code, other.name) { next.push(other.name.clone()) }
+            }
+        }
+    }
+    let parts = [f.text.clone() for f in all if needed.contains(f.name)]
+    let given = ["${f.name} = ${f.name}" for f in all if asked.contains(f.name)]
+    let keeps = source.lines().any({ l => l == STATE }) && parts.any({ p => has_word(p, "state") })
+    "${if keeps { "$STATE\n\n" } else { "" }}${std.text.join(parts, "\n")}\nreturn { ${std.text.join(given, ", ")} }\n"
+}
+
+/// What an author imports for `module`: `maths/init` is the one of `bloodmoon/maths`, and `init` that of `bloodmoon`.
+pub fn import_of(module: str) -> str {
+    if module == "init" { return "bloodmoon" }
+    "bloodmoon/${if module.ends_with("/init") { module[0..module.len() - "/init".len()].clone() } else { module.clone() }}"
+}
+
+// ---- The file in a game ----
+
+/// What the first line of every such file begins with. Only files with it are ours to change or remove.
+const OURS: str = "-- Written by Bloodmoon: "
+
+pub fn is_ours(text: str) -> bool { text.starts_with(OURS) }
+
+/// What a project uses of a module. Several projects can share one file, as the places of a game do.
+pub struct User {
+    /// Its project file, from the folder that has the runtime library.
+    pub config: str
+    pub names: Vec<str>
+}
+
+/// Who uses the file with `text`, as [[file_of]] wrote it there.
+pub fn users_in(text: str) -> Vec<User> {
+    let out: Vec<User> = []
+    if !is_ours(text) { return out }
+    let lines = text.lines()
+    for i in 1..lines.len() {
+        if !lines[i].starts_with("-- ") { break }
+        let parts = lines[i][3..].clone().split(": ")
+        if parts.len() < 2 { break }
+        let names = parts.pop() ?? ""
+        out.push(User { config: std.text.join(parts, ": "), names: names.split(", ") })
+    }
+    out
+}
+
+/// The Luau file of `module` for `users`, of whom there is at least one.
+pub fn file_of(module: str, users: Vec<User>) -> str {
+    let known = functions(module)
+    let sorted = users.clone()
+    sorted.sort_by { x, y => if x.config < y.config { .Less } else { .Greater } }
+    let head = "${OURS}what these projects use of ${import_of(module)}\n"
+    let asked: Vec<str> = []
+    for u in sorted {
+        // An older Bloodmoon may have had others.
+        let names = [n.clone() for n in known if u.names.contains(n)]
+        if names.len() == 0 { continue }
+        head.push("-- ${u.config}: ${std.text.join(names, ", ")}\n")
+        for n in names {
+            if !asked.contains(n) { asked.push(n.clone()) }
+        }
+    }
+    "$head\n${luau_for(module, asked)}"
+}
+
+/// The version of this program, which the package with the library's declarations has as well.
+pub const VERSION: str = "0.1.0-alpha.10"

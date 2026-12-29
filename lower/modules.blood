@@ -28,6 +28,8 @@ pub struct Place {
     pub optimized_loops: bool = true
     /// Where the lines of what the user wrote are, to mark them in the Luau, as `bloodmoon test` asks.
     pub marks: Vec<Mark> = []
+    /// By declaration file of Bloodmoon's own library that the program has: the module.
+    pub kit: Map<str, KitModule> = Map.new()
 }
 
 /// The arguments that lead `TS.import` from a file to a module.
@@ -89,7 +91,7 @@ pub fn Lower.import_call(mut l: Lower, a: syntax.Ast, id: u32, args: Vec<u32>) -
 }
 
 /// The name of the variable that holds a module: the end of its path.
-priv fn module_temp(spec: str) -> str {
+pub fn module_temp(spec: str) -> str {
     let parts = spec.split("/")
     let out: Vec<u8> = []
     let last = parts[parts.len() - 1].clone()
@@ -113,7 +115,7 @@ pub fn Lower.is_value(l: Lower, a: syntax.Ast, sym: u32) -> bool {
 }
 
 /// Whether the imported name `id` declares needs a variable: something reads it.
-priv fn Lower.keeps_import(l: Lower, a: syntax.Ast, id: u32) -> bool {
+pub fn Lower.keeps_import(l: Lower, a: syntax.Ast, id: u32) -> bool {
     let sym = l.c.b.of[id]
     let t = l.c.b.targets.lookup(sym) ?? check.Meant {}
     l.c.b.used.contains(sym) && l.is_value(a, t.value)
@@ -121,7 +123,7 @@ priv fn Lower.keeps_import(l: Lower, a: syntax.Ast, id: u32) -> bool {
 
 pub fn Lower.import_statement(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, id: u32) {
     let .Import { spec, name, space, items, type_only, bare, .. } = a.nodes[id].data else { return }
-    if type_only { return }
+    if type_only || l.kit_import(a, id) { return }
     if bare {
         done.push(.Call(l.import_expr(a, spec, false)))
         return
@@ -273,6 +275,15 @@ priv fn Lower.export_source(l: Lower, a: syntax.Ast, e: check.Export) -> str {
     }
 }
 
+/// What `e` exports: the variable `name`, but for a function of Bloodmoon's own library, which has none.
+priv fn Lower.export_source_value(mut l: Lower, a: syntax.Ast, e: check.Export, name: str) -> luau.Expr {
+    if a.nodes[e.node].data is .Specifier { name: outer, from, .. } {
+        let id = from ?? outer
+        if l.kit_value(a, id, l.c.b.uses.lookup(id) ?? l.c.b.of[id]) is .Some(value) { return value }
+    }
+    luau.name(name)
+}
+
 /// Ends the file by returning what it exports.
 pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.Stmt>) {
     let exports = luau.name("exports")
@@ -299,12 +310,12 @@ pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.
     if early {
         let all: Vec<luau.Stmt> = [.Local { names: [exports.clone()], values: [.Table([])] }]
         all.append_move(std.mem.take(mut body))
-        for p in pairs { all.push(.Assign { target: export_place(a, p.0), op: "=", value: luau.name(p.1) }) }
+        for p in pairs { all.push(.Assign { target: export_place(a, p.0), op: "=", value: l.export_source_value(a, p.0, p.1) }) }
         all.push(.Return([move exports]))
         body = move all
     } else if pairs.len() > 0 {
         let fields: Vec<luau.Field> = []
-        for p in pairs { fields.push(luau.Field { key: export_key(a, p.0), value: luau.name(p.1) }) }
+        for p in pairs { fields.push(luau.Field { key: export_key(a, p.0), value: l.export_source_value(a, p.0, p.1) }) }
         body.push(.Return([.Table(move fields)]))
     } else if l.place.is_module && !ends_returning(body) {
         body.push(.Return([.Nil]))

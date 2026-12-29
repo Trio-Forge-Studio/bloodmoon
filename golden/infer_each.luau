@@ -33,12 +33,12 @@ local function values()
 end
 local function merge(base, change)
 	local _object = {}
-	if base then
+	if type(base) == "table" then
 		for _k, _v in base do
 			_object[_k] = _v
 		end
 	end
-	if change then
+	if type(change) == "table" then
 		for _k, _v in change do
 			_object[_k] = _v
 		end

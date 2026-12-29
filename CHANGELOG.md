@@ -17,15 +17,29 @@
 
 #### Loops and `switch`
 
+- **A counting loop sees every write to its variable**: behind a `!`, as in `for (let i = 0; i < 9; i++) { i! += 2; }`, behind a cast, and behind a
+  `...` in a pattern. The loop went on from its own count as if nothing had been written, without an error and as with roblox-ts.
+  `bloodmoon/no-miscompiled` no longer warns of it. In such a loop a variable named like a global of Luau, such as `type`, is refused now, as in
+  every other loop. Give it another name.
 - In `for (let i = 0; …)`, a second `i` inside the body, as in `if (…) { const i = "text"; continue; }`, no longer takes the place of the loop's own
   in the next turn. As with roblox-ts, the loop then stopped with an error or counted on from the wrong number.
   0.1.0-alpha.10 also has this with a `continue` in a `switch`, which was right in 0.1.0-alpha.9.
 
 #### Functions and classes
 
+- **The fields of a class are set before the parameters of its constructor get their defaults**, as in JavaScript, in a class that extends nothing.
+  With `const ids = [1, 2]` and `class Pair { a = ids.pop(); constructor(readonly b = ids.pop()) {} }`, `new Pair()` now has `a` 2 and `b` 1.
+  It was the other way round, and roblox-ts has it so. You only see it where a default and a field both do something, such as
+  taking from one list or counting up. Fields whose values use `this` still find what `constructor(private speed: number)` sets.
+
 #### `try`, promises and generators
 
 #### Lists, maps, sets and texts
+
+- **`{ ...value }` copies nothing when `value` has the type `unknown`, `any`, `object` or `{}` and is no object**, as in `{ ...(settings || {}) }` with
+  `settings: unknown`. A number or `true` there stopped the game with an error, as with roblox-ts. The same in JSX, `<frame {...value} />`.
+- `list[key]` finds the place that a text such as `"0"` names where the type of `key` hangs on a type parameter, as `keyof T` does, or is any text. It
+  gave `undefined` in 0.1.0-alpha.10 alone, without an error. It is right as well in a function that has a variable called `tonumber`.
 
 #### Names
 
@@ -37,6 +51,9 @@
 - **The compiler crashed when an enum read a `const` that leads back to itself through another file.**
 
 #### Types and errors
+
+- An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
+  `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
 
 #### Builds, `--watch` and the command line
 
@@ -51,9 +68,7 @@
 
 #### The linter and the editor
 
-### Faster
-
-#### The linter and the editor
+- `bloodmoon lint` did not end in a project whose interfaces fork and meet again over many levels.
 
 ### Faster
 
