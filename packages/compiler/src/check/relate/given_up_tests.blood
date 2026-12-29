@@ -67,3 +67,38 @@ test "a check that gives up thousands of comparisons tells of the first at each 
     let told = told_of(60, 100)?
     assert told > 0 && told < 10
 }
+
+/// Whether 2859 is among the problems of `body`, where the first `pick` is given up and the second fits.
+priv fn is_told(body: str) -> bool fails { syntax.Syntax } {
+    let text = "$CODES\ndeclare const y: Code & Side;\ndeclare function pick(p: Code | false): string;\ndeclare function pick(p: Side): number;\ndeclare function more(): boolean;\n$body\n"
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", text)?
+    let c = start(a)
+    c.r.most = 80000
+    c.check_file(a, 0)
+    c.complete(a, [0])
+    c.diags.any { d => d.code == 2859 }
+}
+
+// Only what one comparison said without an end stands between these and a program that is taken. TypeScript never takes it back.
+test "a comparison that was given up is told of wherever it was asked first" {
+    let lost: Vec<str> = []
+    let all = [
+        "export const one = pick(y);",
+        "export const one = later(); function later() { return pick(y); }",
+        "export function one() { let v: string | number = 0; while (more()) { v = both(v, pick(y)); } return v; }\ndeclare function both(a: unknown, b: number): string;",
+        "export function one() { let v; while (more()) { v = both(v, pick(y)); } return v; }\ndeclare function both(a: unknown, b: number): string;",
+        "export function one() { for (let v = 0; more(); v = pick(y)) { more(); } }",
+        "export const one = call(pick(y));\ndeclare function call(a: boolean): void;",
+        "export const one = call(pick(y));\ndeclare function call(a: boolean): void;\ndeclare function call(a: symbol): void;",
+        "export const one = call(pick(y));\ndeclare function call(a: string): void;\ndeclare function call(a: number): void;",
+        "export const one = call(() => pick(y));\ndeclare function call(a: () => string): void;\ndeclare function call(a: () => number): void;",
+        "export const one = call((n) => pick(y));\ndeclare function call<T>(a: (n: number) => T): T;",
+        "export const one = held.map(() => pick(y));\ndeclare const held: { map<T>(each: () => T): T };",
+        "export function one<T extends { a: string }>(t: T, o: { [K in keyof T]: () => void }, k: keyof T) { o[pick(y) as never as keyof T]; }",
+        "export class One { a = later; b = this.a(); }\nfunction later() { return pick(y); }",
+        "export const { a = pick(y) } = {} as { a?: number };",
+        "export enum One { A = pick(y) }"
+    ]
+    for body in all { if !is_told(body)? { lost.push(body.clone()) } }
+    assert std.text.join(lost, "\n") == ""
+}
