@@ -56,7 +56,7 @@ local function to_milliseconds(seconds: number): number
 	return math.floor(seconds * 1000 + 1e-3)
 end
 
--- parts: instances, clock, cloud, pages, is_server, by_side(text), player_count()
+-- parts: instances, clock, cloud, pages, is_server(), by_side(text), player_count()
 return function(parts: any)
 	local instances, clock, cloud = parts.instances, parts.clock, parts.cloud
 
@@ -680,10 +680,15 @@ return function(parts: any)
 
 	local objects: { [string]: any } = {}
 
-	local function open(is_ordered: boolean, name: string, scope: string?): any
-		if not parts.is_server then
-			error(parts.by_side("Data stores can only be accessed by game servers."), 0)
+	-- Roblox's own text, as Studio 0.751 has it, and it fails as soon as a store is opened.
+	local function only_server()
+		if not parts.is_server() then
+			error(parts.by_side("DataStore can't be accessed from client"), 0)
 		end
+	end
+
+	local function open(is_ordered: boolean, name: string, scope: string?): any
+		only_server()
 		local label = table.concat({ tostring(is_ordered), name, scope or "" }, SPLIT)
 		local object = objects[label]
 		if not object then
@@ -746,6 +751,7 @@ return function(parts: any)
 			end,
 
 			ListDataStoresAsync = function(_: any, prefix: any, size: any, cursor: any): any
+				only_server()
 				local begin = if prefix == nil then "" else prefix
 				kind.check(begin, "string", 1, "ListDataStoresAsync")
 				local many = page_size(size, 32, "ListDataStoresAsync", 2)

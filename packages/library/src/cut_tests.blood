@@ -32,11 +32,30 @@ test "a game gets the state of a module with a function that has something in it
     assert !luau_for("maths/random", ["stream"]).contains("local state")
 }
 
+test "a module that fills a table is given whole" {
+    let source = "local kept = {}\nlocal core = {}\n\nfunction core.set(x)\n\tkept.x = x\nend\n\nlocal function own()\nend\n\ncore.own = own\ncore.a.b = 1\nreturn core\n"
+    assert table_of(source) == "core" && given_by(source) == ["set", "own"]
+    assert cut(source, ["set"]) == source
+    assert functions("state/init").contains("scopeIn") && functions("state/init").contains("report") && needs("state/init", ["set"]).len() == 0
+}
+
+test "a module gets what it uses of another one" {
+    let source = "-- What this is.\nlocal core = require(script.Parent.state)\nlocal maths = require(script.Parent.maths)\nlocal state = {}\n\nlocal function set(x)\n\tstate.x = core.state(x) -- as core.other does\n\tcore.set(core.state(1), mycore.no, x.core.no)\nend\n\n-- Not core.own.\nlocal function none()\nend\n"
+    let load = "local core = require(script.Parent.state)\n"
+    assert cut(source, ["set"]).starts_with("${load}local state = {}\n\nlocal function set(") && cut(source, ["none"]).starts_with("-- Not core.own.\n")
+    assert used_ways(source, ["set"]) == [(".Parent.state", "state"), (".Parent.state", "set")] && used_ways(source, ["none"]).len() == 0
+    assert led_to("ui/init", ".Parent.state") == "state/init" && led_to("ui/list", ".Parent.Parent.state") == "state/init"
+    assert led_to("init", ".state") == "state/init" && led_to("maths/init", ".random") == "maths/random" && led_to("ui/init", ".Parent") == "init"
+}
+
 test "a module holds nothing but functions and comments, and its state above them" {
     for module in modules() {
+        if table_of(source_of(module)) != "" { continue }
         let inside = false
         let may_have = true
+        let loads = [l.line.clone() for l in loads_of(source_of(module))]
         for line in source_of(module).lines() {
+            if loads.contains(line) && may_have { continue }
             if line == STATE && may_have {
                 may_have = false
                 continue
@@ -54,10 +73,16 @@ test "a module holds nothing but functions and comments, and its state above the
 
 test "what is inside the program is what lies beside it" {
     provide { std.sys.Host } {
-        for module in modules() {
-            let folder = if module.starts_with("framework/") { "framework" } else { "library" }
-            assert std.sys.Fs.read_text("packages/$folder/modules/$module.luau")? == source_of(module)
+        let found: u64 = 0
+        for package in std.sys.Fs.list("packages")? {
+            for module in modules() {
+                let path = "packages/${package.name}/modules/$module.luau"
+                if !std.sys.Fs.exists(path)? { continue }
+                found += 1
+                assert std.sys.Fs.read_text(path)? == source_of(module)
+            }
         }
+        assert found == modules().len()
     }
 }
 
@@ -96,6 +121,8 @@ test "a module hands its functions on only where the cut sees it" {
     }
     for right in ["\tlater(1) -- or later", "\tx.later = 1", "\tif x ~= later or y then", "\ttask.spawn(later, 1)", "\treturn latest"] { assert unseen(right, "later") == "" }
     for module in modules() {
+        // A module that a game gets whole is not cut.
+        if table_of(source_of(module)) != "" { continue }
         for f in functions_of(source_of(module)) {
             for name in functions(module) { assert unseen(f.text, name) == "" }
         }
@@ -107,8 +134,11 @@ test "the cut sees every function of the library" {
     assert typed.contains("local function pick<T>(") && typed.contains("return { pick = pick }") && !typed.contains("other")
     for m in modules() {
         let names = functions(m)
+        assert names.len() > 0 && lacks(m, names) == "" && lacks(m, ["nothing"]) == "nothing"
+        // What it calls of another module is there.
+        for (other, name) in needs(m, names) { assert lacks(other, [name.clone()]) == "" }
+        if table_of(source_of(m)) != "" { continue }
         assert names.len() == source_of(m).lines().filter({ l => l.starts_with("local function ") }).len()
         for n in names { assert luau_for(m, [n.clone()]).contains("return { $n = $n }") }
-        assert lacks(m, names) == "" && lacks(m, ["nothing"]) == "nothing"
     }
 }
