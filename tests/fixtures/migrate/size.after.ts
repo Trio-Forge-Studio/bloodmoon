@@ -140,3 +140,35 @@ use(numbers
 if (map.size === 0) use(1);
 if (map.size) use(2);
 use(map.size + map.size, seen.size + 1);
+
+// In an array pattern `size` is only the name of a variable: nothing is taken by it.
+declare function measure(): LuaTuple<[number, number]>;
+declare const rows: Array<[number, number]>;
+{
+	const [size, other] = measure();
+	use(size, other);
+	let [first, second] = [size, other];
+	[first, size] = measure();
+	use(first, second);
+}
+for (const [x, size] of rows) use(x, size);
+use(rows.map(([x, size]) => x + size));
+function spread([size]: Array<number>) {
+	use(size);
+}
+use(spread);
+
+// An object pattern inside one takes it all the same.
+declare const lists: Array<Array<number>>;
+for (const [{ size }] of [lists]) use(size);
+
+// In a class: the first value of a field, and an index from the end.
+class History {
+	private readonly past = new Array<string>();
+	private count = this.past.length;
+	last() {
+		return this.past[this.past.length - 1];
+	}
+}
+use(History);
+for (const i of $range(list.length - 1, 0, -1)) use(list[i]);
