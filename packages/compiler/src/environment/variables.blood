@@ -1,0 +1,98 @@
+// Translated from dotenv (BSD-2-Clause, (c) 2015 Scott Motte) and rbxts-transform-env (MIT, (c) 2020
+// Jonathan), and changed.
+namespace environment
+
+// What a build takes from the environment and from a `.env` file. Its values may be secrets: they go into the
+// code, and never into a message or a file that outlives the build; `secrets.blood` sees to the messages.
+
+/// The variables a build has.
+pub struct Variables {
+    known: Map<str, str>
+}
+
+/// Those of the process, then those that only `.env` in the folder `folder` has.
+///
+/// A layer that notes what a build reads has torn its notes once a variable is asked for, so
+/// `.env` is read after that: no trace of it may stay.
+pub fn read(folder: str) -> Variables needs { std.sys.Fs, std.sys.Env } {
+    let known: Map<str, str> = Map.new()
+    for e in std.sys.Env.vars_bytes() {
+        let name = e.key.to_str() catch { std.Malformed { .. } => continue }
+        let value = e.value.to_str() catch { std.Malformed { .. } => continue }
+        known.insert(move name, move value)
+    }
+    let text = std.sys.Fs.read_text(rojo.join(folder, ".env")) ?? ""
+    for v in parse(text) {
+        // Windows takes names for the same that differ in their case.
+        if std.sys.Env.var_bytes(v.0) is .Some(_) { continue }
+        known.insert(v.0.clone(), v.1.clone())
+    }
+    Variables { known: move known }
+}
+
+pub fn Variables.get(v: Variables, name: str) -> Option<str> { v.known.lookup(name) }
+
+/// Gives `name` the value `value`, if it has none.
+pub fn Variables.add(mut v: Variables, name: str, value: str) {
+    if !v.known.contains(name) { v.known.insert(name.clone(), value.clone()) }
+}
+
+/// The names and values in the text of a `.env` file, as dotenv 8 reads them. Of a name that is
+/// there again, the last value counts.
+pub fn parse(text: str) -> Vec<(str, str)> {
+    let last: Map<str, str> = Map.new()
+    for line in text.replace("\r", "\n").split("\n") {
+        let s = trimmed(line)
+        let end: u64 = 0
+        while end < s.len() && is_name(s.byte(end)) { end += 1 }
+        if end == 0 { continue }
+        let rest = trimmed(s[end..])
+        if !rest.starts_with("=") { continue }
+        // What follows the value counts for its quotes.
+        let cut = line.find("=") ?? { continue }
+        last.insert(s[0..end].clone(), value_of(line[cut + 1..]))
+    }
+    let out: Vec<(str, str)> = []
+    for name in last.keys_view() { out.push((name.clone(), last.lookup(name) ?? "")) }
+    out
+}
+
+priv fn is_name(c: u8) -> bool { c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '.' || c == '-' }
+
+/// The value written after the `=`.
+priv fn value_of(text: str) -> str {
+    let bare = trimmed(text)
+    if bare == "" { return bare }
+    // White space before it is left out, and after it is a part of it.
+    let start = text.find(bare) ?? 0
+    let own = text[start..].clone()
+    let first = own.byte(0)
+    if first != '"' && first != '\'' || own.byte(own.len() - 1) != first { return bare }
+    // A quote alone is both.
+    if own.len() == 1 { return own }
+    let inside = own[1..own.len() - 1].clone()
+    if first == '"' { inside.replace("\\n", "\n") } else { inside }
+}
+
+/// What JavaScript takes for white space.
+priv fn is_space(c: u32) -> bool {
+    c == ' ' || c >= 9 && c <= 13 || c == 0xA0 || c == 0x1680 || c >= 0x2000 && c <= 0x200A || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+/// JavaScript's `trim`.
+pub fn trimmed(text: str) -> str {
+    let start = text.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    for c in text.chars() {
+        let size = char_size(c)
+        if !is_space(c) {
+            if start == text.len() { start = at }
+            end = at + size
+        }
+        at += size
+    }
+    if end == 0 { "" } else { text[start..end].clone() }
+}
+
+priv fn char_size(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }

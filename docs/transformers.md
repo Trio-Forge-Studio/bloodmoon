@@ -128,7 +128,7 @@ process counts before the same one in the file.
 **The values can be secret.** They go into the Luau, as in roblox-ts, and with `--writeTransformedFiles` into
 that. Nowhere else: a build that asked for a variable is not kept for the next one, so no trace of
 the values or of `.env` stays under `node_modules`, and errors show stars where roblox-ts shows the
-value (`packages/compiler/src/project/secrets.blood`). A change here has to keep it so.
+value (`packages/compiler/src/environment/`). A change here has to keep it so.
 
 ## The reference
 

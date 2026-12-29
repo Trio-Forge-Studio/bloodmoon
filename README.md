@@ -150,8 +150,8 @@ Bloodmoon is not a fork, but much of it is translated from these projects:
   Jonathan: `packages/compiler/src/debug/`, with its Git part from
   [git-repo-info](https://github.com/rwjblue/git-repo-info), MIT, © 2022 rwjblue.
 - [rbxts-transform-env](https://github.com/roblox-aurora/rbxts-transform-env), MIT, © 2020
-  Jonathan: `packages/compiler/src/env/`, with how it reads `.env` from [dotenv](https://github.com/motdotla/dotenv),
-  BSD-2-Clause, © 2015 Scott Motte.
+  Jonathan: `packages/compiler/src/env/` and `packages/compiler/src/environment/`, with how it reads `.env` from
+  [dotenv](https://github.com/motdotla/dotenv), BSD-2-Clause, © 2015 Scott Motte.
 - [Hashids](https://github.com/niieani/hashids.js), MIT, © 2012-2021 Bazyli Brzóska and Ivan
   Akimov, which Flamework uses for short identifiers.
 
