@@ -26,7 +26,7 @@ end
 -- What is in these, a client does not have.
 local HIDDEN = { "ServerStorage", "ServerScriptService" }
 
-local function is_hidden(object: any): boolean
+function copy.is_hidden(object: any): boolean
 	for _, class in HIDDEN do
 		if object:FindFirstAncestorOfClass(class) then
 			return true
@@ -55,7 +55,7 @@ local function one(value: any, way: Way, open: { [any]: boolean }): any
 		local made = buffer.create(size)
 		buffer.copy(made, 0, value)
 		return made
-	elseif found == "Instance" and way == "client" and is_hidden(value) then
+	elseif found == "Instance" and way == "client" and copy.is_hidden(value) then
 		return nil
 	elseif found ~= "table" then
 		return value

@@ -64,7 +64,15 @@ local function connect(self: any, method: string, work: any, once: boolean): any
 	if state.guard then
 		state.guard()
 	end
-	local link = { signal = state, connected = true, dropped = false, ran = false, once = once, work = work }
+	local link = {
+		signal = state,
+		connected = true,
+		dropped = false,
+		ran = false,
+		once = once,
+		work = work,
+		owner = state.clock.owner(),
+	}
 	table.insert(state.links, link)
 	if state.opened then
 		state.opened()
@@ -128,7 +136,11 @@ local function call(state: any, link: any, args: any)
 			state.clock.resume(link.thread, table.unpack(args, 1, args.n))
 		end
 	else
-		state.clock.resume(state.clock.create(link.work), table.unpack(args, 1, args.n))
+		-- An error in a handler is of the one who connected it, whoever fires.
+		local clock = state.clock
+		clock.run_for(link.owner, function()
+			clock.resume(clock.create(link.work), table.unpack(args, 1, args.n))
+		end)
 	end
 end
 

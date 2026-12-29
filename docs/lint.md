@@ -103,7 +103,7 @@ A project can forbid what only it forbids, with a piece of code that has holes:
 			"game/is-empty": {
 				"find": "$X.size() === 0",
 				"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
-				"message": "size() counts every entry of $X. Use $X.isEmpty()."
+				"message": "Write $X.isEmpty()."
 			},
 			"game/no-print": { "find": "print($$$)", "message": "Use the logger." }
 		},
@@ -164,7 +164,7 @@ What else a rule can ask for. All of them have to hold:
 	"find": "$X.size() > 0",
 	"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
 	"fix": "!$X.isEmpty()",
-	"message": "size() counts every entry of $X. Use !$X.isEmpty()."
+	"message": "Write !$X.isEmpty()."
 }
 ```
 
@@ -322,6 +322,7 @@ JavaScript, and it is only reported where it goes wrong each time that it runs.
 | `export type * from "./b"` in `a.ts`, where `b.ts` has `export * from "./a"`. Also over more files | neither file exports the values it declares itself | The names: `export type { T } from "./b"`, or `export { own } from "./a"` |
 | A function that one `case` declares and another uses, also a class or an `enum` where the first case runs on into the other | an error: each case has only its own | The declaration above the `switch` |
 | `names[16]`, where `names` is `{ "16": "a" }`, or `names["16"]` where it is `{ 16: "a" }`. Also in a class, and `{ "16": "a" }` where a `Record<number, string>` is asked for | nil: 16 and `"16"` are two keys | The key as it is written, which `--fix` puts into the read |
+| `list[0]`, where `list` is an `ArrayLike`, and `list[i]` in a loop `for (let i = 0; ...)`. Nothing is said of `list[1]` or `list[i + 1]`, where you may count from 1 already | nil at 0: `list[1]` is the first element | A `ReadonlyArray` |
 | `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
 | `import Id = Types.Id`, where `Types` holds only types or is a `const enum` | the whole file fails to load | `type Id = Types.Id`, which `--fix` writes where the type takes no other types |
 | `const Id = 1; import Id = Types.Id`, where the second is only a type | `Id` is nil below the alias | Another name for the alias |
@@ -354,7 +355,8 @@ for (const enemy of enemies) think(enemy, count);
 
 Luau does not keep how many entries a table with keys has. So `size()` of a `Map` or a `Set` goes over all of them, and in a
 loop it does so in each turn. In a loop over 40 enemies that moved each of them, too, asking once before the loop saved 15 % of the
-time of the whole loop. The more entries there are, the more it saves. Arrays and strings know their size, and nothing is said of them.
+time of the whole loop. The more entries there are, the more it saves. Arrays and strings know their size, and nothing is said of them. Nor of
+`players.size() > 0`, `=== 0` and `!players.size()`: they only look whether anything is there, and count nothing.
 
 The rule is quiet where the size may be another in the next turn: the loop changes the `Map`, assigns another to its name, hands it to a function, calls a
 function of the same file that changes it, or waits. It is also quiet in the condition of a `while`, and where the loop ends right after.
@@ -393,6 +395,7 @@ says what to write.
 | `bloodmoon/no-key-press-while-typing` | warn | yes | |
 | `bloodmoon/no-missed-players` | off | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
+| `bloodmoon/no-server-only` | warn | yes | |
 | `bloodmoon/no-stale-character` | warn | yes | |
 | `bloodmoon/no-tree-walk-each-frame` | warn | yes | |
 | `bloodmoon/no-uncleared-player-map` | warn | yes | |
@@ -497,6 +500,31 @@ Nothing is said of:
 
 There is no fix. `math.random(0, -1)` is an error, so with an empty array the right line fails where the wrong one gave `undefined`.
 Check for an empty array first if there can be one.
+
+### `bloodmoon/no-server-only`
+
+```ts
+// In StarterPlayerScripts
+import { ServerStorage } from "@rbxts/services"; // reported
+
+const maps = ServerStorage.WaitForChild("Maps"); // waits forever
+```
+
+What is in `ServerStorage` and `ServerScriptService` never gets to a player: Roblox does not
+[replicate](https://create.roblox.com/docs/reference/engine/classes/ServerStorage) it. A script of the player can ask for the service, but finds nothing in it.
+What both sides need belongs in `ReplicatedStorage`.
+
+The rule looks at files that only players run, going by your Rojo project:
+
+- those in `StarterPlayerScripts`, `StarterGui` and `ReplicatedFirst`;
+- in `StarterPack` and `StarterCharacterScripts`, each `.client.ts`. The server runs scripts there, too, and they may load the modules beside them;
+- any other module that these files import and no other file does. This is only known when you run `bloodmoon lint`: an editor does not see
+  every file that imports the one you have open.
+
+A `.server.ts` runs on the server wherever it is, so nothing is said of it or of what it imports. An import that only takes types does not count.
+
+It reports each `game.GetService("ServerStorage")`, `game.ServerStorage` and import from `@rbxts/services` once, and not each use. It is quiet where the
+code asks for the side first: inside `if (RunService.IsServer())`, after `if (!RunService.IsServer()) return;` or after an `assert` of it.
 
 ### `bloodmoon/no-stale-character`
 

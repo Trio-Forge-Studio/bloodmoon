@@ -10,6 +10,10 @@
   `Workspace.Map.Shop.Counter` then has a type, and so has `Workspace.Map.WaitForChild("Shop")`. Commit the file, and run the command again when
   the map changes. `--check` tells your continuous integration when it is out of date, and `--place map.rbxl` adds what only a place file has.
   [What is in the file](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/rojo.md#types-of-the-instances-in-the-game).
+- `bloodmoon lint` has a new rule, 143 in all:
+  - `bloodmoon/no-server-only`, on as a warning: `ServerStorage` or `ServerScriptService` in a script of the player, which finds nothing in there.
+- `bloodmoon/no-miscompiled` also reports `list[0]` where `list` is an `ArrayLike`, and `list[i]` in a loop that begins at 0: in Luau the first element is
+  `list[1]`. A `ReadonlyArray` is right. It is quiet about `list[1]` and `list[i + 1]`, where you may count from 1 already.
 
 ### Changed
 
@@ -31,6 +35,9 @@
   With `const ids = [1, 2]` and `class Pair { a = ids.pop(); constructor(readonly b = ids.pop()) {} }`, `new Pair()` now has `a` 2 and `b` 1.
   It was the other way round, and roblox-ts has it so. You only see it where a default and a field both do something, such as
   taking from one list or counting up. Fields whose values use `this` still find what `constructor(private speed: number)` sets.
+- **A function that gives several values could lose all but the first**, when its type is an interface of a package that extends `LuaTuple`, such as
+  `interface Row extends LuaTuple<[number, string]> {}`. `const row = read()` kept the first value in place of a table of both, without an error.
+  The same could happen with such an interface in another file of your game, when the build used several cores.
 
 #### `try`, promises and generators
 
@@ -45,28 +52,49 @@
 
 #### Types and errors
 
+- **`if (value)` could take `0`, `NaN` and `""` for true** where the type of `value` is a type parameter whose bound names no property, such as
+  `T extends Omit<{ id: number }, "id">` or `T extends Partial<U>`. The same goes for `!value`, `value || other` and `value ? a : b`.
 - **The error for a name that you cannot use says which name it is, why, and what to do**: "Cannot use the name `next`, which the compiled Luau
   needs for itself. Give it another name." It was "Cannot use identifier reserved for compiler internal usage.", as with roblox-ts. The errors for
   Luau's keywords, for names with characters that Luau does not take, and for the members `new` and `__index` of a class do the same.
 - An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
   `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
+- **What `{ ...value }` and `<Frame {...value} />` make of a union has the fixed order of TypeScript 7.1 too.** Where the members of the union are
+  objects, their order could still hang on which type was read first, in error messages, in `.d.ts` files and in what Flamework writes for such a
+  type. A guard accepts the same as before. If your game packs data of a type that you take from such a spread, as with `typeof`, read
+  "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more.
 
 #### Builds, `--watch` and the command line
 
 - **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
   went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
-- **A build after an edit could miss an error, or leave old Luau, in a file that you did not edit** when the edit gave a function a variable of its
-  own with the name of one around it, such as `let x = 0;`, or took that away. With 0.1.0-alpha.10 and before, delete `out/` once after such an
-  edit.
+- **A build after an edit could miss an error in a file that you did not edit, or leave old Luau there that runs wrong**, when several things in the
+  edited file had one name, such as a variable `x` of the file and a parameter or a local variable `x` of a function. An edit that began or ceased
+  to assign the variable in a function, or to declare one of that name there, could go unseen. With 0.1.0-alpha.10 and before, delete `out/` once
+  after such an edit.
 - **With `noUnusedLocals`, a build after an edit could be wrong about a private member that only another file reads**, by `object["name"]`. When
   that file no longer read it, nothing said that it is unused now. And with Flamework, in watch mode or with `"incremental": true`, an edit of the
   class stopped the build with TS6133, though the other file still read it. Delete `out/` once to get out of that with an older version.
+
+#### `bloodmoon test`
+
+- **`FireServer` and `InvokeServer` give your server code a player**, `Player1`, who joins with the first call. It was `undefined`, so a
+  handler that reads `player.UserId` failed. `Players.LocalPlayer` stays `undefined`.
+- **A remote in `ServerStorage` or `ServerScriptService` no longer reaches the client**, as in the game. `FireServer` and `InvokeServer` on it are an
+  error, and `FireClient` and `FireAllClients` print that nobody gets this. Put the remote in `ReplicatedStorage`.
+- When code that an earlier test started throws during another one, the message names the test that started it.
+- `bloodmoon test src/server/save.spec.ts` finds the file by the path that the report shows. It said that there are no spec files, as only the
+  path in the output counted.
+- `bloodmoon test -t NAME` warns when no test has that name. It ended as if all was well.
 
 #### The linter and the editor
 
 - `bloodmoon lint` did not end in a project whose interfaces fork and meet again over many levels.
 
 ### Faster
+
+- A long list whose type you wrote down, such as `const all: Enemy[] = [new Bat(), new Wolf(), …]`, takes less time to check when each entry
+  is of a class of its own.
 
 ## 0.1.0-alpha.10
 
