@@ -29,7 +29,7 @@ either.
 
 ## A release
 
-1. A pull request with the version in `package.blood`, `main.blood` and `packages/library/src/cut.blood`, and what is new under
+1. A pull request with the version in `apps/bloodmoon/package.blood`, `apps/bloodmoon/src/main.blood` and `packages/library/src/cut.blood`, and what is new under
    `## VERSION` in `CHANGELOG.md`. Run `node packages/docs/copy.mjs` for it, so that `bloodmoon docs` shows the site's pages as they are then.
 2. Has it got slower since the last release? When it is on `main`: `gh workflow run packages.yml --ref main`, which publishes
    nothing, and when that run is done, on a Linux machine with little else to do:

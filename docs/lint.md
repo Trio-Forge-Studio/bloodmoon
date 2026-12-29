@@ -296,6 +296,8 @@ Other differences:
     function or method for a type, as in `function UDim() {}` and then `UDim + 1`.
   - `no-user-defined-lua-tuple`: a `LuaTuple` or a `$tuple` of your own, and where you declare them. One that is Roblox's under your name is
     still reported, such as `type LuaTuple<T extends Array<any>> = globalThis.LuaTuple<T>`: the compiler goes by the type.
+  - `misleading-lua-tuple-checks`: a `LuaTuple` of your own that is one value in Luau, such as `type LuaTuple<T> = { first: T }`. There `if (x)`
+    asks what it says. One that the compiler writes as several values is still reported.
 - `no-user-defined-lua-tuple` says nothing where the place asks for a `LuaTuple`, since there is nothing else to write: of
   `store.UpdateAsync(key, (old) => $tuple(next))`, also with `LuaTuple<[Save]>` as the return type of that function, and of a `$tuple` that is given
   to a parameter of that type. The place is a call, a property or a variable whose type wants one back. `function pair() { return $tuple(1, 2); }` is
@@ -1117,7 +1119,7 @@ same, also in its spaces.
 
 - `misleading-lua-tuple-checks`: after a line that ends without a semicolon, `x = get()` becomes
   `;[x] = get()`, and `a as T && b` becomes `;(a as T)[0] && b`. `(x) = get()` becomes `[x] = get()`, not
-  `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is no array.
+  `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is marked as one and is no array.
   `const x = get()` becomes `const [x] = get()` only where the program just asks whether there is an `x`, as in `if (x)`.
   Where it reads more, as in `x[1]`, `use(x)` and `return x`, or gives `x` something else later, there is none, and `if (x)`
   becomes `if (x[0])`. Then the plugin's fixes do both at once: `const [x] = get()` and `if (x[0])`. `x = get()` has one where
@@ -1236,8 +1238,8 @@ same, also in its spaces.
 
 For one of our own, which no plugin has, the group is `packages/lint/src/speed.blood` or, about Roblox, `packages/lint/src/engine.blood`. The examples are in
 `packages/lint/src/speed_tests.blood` and `packages/lint/src/engine_tests.blood`. A new place where the Luau does something else than the TypeScript says is a
-case of `bloodmoon/no-miscompiled`: a function in a `lint/miscompiled_*.blood` that `packages/lint/src/no_miscompiled.blood` calls, with its
-examples in `packages/lint/src/no_miscompiled_tests.blood` and the proof in a `tests/fixtures/miscompiled_*.ts`, which `node tests/scripts/run.mjs miscompiled` runs
+case of `bloodmoon/no-miscompiled`: a function in a `lint/rules/miscompiled_*.blood` that `packages/lint/src/rules/no_miscompiled.blood` calls, with its
+examples in `packages/lint/src/rules/no_miscompiled_tests.blood` and the proof in a `tests/fixtures/miscompiled_*.ts`, which `node tests/scripts/run.mjs miscompiled` runs
 beside JavaScript. For the others, see the steps below.
 
 Every rule in the tables above also needs its words and an example in `apps/site/src/lib/rule-examples.mjs`: without them the website does not
@@ -1249,7 +1251,7 @@ build. `node apps/site/check-rules.mjs PROGRAM` lints the examples, and `node pa
    Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
    line, what ours writes in `packages/lint/src/repairs_tests.blood`, and a line in the section above.
    `// unused comments: warn` there has comments that silence nothing reported too.
-2. Give it a file of its own in `packages/lint/src/`, with a function that looks at one node, and its lines in the file
+2. Give it a file of its own in `packages/lint/src/rules/`, with a function that looks at one node, and its lines in the file
    of its group: `packages/lint/src/roblox_rules.blood`, `packages/lint/src/written_types.blood`, `packages/lint/src/names.blood`, `packages/lint/src/style.blood`,
    `packages/lint/src/conditions.blood`, `packages/lint/src/statements.blood`, `packages/lint/src/promises.blood`, `packages/lint/src/values.blood`, `packages/lint/src/written.blood`,
    `packages/lint/src/own_names.blood`.
