@@ -3,7 +3,7 @@
 Write TypeScript for Roblox, and see what is wrong before you build. This extension brings the linter, the formatter and the Luau of
 [Bloodmoon](https://bloodmoon-rbx.dev), a toolchain for making Roblox games in TypeScript, into your editor. It works in roblox-ts projects too.
 
-![VS Code underlines a variable, and the light bulb offers to fix the problem or to disable the rule for this line](https://raw.githubusercontent.com/Trio-Forge-Studio/bloodmoon/HEAD/vscode/images/fix.webp)
+![VS Code underlines a variable, and the light bulb offers to fix the problem or to disable the rule for this line](https://raw.githubusercontent.com/Trio-Forge-Studio/bloodmoon/HEAD/apps/vscode/images/fix.webp)
 
 - **Problems while you type.** The extension underlines what `bloodmoon lint` finds, with the rules and settings of your
   `bloodmoon.json`. That is the recommended rules of ESLint, typescript-eslint and roblox-ts, and some of our own about Roblox.
@@ -14,7 +14,7 @@ Write TypeScript for Roblox, and see what is wrong before you build. This extens
 - **The Luau beside your TypeScript.** Click the button at the top right of a TypeScript file, or run **Show Luau Beside**. You see what a build
   writes for the file, and it changes while you type. The extension marks the lines that belong to the cursor, on either side.
 
-![A TypeScript file and its Luau side by side, with the lines of the statement at the cursor marked](https://raw.githubusercontent.com/Trio-Forge-Studio/bloodmoon/HEAD/vscode/images/luau.webp)
+![A TypeScript file and its Luau side by side, with the lines of the statement at the cursor marked](https://raw.githubusercontent.com/Trio-Forge-Studio/bloodmoon/HEAD/apps/vscode/images/luau.webp)
 
 Type errors, hovers and completions still come from VS Code's own TypeScript.
 
