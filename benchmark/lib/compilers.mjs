@@ -39,11 +39,11 @@ function stockRobloxTs({ id, stack, variants, label }) {
 }
 
 /**
- * The same roblox-ts on TypeScript 6.0.3 in the order of types of 7.1.2 (oracle-7/stock.cjs), which Bloodmoon follows. It is only what Bloodmoon's
+ * The same roblox-ts on TypeScript 6.0.3 in the order of types of 7.1.2 (tests/reference/typescript/stock.cjs), which Bloodmoon follows. It is only what Bloodmoon's
  * output is compared with, never timed: people have the one on 5.9.3.
  */
 function inOrderOfSeven(stock) {
-	const from = path.join(REPO, "oracle-7");
+	const from = path.join(REPO, "tests/reference/typescript");
 	const six = path.join(from, "node_modules/typescript-6/package.json");
 	const with7 = ({ args, ...rest }) => ({ ...rest, args: ["--require", path.join(from, "stock.cjs"), ...args] });
 	return {

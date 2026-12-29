@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/lockup-stacked-dark.png">
-    <img src="brand/lockup-stacked.png" alt="Bloodmoon" width="280">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup-stacked-dark.png">
+    <img src="docs/brand/lockup-stacked.png" alt="Bloodmoon" width="280">
   </picture>
 </p>
 
@@ -135,12 +135,12 @@ Bloodmoon is not a fork, but much of it is translated from these projects:
   `@roblox-ts/rojo-resolver` and `@roblox-ts/path-translator`, MIT, © 2022 roblox-ts.
 - [roblox-lua-promise](https://github.com/evaera/roblox-lua-promise), MIT, © 2019 Eryn L. K.:
   the runtime's `Promise.luau`.
-- [Flamework](https://github.com/rbxts-flamework/transformer), MIT, © 2021 Flamework: `flamework/`.
+- [Flamework](https://github.com/rbxts-flamework/transformer), MIT, © 2021 Flamework: `packages/compiler/src/flamework/`.
 - [rbxts-transform-debug](https://github.com/roblox-aurora/rbxts-transform-debug), MIT, © 2020
-  Jonathan: `debug/`, with its Git part from
+  Jonathan: `packages/compiler/src/debug/`, with its Git part from
   [git-repo-info](https://github.com/rwjblue/git-repo-info), MIT, © 2022 rwjblue.
 - [rbxts-transform-env](https://github.com/roblox-aurora/rbxts-transform-env), MIT, © 2020
-  Jonathan: `env/`, with how it reads `.env` from [dotenv](https://github.com/motdotla/dotenv),
+  Jonathan: `packages/compiler/src/env/`, with how it reads `.env` from [dotenv](https://github.com/motdotla/dotenv),
   BSD-2-Clause, © 2015 Scott Motte.
 - [Hashids](https://github.com/niieani/hashids.js), MIT, © 2012-2021 Bazyli Brzóska and Ivan
   Akimov, which Flamework uses for short identifiers.

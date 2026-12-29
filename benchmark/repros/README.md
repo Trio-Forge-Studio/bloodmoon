@@ -1,7 +1,7 @@
 # What Bloodmoon refuses in the benchmark game
 
 Each file is a reduction of code in `game/` that stock roblox-ts 3.0.0-dev-d850993 compiles without
-a problem (`node oracle/diagnose.mjs FILE` prints nothing). Compile one in a project that has the
+a problem (`node tests/reference/roblox-ts/diagnose.mjs FILE` prints nothing). Compile one in a project that has the
 `@rbxts` packages, for example as `src/client/a.ts` of a copy of `work/small/plain/bloodmoon`.
 
 | Case | Bloodmoon 555a06c | 7b315d8 |

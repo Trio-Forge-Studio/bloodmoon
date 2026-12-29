@@ -1,0 +1,226 @@
+---
+// Every lint rule with an example, in a list that can be searched. Which rules there are comes from docs/lint.md;
+// `node apps/site/check-rules.mjs PROGRAM` lints the examples. Without scripts it is a plain list.
+import { Code } from "@astrojs/starlight/components";
+import { inline } from "../../lib/inline";
+import { repoRoot } from "../../lib/golden";
+import { rules } from "../../lib/rules.mjs";
+
+const all = rules(repoRoot).rules;
+const first = (r: { name: string }) => r.name.split("/")[0];
+const parts = [
+	{ title: "Roblox", rules: all.filter((r) => first(r) === "roblox-ts" || r.roblox) },
+	{ title: "Speed", rules: all.filter((r) => first(r) === "bloodmoon" && !r.roblox) },
+	{ title: "TypeScript", rules: all.filter((r) => first(r) === "@typescript-eslint") },
+	{ title: "General", rules: all.filter((r) => !["roblox-ts", "bloodmoon", "@typescript-eslint"].includes(first(r))) },
+];
+const idOf = (name: string) => name.replace("@", "").replaceAll("/", "-");
+const slug = (title: string) => title.toLowerCase().replaceAll(" ", "-");
+const level = { error: "error", warn: "warning", off: "off" };
+const setting = (name: string, options: unknown) =>
+	JSON.stringify({ [name]: ["error", ...[options].flat()] }).replace(/^\{(.*)\}$/, "$1").replace(/([:,])(?=[^\s])/g, "$1 ");
+---
+
+<bm-rules class="bm-rules">
+	<form class="not-content find" hidden>
+		<label class="sr-only" for="rule-search">Search the rules</label>
+		<input id="rule-search" type="search" placeholder="Search rules" autocomplete="off" spellcheck="false" />
+		<label class="sr-only" for="rule-show">Show</label>
+		<select id="rule-show">
+			<option value="">All rules</option>
+			<option value="on">On by default</option>
+			<option value="off">Off by default</option>
+			<option value="fix">With a fix</option>
+		</select>
+		<p class="count" role="status"></p>
+	</form>
+	{
+		parts.map((p) => (
+			<section>
+				<h2 id={slug(p.title)}>{p.title}</h2>
+				{p.rules.map((r) => (
+					<details id={idOf(r.name)} data-level={r.level === "off" ? "off" : "on"} data-fix={r.fix ? "" : undefined}>
+						<summary>
+							<h3>{r.name}</h3>
+							<span class="tags">
+								<span class:list={["tag", r.level]}><span class="only-text">Default: </span>{level[r.level]}</span>
+								{r.fix && <span class="tag">{r.sometimes ? "fix, sometimes" : "fix"}</span>}
+							</span>
+							<p class="what" set:html={inline(`${r.what}.`)} />
+						</summary>
+						<div class="more">
+							<p class="kind">Reports:</p>
+							<Code code={r.bad} lang="tsx" />
+							<p class="kind">Accepts:</p>
+							<Code code={r.good} lang="tsx" />
+							{r.options && <p set:html={inline(`With the option \`${setting(r.name, r.options)}\`.`)} />}
+							{r.takes.length > 0 && <p set:html={inline(`Options: ${r.takes.map((t) => `\`${t}\``).join(", ")}.`)} />}
+						</div>
+					</details>
+				))}
+			</section>
+		))
+	}
+</bm-rules>
+
+<script>
+	class Rules extends HTMLElement {
+		connectedCallback() {
+			const form = this.querySelector("form")!;
+			const input = form.querySelector("input")!;
+			const show = form.querySelector("select")!;
+			const count = form.querySelector(".count")!;
+			const rules = [...this.querySelectorAll("details")].map((e) => ({ e, text: [...e.querySelectorAll("h3, .what")].map((x) => x.textContent!.toLowerCase()).join(" ") }));
+			const filter = () => {
+				const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+				let n = 0;
+				for (const { e, text } of rules) {
+					const wanted = show.value === "" || (show.value === "fix" ? "fix" in e.dataset : e.dataset.level === show.value);
+					e.hidden = !wanted || !words.every((w) => text.includes(w));
+					if (!e.hidden) n++;
+				}
+				for (const s of this.querySelectorAll("section")) s.hidden = !s.querySelector("details:not([hidden])");
+				count.textContent = n === 0 ? "No rule found" : n === 1 ? "1 rule" : `${n} rules`;
+			};
+			// The address of a rule opens it.
+			const open = () => {
+				const e = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+				if (e instanceof HTMLDetailsElement) {
+					e.open = true;
+					e.scrollIntoView();
+				}
+			};
+			form.hidden = false;
+			form.addEventListener("submit", (e) => e.preventDefault());
+			input.addEventListener("input", filter);
+			show.addEventListener("change", filter);
+			addEventListener("hashchange", open);
+			filter();
+			open();
+		}
+	}
+	customElements.define("bm-rules", Rules);
+</script>
+
+<style>
+	bm-rules {
+		display: block;
+	}
+	.find {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 0.5rem;
+		margin-block: 1.5rem;
+	}
+	.find[hidden] {
+		display: none;
+	}
+	.find input,
+	.find select {
+		padding: 0.5rem 0.75rem;
+		border: 1px solid var(--bm-line-strong);
+		border-radius: var(--bm-radius);
+		background: var(--bm-raised);
+		color: var(--bm-ink);
+		font: inherit;
+		font-size: 1rem;
+		min-width: 0;
+	}
+	.find :is(input, select):focus-visible {
+		outline: none;
+		box-shadow: var(--bm-focus);
+	}
+	.count {
+		grid-column: 1 / -1;
+		margin: 0;
+		font-size: 0.875rem;
+		color: var(--bm-muted);
+	}
+	details {
+		margin: 0 !important;
+		padding: 0 !important;
+		border: 0 !important;
+		border-bottom: 1px solid var(--bm-line) !important;
+		scroll-margin-top: calc(var(--sl-nav-height) + 1rem);
+	}
+	summary {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 0.25rem 1rem;
+		align-items: baseline;
+		margin: 0 !important;
+		padding: 0.75rem 0.5rem !important;
+		list-style: none;
+		cursor: pointer;
+	}
+	summary::-webkit-details-marker,
+	summary::marker,
+	summary::before {
+		display: none;
+		content: "";
+	}
+	summary:hover {
+		background: var(--bm-raised);
+	}
+	summary:focus-visible {
+		outline: none;
+		box-shadow: var(--bm-focus);
+		border-radius: var(--bm-radius);
+	}
+	.sl-markdown-content summary h3,
+	summary h3 {
+		margin: 0;
+		font-family: var(--bm-font-mono);
+		font-size: 0.9375rem;
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+	summary .what {
+		grid-column: 1 / -1;
+		margin: 0;
+		color: var(--bm-muted);
+		font-size: 0.9375rem;
+		font-weight: 400;
+	}
+	.tags {
+		position: relative;
+		display: flex;
+		gap: 0.375rem;
+	}
+	.tag {
+		padding: 0 0.5rem;
+		border: 1px solid var(--bm-line-strong);
+		border-radius: 999px;
+		font-size: 0.75rem;
+		line-height: 1.375rem;
+		color: var(--bm-muted);
+		white-space: nowrap;
+	}
+	/* For the page as Markdown, and for who hears it. */
+	.only-text {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.tag.error {
+		color: var(--bm-red-strong);
+		border-color: currentColor;
+	}
+	.more {
+		padding: 0 0.5rem 1.25rem;
+	}
+	.more > .kind:first-child {
+		margin-top: 0;
+	}
+	.more .kind + :global(*) {
+		margin-top: 0.25rem;
+	}
+	.more .kind {
+		margin-block: 0.75rem 0.25rem;
+		font-size: 0.875rem;
+		color: var(--bm-muted);
+	}
+</style>
