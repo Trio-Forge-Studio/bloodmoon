@@ -703,7 +703,7 @@ local function made(values)
 		_length_3 += 1
 		_result_5[_length_3] = (function(value, at)
 			return value + at
-		end)(_v, _length_3)
+		end)(_v, _length_3 - 1)
 	end
 	print(_exp_1, table.concat(_result_5, ","))
 	local _result_6 = {}
@@ -726,7 +726,7 @@ local function made(values)
 		_result_7[_length_5] = (function(value, at)
 			print("take", value, at)
 			return value * 2
-		end)(_result_8.value, _length_5)
+		end)(_result_8.value, _length_5 - 1)
 	end
 	print(table.concat(_result_7, ","))
 	local _result_8 = {}
