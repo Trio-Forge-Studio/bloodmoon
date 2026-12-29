@@ -178,6 +178,20 @@ const kinds = {
 			),
 		),
 	},
+	// Which of the two is typed first tells which of them a circle leaves without a type.
+	"two that call each other": {
+		passes,
+		asks,
+		texts: [false, true].flatMap(isFirst =>
+			["return n;", "return other(n - 1);", 'return n > 1 ? other(n - 1) : "";', "if (n > 1) other(n - 1); return n;", "const it = other(n); return it;"].flatMap(body =>
+				["return shown(n - 1);", "shown(n - 1); return n;", 'return n > 1 ? shown(n - 1) : "";'].map(last => {
+					const shown = `export function shown(n: number) { ${body} }\n`;
+					const other = `function other(n: number) { ${last} }\n`;
+					return isFirst ? other + shown : shown + other;
+				}),
+			),
+		),
+	},
 	// What the first hands on comes from the second, and the third sees it through that one again.
 	"a circle": {
 		asks,
