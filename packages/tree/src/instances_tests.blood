@@ -471,10 +471,8 @@ test "the options can stand in bloodmoon.json, and the file says which ones it w
 }
 
 /// Whether one of these questions has another answer now.
-priv fn is_told(eyes: Vec<project.Asked>) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    let all = eyes.clone()
-    let news = project.News {}
-    project.look(mut all, true, mut news)
+priv fn is_told(eyes: Vec<project.Asked>) -> bool needs { std.sys.Fs } {
+    eyes.any({ q => project.answer_now(q.ask, q.path).0 != q.answer })
 }
 
 test "a server keeps the file as the map is, and leaves it alone when only the look of the map changed" {
@@ -487,10 +485,10 @@ test "a server keeps the file as the map is, and leaves it alone when only the l
         put_all(dir, [("map.rbxlx", place_text("Tower", "1", "4288914085")), ("bloodmoon.json", "{ \"tree\": { \"place\": \"map.rbxlx\" } }")])?
         let k = Keeper.new("$dir/tsconfig.json", .None, false)
         // Nobody asked for the file yet. Once somebody does, it is looked at.
-        let eyes = k.next()
+        let eyes = k.round()
         assert !rojo.is_file(path) && k.wrong == "" && !is_told(eyes)
         assert ran(dir, []).1 && is_told(eyes)
-        eyes = k.next()
+        eyes = k.round()
         assert !is_told(eyes)
         // Moved, larger and in another color.
         let before = std.sys.Fs.read_text(path)?
@@ -498,24 +496,24 @@ test "a server keeps the file as the map is, and leaves it alone when only the l
         assert is_told(eyes)
         // With another line break, so that a write would show.
         put_all(dir, [("src/tree.d.ts", before.replace("\n", "\r\n"))])?
-        eyes = k.next()
+        eyes = k.round()
         assert std.sys.Fs.read_text(path)? == before.replace("\n", "\r\n") && !is_told(eyes)
         put_all(dir, [("map.rbxlx", place_text("Castle", "250", "4278190335"))])?
         assert is_told(eyes)
-        eyes = k.next()
+        eyes = k.round()
         assert std.sys.Fs.read_text(path)?.contains("readonly Castle: Part;") && !is_told(eyes)
         // A project that cannot be read changes nothing, and is read again once it can.
         put_all(dir, [("default.project.json", "{")])?
-        eyes = k.next()
+        eyes = k.round()
         assert k.wrong != "" && std.sys.Fs.read_text(path)?.contains("Castle")
         put_all(dir, [("default.project.json", GAME.replace("Door", "Gate"))])?
         assert is_told(eyes)
-        eyes = k.next()
+        eyes = k.round()
         assert k.wrong == "" && std.sys.Fs.read_text(path)?.contains("readonly Gate: Part;")
         // The place on the command line alone: without it the file would lose what is in there.
         put_all(dir, [("bloodmoon.json", "{}")])?
         assert is_told(eyes)
-        let _ = k.next()
+        let _ = k.round()
         assert k.wrong.contains("was written with other options") && std.sys.Fs.read_text(path)?.contains("Castle")
     }
 }
