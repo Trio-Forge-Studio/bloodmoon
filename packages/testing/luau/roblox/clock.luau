@@ -16,6 +16,9 @@ local NOBODY = {}
 -- A thread that defers itself for ever would never let the frame end.
 local DEFER_DEPTH = 1000
 
+-- Whose code runs: the test that has started it, and the player at whose computer it runs, or none for the world's own side.
+type Owner = { test: any, player: any? }
+
 type Timer = { due: number, order: number, thread: thread, args: any, quiet: boolean, dead: boolean }
 
 -- report(thrown, trace): an error in a thread that nobody waits for.
@@ -33,9 +36,14 @@ return function(report: (any, string) -> (), epoch: () -> number)
 	local deferred: { any } = {}
 	-- Why a thread sleeps, for the message when nothing can wake it.
 	local reasons: { [thread]: string } = setmetatable({}, { __mode = "k" }) :: any
-	-- Whose code a thread runs: what `clock.whose` said when it was made. `current` is that of what runs now.
-	local owners: { [thread]: any } = setmetatable({}, { __mode = "k" }) :: any
-	local current: any = nil
+	-- Whose code a thread runs: its test is what `clock.whose` said when it was made. `current` is that of what runs now.
+	local owners: { [thread]: Owner } = setmetatable({}, { __mode = "k" }) :: any
+	local current: Owner? = nil
+	-- The owner of what a test starts on the world's own side, by the test.
+	local plain: { [any]: Owner } = {}
+	-- Players who have left: nothing runs on their computers any more, but for threads that `within` has only lent to them.
+	local gone: { [any]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+	local lent: { [thread]: boolean } = setmetatable({}, { __mode = "k" }) :: any
 	local points: { [string]: () -> () } = {}
 	-- What waits for the next frame: connections, and threads in `Heartbeat:Wait()`.
 	local watchers: () -> (number, number) = function()
@@ -56,8 +64,17 @@ return function(report: (any, string) -> (), epoch: () -> number)
 		return nil
 	end
 
-	local function owner(): any
-		return current or clock.whose() or NOBODY
+	local function owner(): Owner
+		if current then
+			return current
+		end
+		local test = clock.whose() or NOBODY
+		plain[test] = plain[test] or { test = test }
+		return plain[test]
+	end
+
+	local function is_over(whose: Owner?): boolean
+		return whose ~= nil and whose.player ~= nil and gone[whose.player] == true
 	end
 
 	-- Runs `work`, which does not raise, as code of `whose`.
@@ -77,13 +94,35 @@ return function(report: (any, string) -> (), epoch: () -> number)
 
 	local function resume(thread: thread, ...: any)
 		reasons[thread] = nil
-		run_for(owners[thread] or current, go_on, thread, ...)
+		local whose = owners[thread] or current
+		if not is_over(whose) or lent[thread] then
+			run_for(whose, go_on, thread, ...)
+		end
 	end
 
 	-- A thread that is not of `create` gets its owner where it first meets the clock.
 	local function own(thread: thread): thread
 		owners[thread] = owners[thread] or owner()
 		return thread
+	end
+
+	local function finished(kept: Owner?, before: Owner?, was_lent: boolean?, ok: boolean, ...: any): ...any
+		local thread = coroutine.running()
+		owners[thread], current, lent[thread] = kept :: any, before, was_lent :: any
+		if not ok then
+			error((...), 0)
+		end
+		return ...
+	end
+
+	-- Runs `work` in the thread that asks, at the computer of `player`, or on the world's own side without one. What it starts
+	-- stays there. `caught` gets what it throws where it was thrown, and gives what to throw on.
+	local function within(player: any, caught: (any) -> any, work: (...any) -> ...any, ...: any): ...any
+		local thread, before = coroutine.running(), owner()
+		local kept, was_lent = owners[thread], lent[thread]
+		local whose = { test = before.test, player = player }
+		owners[thread], current, lent[thread] = whose, whose, true
+		return finished(kept, before, was_lent, xpcall(work, caught, ...))
 	end
 
 	-- The error is caught inside the thread, where its trace still is.
@@ -198,7 +237,13 @@ return function(report: (any, string) -> (), epoch: () -> number)
 
 	local function first_due(timers: { Timer }): number?
 		for _, timer in timers do
-			if not timer.quiet and not timer.dead and coroutine.status(timer.thread) == "suspended" then
+			local thread = timer.thread
+			if
+				not timer.quiet
+				and not timer.dead
+				and coroutine.status(thread) == "suspended"
+				and (lent[thread] or not is_over(owners[thread]))
+			then
 				return timer.due
 			end
 		end
@@ -311,9 +356,21 @@ return function(report: (any, string) -> (), epoch: () -> number)
 	clock.read = read
 	clock.resume = resume
 	clock.owner = owner
+	clock.is_over = is_over
+	clock.within = within
 	clock.nobody = NOBODY
 	clock.run_for = run_for
 	clock.create = create
+
+	-- The player at whose computer the code runs that asks. None on the world's own side.
+	function clock.player(): any
+		return if current then current.player else nil
+	end
+
+	-- What still waits at this player's computer never goes on.
+	function clock.leave(player: any)
+		gone[player] = true
+	end
 
 	-- Seconds since 1970 in the world's time.
 	function clock.date(): number
@@ -357,7 +414,7 @@ return function(report: (any, string) -> (), epoch: () -> number)
 	function clock.waiting(): { string }
 		local list = {}
 		for thread, reason in reasons do
-			if coroutine.status(thread) == "suspended" then
+			if coroutine.status(thread) == "suspended" and (lent[thread] or not is_over(owners[thread])) then
 				table.insert(list, reason)
 			end
 		end

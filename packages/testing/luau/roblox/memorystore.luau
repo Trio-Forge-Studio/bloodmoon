@@ -39,7 +39,7 @@ local function is_before(a: any, b: any): boolean
 	return by_sort
 end
 
--- parts: instances, clock, cloud, pages, is_server, by_side(text)
+-- parts: instances, clock, cloud, pages, is_server(), by_side(text)
 return function(parts: any)
 	local instances, clock, cloud = parts.instances, parts.clock, parts.cloud
 
@@ -273,8 +273,8 @@ return function(parts: any)
 	local function open(class: string, all: { [string]: any }, called: string): (any, any) -> any
 		return function(_: any, name: any): any
 			kind.argument(name, "string", 1, called)
-			if not parts.is_server then
-				fail("InvalidClientAccess", parts.by_side("MemoryStoreService must be called from server."))
+			if not parts.is_server() then
+				error(parts.by_side("MemoryStoreService must be called from a Server."), 0)
 			end
 			local label = `{class}\n{name}`
 			local object = objects[label]

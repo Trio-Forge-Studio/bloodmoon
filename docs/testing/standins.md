@@ -196,6 +196,12 @@ With all of the database (505 KB) the last two do not change, and loading takes 
 - A humanoid dies in the physics after its health is 0, once, if its model is in Workspace and has a `HumanoidRootPart`. That was
   asked in Play mode. In an open place that does not play there are no physics, so there it most likely lives on (not asked); here it dies.
 - One who leaves loses the character first; then `PlayerRemoving` fires, and `Character` is nil already.
+- `roblox/visits.luau` lets a test add players, `roblox/character.luau` makes what they get. Each thread and each connection knows the
+  player at whose computer it runs (`clock.player()`), beside the test that has started it: `asPlayer` sets it, what is started
+  inside takes it over, and a callback of a remote runs where it was set. Once the player has left, none of it runs again.
+- What the world's own side listens to of a client's is what comes to the first player, as before.
+- Not compared with Studio yet: when the character comes, the size of its parts, that it stands 3 studs above the first
+  `SpawnLocation`, and that it comes back `RespawnTime` after a death.
 
 **Cannot be done:** `-0` in a Vector3, see "Vector3"; `Vector2.zero < 1` says "table < number", as Luau looks at the types first.
 

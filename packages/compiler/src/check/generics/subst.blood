@@ -110,10 +110,6 @@ pub struct Ops {
     /// By delayed reference: the type it turned out to be, unless it leads back to itself.
     pub known: Map<u32, u32> = Map.new()
     pub again: Set<u32> = Set.new()
-    /// By what a delayed reference turned out to be: the node it was written as.
-    pub written_as: Map<u32, u32> = Map.new()
-    /// By the same, also with other arguments: that node, and what stands for the type parameters around it.
-    pub came_from: Map<u32, (u32, Vec<u32>)> = Map.new()
     /// By object that an expression in something generic has: what stands for the type parameters around it, in `Types.fillings`.
     pub made_with: Map<u32, u32> = Map.new()
     /// By file: its number in the program.
@@ -326,15 +322,9 @@ priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u
     match kind {
         .Union(items) => c.t.union(c.subst_all(a, items, params, args))
         .Inter(items) => c.intersect(a, c.subst_all(a, items, params, args))
-        .Tuple { items, form } => {
-            let made = c.tuple_type(a, c.subst_all(a, items, params, args), c.t.forms[form].clone())
-            c.came_along(a, id, made, params, args)
-        }
+        .Tuple { items, form } => c.tuple_type(a, c.subst_all(a, items, params, args), c.t.forms[form].clone())
         .Ref { name: "NoInfer", args: items, .. } if c.is_no_infer(id) => c.no_infer(c.subst(a, items[0], params, args))
-        .Ref { sym, name, args: items } => {
-            let made = c.t.reference(sym, name, c.subst_all(a, items, params, args))
-            c.came_along(a, id, made, params, args)
-        }
+        .Ref { sym, name, args: items } => c.t.reference(sym, name, c.subst_all(a, items, params, args))
         .ClassOf { sym, name, args: items } => c.t.class_of(sym, name, c.subst_all(a, items, params, args))
         .Object(at) => {
             if c.settle_expandos(a, at) { return c.subst(a, id, params, args) }
@@ -780,15 +770,8 @@ pub fn Checker.delay(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -
         // It leads back to itself, so it stays a type of its own.
         let _ = c.ops.again.insert(made.0)
     }
-    // What an alias is declared as is a type of its own, which has the name.
-    if c.is_aliased(a, node) { return made.0 }
-    let .Some(known) = c.ops.known.lookup(made.0) else { return made.0 }
-    // `keyof A | keyof B` reaches a conditional type inside it as one union once both are
-    // known, and not one after the other, which would order its types otherwise.
-    for i in args {
-        if c.t.is_union(i) && c.is_generic_index(a, i) { return made.0 }
-    }
-    known
+    // It is a type of its own, also where another one has the same items: a union sorts it by the place where it is written.
+    made.0
 }
 
 /// Works out the delayed references once every alias is known.
@@ -832,8 +815,6 @@ priv fn Checker.fill_one(mut c: Checker, a: syntax.Ast, id: u32) {
     // One that an alias is declared as gets the name of that alias.
     if !c.t.names.contains(id) && !c.is_aliased(a, held.0) && c.t.names.lookup(ty) is .Some(name) { c.t.names.insert(id, name.clone()) }
     if !c.ops.again.contains(id) { c.ops.known.insert(id, ty) }
-    c.ops.written_as.insert(ty, held.0)
-    c.ops.came_from.insert(ty, held)
 }
 
 /// Works out the delayed reference `id` now, though an alias is open: a member of it is read.
