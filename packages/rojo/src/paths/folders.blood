@@ -1,0 +1,229 @@
+namespace rojo
+
+// A game without a Rojo project file. Its folders say what goes where, and `game` in `bloodmoon.json` says what they can't.
+//
+// All of it is written down as the project file that would say the same, by [[project_text]]. So whoever reads project files
+// reads this one too, and there is no second way from a folder to its place.
+
+/// The file with the settings, beside `tsconfig.json`.
+pub const SETTINGS: str = "bloodmoon.json"
+
+/// The folders with a place of their own. The folder in the game is called like the one here.
+const HOMES: [(str, str); 4] = [
+    ("src/server", "ServerScriptService"), ("src/client", "StarterPlayer/StarterPlayerScripts"), ("src/shared", "ReplicatedStorage")
+    ("src/first", "ReplicatedFirst")
+]
+
+/// Where the code and the files of a game can go.
+const SERVICES: [str; 14] = [
+    "ServerScriptService", "ServerStorage", "ReplicatedStorage", "ReplicatedFirst", "StarterPlayer", "StarterGui", "StarterPack", "Workspace",
+    "Lighting", "SoundService", "TextChatService", "Teams", "Chat", "TestService"
+]
+
+/// Where the Luau of `src` is.
+pub const OUT: str = "out"
+/// Where the runtime is, and what its folder in `ReplicatedStorage` is called. The packages are in there too.
+const RUNTIME: str = "include"
+const RUNTIME_NAME: str = "bloodmoon"
+
+/// What is wrong with `game`, and which keys lead to it.
+pub struct WrongGame {
+    pub way: Vec<str>
+    pub text: str
+    /// Whether the last key is wrong, and not what it stands for.
+    pub is_key: bool = false
+}
+
+/// An instance of the made project.
+priv struct Twig {
+    name: str
+    /// Its fields with a `$$`, each with its JSON.
+    says: Vec<(str, str)> = []
+    kids: Vec<Twig> = []
+}
+
+/// Puts `field` at the end of `way`, from step `i` on.
+priv fn Twig.put(mut t: Twig, way: Vec<str>, i: u64, field: (str, str)) {
+    if i == way.len() {
+        t.says.push(field.clone())
+        return
+    }
+    for k in 0..t.kids.len() {
+        if t.kids[k].name == way[i] { return t.kids[k].put(way, i + 1, field) }
+    }
+    let kid = Twig { name: way[i].clone() }
+    // Rojo knows the class of a service, and of what is always in it.
+    if i > 0 && !way[i].starts_with("Starter") && !(i + 1 == way.len() && field.0 == "$$path") { kid.says.push(("$$className", "\"Folder\"")) }
+    kid.put(way, i + 1, field)
+    t.kids.push(move kid)
+}
+
+priv fn Twig.json(t: Twig) -> str {
+    let parts = ["${quoted(field.0)}:${field.1}" for field in t.says]
+    for kid in t.kids { parts.push("${quoted(kid.name)}:${kid.json()}") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+priv fn quoted(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, text)
+    out.to_str() ?? "\"\""
+}
+
+/// Whether the game in `dir` needs no project file: it has none, and one of the four folders or `game` in `bloodmoon.json`.
+pub fn goes_by_folders(dir: str) -> bool needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return false }
+    if entries.any({ e => is_config(e.name) || e.name == "default.project.jsonc" || e.name == "roblox-project.json" }) { return false }
+    for (from, _) in HOMES { if is_dir("$dir/$from") { return true } }
+    let game = game_in(dir) catch { NotJson { .. } => .None }
+    game is .Some(_)
+}
+
+/// What the project file at `path` says. Where there is none, what the folders beside it amount to.
+pub fn project_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotJson } {
+    if !is_made(path) { return std.sys.Fs.read_text(path)? }
+    let dir = parent(path)
+    made_text(dir, game_in(dir)?) catch { WrongGame { way, text, .. } => fail NotJson { path: "$dir/$SETTINGS", why: "game.${std.text.join(way, ".")}: $text" } }
+}
+
+/// Whether the project file at `path` is none, and the folders beside it stand for it.
+pub fn is_made(path: str) -> bool needs { std.sys.Fs } { base_name(path) == DEFAULT && goes_by_folders(parent(path)) }
+
+/// The file that a made project hangs on beside its folders. It may not be there.
+pub fn settings_beside(path: str) -> str { "${parent(path)}/$SETTINGS" }
+
+/// The section `game` of the settings in `dir`.
+priv fn game_in(dir: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { NotJson } {
+    let path = "$dir/$SETTINGS"
+    if !is_file(path) { return .None }
+    let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => fail NotJson { path, why: "cannot read it" } }
+    if text.trim() == "" { return .None }
+    let whole = place.files.parse_json(text) catch { place.Wrong { text: why } => fail NotJson { path, why } }
+    let .Some(game) = whole.get_view("game") else { return .None }
+    .Some(game.to_owned())
+}
+
+/// The project file for the game in `dir`, whose section `game` says `given`.
+pub fn made_text(dir: str, given: Option<std.json.Value>) -> str needs { std.sys.Fs } fails { WrongGame } {
+    let tree = Twig { name: "", says: [("$$className", "\"DataModel\"")] }
+    let folders: Vec<(str, str)> = []
+    if given is .Some(game) {
+        let .Object { keys, .. } = game else { fail WrongGame { way: [], text: "expected an object" } }
+        for i in 0..keys.len() {
+            if keys[i] != "folders" && keys[i] != "settings" { fail WrongGame { way: [keys[i].clone()], text: "\"game\" has no setting \"${keys[i]}\", expected folders, settings", is_key: true } }
+        }
+        folders = folders_of(dir, game)?
+        if game.get_view("settings") is .Some(all) { put_settings(mut tree, all)? }
+    }
+    for (from, to) in HOMES {
+        if !folders.any({ f => f.0 == from }) { folders.push((from.clone(), to.clone())) }
+    }
+    for i in 0..folders.len() {
+        let (from, to) = folders[i].clone()
+        let way = to.split("/")
+        way.push(name_of(from))
+        for j in 0..i {
+            if "${folders[j].1}/${name_of(folders[j].0)}" == std.text.join(way, "/") { fail WrongGame { way: ["folders", folders[j].0.clone()], text: "$from goes to the same place" } }
+        }
+        // Before the first build there is no folder with Luau, and few games have all of the four.
+        tree.put(way, 0, ("$$path", "{\"optional\":${quoted(built(from))}}"))
+    }
+    let home = ["ReplicatedStorage", RUNTIME_NAME.clone()]
+    tree.put(home, 0, ("$$path", "{\"optional\":${quoted(RUNTIME)}}"))
+    home.push("node_modules")
+    if modules_near(dir) is .Some(modules) {
+        for scope in scopes_in(modules) {
+            let at = home.clone()
+            at.push(scope.clone())
+            tree.put(at, 0, ("$$path", quoted("${relative(dir, modules)}/$scope")))
+        }
+    }
+    "{\"name\":${quoted(title_of(dir))},\"globIgnorePaths\":[\"**/package.json\",\"**/tsconfig.json\",\"**/*.spec.luau\"],\"tree\":${tree.json()}}"
+}
+
+/// The folders that `game` gives a place, each with the way to the instance it goes into.
+priv fn folders_of(dir: str, game: std.json.Value) -> Vec<(str, str)> needs { std.sys.Fs } fails { WrongGame } {
+    let out: Vec<(str, str)> = []
+    let .Some(all) = game.get_view("folders") else { return out }
+    let .Object { keys, values } = all else { fail WrongGame { way: ["folders"], text: "expected an object with a folder and its place, as in { \"src/admin\": \"ServerStorage\" }" } }
+    for i in 0..keys.len() {
+        let way: Vec<str> = ["folders", keys[i].clone()]
+        let from = clean(keys[i])
+        if is_absolute(from) || from == "." || from == "src" || from.starts_with("..") { fail WrongGame { way, text: "expected a folder within the project, as in \"src/admin\"", is_key: true } }
+        if !is_dir("$dir/$from") && !is_file("$dir/$from") { fail WrongGame { way, text: "there is no $from here", is_key: true } }
+        let .Some(to) = values[i].as_str() else { fail WrongGame { way, text: "expected the name of a service, as in \"ServerStorage\"" } }
+        let parts = to.split("/")
+        if parts.any({ part => part == "" }) || !SERVICES.any({ name => name == parts[0] }) { fail WrongGame { way, text: "\"$to\" does not begin with a service that can hold it: ${std.text.join([name.clone() for name in SERVICES], ", ")}" } }
+        for (other, _) in out { check_apart(from, other, way)? }
+        for (other, _) in HOMES { if other != from { check_apart(from, other, way)? } }
+        out.push((from, to.clone()))
+    }
+    out
+}
+
+/// A folder within another would be in the game twice.
+priv fn check_apart(from: str, other: str, way: Vec<str>) fails { WrongGame } {
+    if from == other { fail WrongGame { way: way.clone(), text: "$from has a place already", is_key: true } }
+    if is_under(from, other) { fail WrongGame { way: way.clone(), text: "$from is in $other, and would be in the game twice. Move it out of there", is_key: true } }
+    if is_under(other, from) { fail WrongGame { way: way.clone(), text: "$other is in $from, and would be in the game twice", is_key: true } }
+}
+
+/// Puts the properties of services into the tree.
+priv fn put_settings(mut tree: Twig, all: std.json.Value) fails { WrongGame } {
+    let .Object { keys, values } = all else { fail WrongGame { way: ["settings"], text: "expected an object with services, as in { \"Workspace\": { \"StreamingEnabled\": true } }" } }
+    for i in 0..keys.len() {
+        if !values[i].is_object() { fail WrongGame { way: ["settings", keys[i].clone()], text: "expected an object with properties, as in { \"StreamingEnabled\": true }" } }
+        tree.put([keys[i].clone()], 0, ("$$properties", values[i].encode()))
+    }
+}
+
+/// Where what is in the folder `from` of the project ends up: the Luau of `src/admin` is in `out/admin`.
+priv fn built(from: str) -> str { if from.starts_with("src/") { "$OUT/${from["src/".len()..]}" } else { from.clone() } }
+
+/// What the instance is called: as the folder, or as the file without its ending.
+priv fn name_of(from: str) -> str {
+    let last = base_name(from)
+    last[0..last.len() - ext(last).len()].clone()
+}
+
+/// What the game is called: as its package, or as its folder.
+priv fn title_of(dir: str) -> str needs { std.sys.Fs } {
+    if about("$dir/package.json") is .Some(v) && v.get_view("name") is .Some(name) && name.as_str() is .Some(text) && text != "" { return text.clone() }
+    base_name(dir)
+}
+
+priv fn about(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    try { .Some(read_json(path, std.sys.Fs.read_text(path)?)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } | NotJson { .. } => .None }
+}
+
+/// The nearest `node_modules`, in `dir` or in a folder above it.
+priv fn modules_near(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let at = dir.clone()
+    loop {
+        if is_dir("$at/node_modules") { return .Some("$at/node_modules") }
+        let up = parent(at)
+        if up == at || up == "." || up == "" { return .None }
+        at = move up
+    }
+}
+
+/// The scopes in `modules` with a package for Roblox in them. The others are tools, such as `@types`.
+priv fn scopes_in(modules: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(modules) catch { std.sys.IoError { .. } => return [] }
+    let out = [e.name.clone() for e in entries if e.name.starts_with("@") && has_luau_package("$modules/${e.name}")]
+    out.sort()
+    out
+}
+
+priv fn has_luau_package(scope: str) -> bool needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(scope) catch { std.sys.IoError { .. } => return false }
+    for e in entries {
+        let dir = "$scope/${e.name}"
+        if about("$dir/package.json") is .Some(v) && v.get_view("main") is .Some(main) && main.as_str() is .Some(path) && (path.ends_with(".lua") || path.ends_with(".luau")) { return true }
+        if is_file("$dir/$DEFAULT") { return true }
+    }
+    false
+}
+
+/// Which folder the runtime belongs in: `old`, where the project has a place for that one, or else `new`.
+pub fn Resolver.runtime_folder(r: Resolver, old: str, new: str) -> str { if r.place("$old/RuntimeLib.lua") is .Some(_) { old.clone() } else { new.clone() } }

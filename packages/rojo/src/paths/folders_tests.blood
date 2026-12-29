@@ -1,0 +1,80 @@
+namespace rojo
+
+/// A game in `/g` with these files.
+priv fn put(files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (path, text) in files {
+        std.sys.Fs.make_dir_all(parent("/g/$path"))?
+        std.sys.write_text("/g/$path", text)?
+    }
+}
+
+test "the folders alone say where the code goes" {
+    provide { std.sys.MemFs } {
+        put([
+            ("package.json", "{\"name\":\"moon\"}"), ("src/server/main.server.ts", ""), ("node_modules/@types/node/package.json", "{\"main\":\"\"}")
+            ("node_modules/@rbxts/types/package.json", "{}"), ("node_modules/@rbxts/services/package.json", "{\"main\":\"init.lua\"}")
+        ])?
+        let path = "/g/default.project.json"
+        assert find_config("/g")?.0 == Option<str>.Some(path.clone())
+        let r = from_config(path)?
+        assert r.is_game && r.warnings.len() == 0
+        assert r.place("/g/out/server/main.server.luau") == Option<Vec<str>>.Some(["ServerScriptService", "server", "main"])
+        assert r.place("/g/out/client/ui/shop.luau") == Option<Vec<str>>.Some(["StarterPlayer", "StarterPlayerScripts", "client", "ui", "shop"])
+        assert r.place("/g/out/shared/pets.luau") == Option<Vec<str>>.Some(["ReplicatedStorage", "shared", "pets"])
+        assert r.place("/g/out/first/init.client.luau") == Option<Vec<str>>.Some(["ReplicatedFirst", "first"])
+        assert r.place("/g/include/RuntimeLib.lua") == Option<Vec<str>>.Some(["ReplicatedStorage", "bloodmoon", "RuntimeLib"])
+        assert r.place("/g/node_modules/@rbxts/services/init.lua") == Option<Vec<str>>.Some(["ReplicatedStorage", "bloodmoon", "node_modules", "@rbxts", "services"])
+        assert r.place("/g/node_modules/@types/node/index.lua") is .None
+        assert r.runtime_folder("/g/include", "/g/out/bloodmoon") == "/g/include"
+        assert Resolver.new().runtime_folder("/g/include", "/g/out/bloodmoon") == "/g/out/bloodmoon"
+    }
+}
+
+test "`game` moves folders and sets properties" {
+    provide { std.sys.MemFs } {
+        put([
+            ("src/admin/a.ts", ""), ("src/client/b.ts", ""), ("assets/pets.rbxm", "")
+            ("bloodmoon.json", r#"{ // mine
+  "game": {
+    "folders": { "src/admin": "ServerStorage", "src/client": "ReplicatedStorage/Code", "assets/pets.rbxm": "ReplicatedStorage" },
+    "settings": { "Workspace": { "StreamingEnabled": true } },
+  }
+}"#)
+        ])?
+        let text = project_text("/g/default.project.json")?
+        assert text.contains(r#""Workspace":{"$properties":{"StreamingEnabled":true}}"#)
+        assert text.contains(r#""Code":{"$className":"Folder","client":{"$path":{"optional":"out/client"}}}"#)
+        assert text.contains(r#""pets":{"$path":{"optional":"assets/pets.rbxm"}}"#)
+        let r = from_config("/g/default.project.json")?
+        assert r.place("/g/out/admin/a.luau") == Option<Vec<str>>.Some(["ServerStorage", "admin", "a"])
+        assert r.place("/g/out/client/b.luau") == Option<Vec<str>>.Some(["ReplicatedStorage", "Code", "client", "b"])
+    }
+}
+
+test "a project file that is there decides, and a folder with neither has none" {
+    provide { std.sys.MemFs } {
+        put([("src/server/main.server.ts", ""), ("default.project.json", "{\"name\":\"g\",\"tree\":{\"$$path\":\"out\"}}")])?
+        assert !is_made("/g/default.project.json") && project_text("/g/default.project.json")?.contains("\"$$path\":\"out\"")
+        std.sys.Fs.make_dir_all("/h/src/lib")?
+        assert find_config("/h")?.0 is .None
+    }
+}
+
+/// What is said of `game`, in a project with `src/admin` and `src/shared/a`.
+priv fn why(game: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    put([("src/admin/a.ts", ""), ("src/shared/a/b.ts", ""), ("bloodmoon.json", "{\"game\":$game}")])?
+    let _ = project_text("/g/default.project.json") catch { NotJson { why, .. } => { return why.clone() } }
+    ""
+}
+
+test "what is wrong in `game` is said" {
+    provide { std.sys.MemFs } {
+        assert why("{}")? == ""
+        assert why("{\"folder\":{}}")? == "game.folder: \"game\" has no setting \"folder\", expected folders, settings"
+        assert why("{\"folders\":{\"src/admn\":\"ServerStorage\"}}")? == "game.folders.src/admn: there is no src/admn here"
+        assert why("{\"folders\":{\"src/admin\":\"Storage\"}}")?.starts_with("game.folders.src/admin: \"Storage\" does not begin with a service that can hold it: ServerScriptService, ")
+        assert why("{\"folders\":{\"src/shared/a\":\"ServerStorage\"}}")? == "game.folders.src/shared/a: src/shared/a is in src/shared, and would be in the game twice. Move it out of there"
+        assert why("{\"folders\":{\"../x\":\"ServerStorage\"}}")? == "game.folders.../x: expected a folder within the project, as in \"src/admin\""
+        assert why("{\"settings\":{\"Workspace\":1}}")? == "game.settings.Workspace: expected an object with properties, as in { \"StreamingEnabled\": true }"
+    }
+}
