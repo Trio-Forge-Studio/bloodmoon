@@ -49,6 +49,7 @@ Each has a name, by which the scripts and the fixtures call it. A name stays whe
 | `fields-see-properties` | What a field sees of `constructor(private speed: number)`, where its value calls a method that reads `this.speed`, `top = this.compute()` | `undefined`: the fields are set first | The number: `this.speed` is set first. Where a class has both, what the parameters start with is worked out before the fields too. A field whose value doesn't say `this` is set first, as in JavaScript | Code may rely on it, and would find `undefined` without an error. TypeScript refuses the plain case, `top = this.speed` | `differs_fields_see_properties` |
 | `range-is-a-loop` | `$range` in a loop | - | Is a loop of numbers, never a call | It is a macro | `fuzz_loops` |
 | `type-is-userdata` | `typeIs(value, "userdata")` for a value of Roblox, such as an Instance | Has no `typeIs`. Its types say "Returns true if `typeof(value) == type`", which would be `false` | `true` | For the names that Luau itself has, the macro asks `type`, as roblox-ts does, and games may use it to ask whether something is a value of Roblox | |
+| `too-many-variables` | A function, or a file, with more than 200 local variables at once, and a function that uses more than 200 variables of the functions around it | Runs | An error at the build, where the one too many is declared. What Luau may take for a constant or leave out is not counted | Luau does not load such a file | `places_tests.blood` |
 
 ## Faults that we know
 
