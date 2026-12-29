@@ -37,7 +37,7 @@ const vector = `local vector = {
 	min = function(a, b) return a:Min(b) end,
 	max = function(a, b) return a:Max(b) end,
 }`;
-const datatypes = `local roblox = require("@lune/roblox")\nlocal ${DATATYPES.join(", ")} = ${DATATYPES.map(d => `roblox.${d}`).join(", ")}\n${vector}\n`;
+const datatypes = `local task = require("@lune/task")\nlocal roblox = require("@lune/roblox")\nlocal ${DATATYPES.join(", ")} = ${DATATYPES.map(d => `roblox.${d}`).join(", ")}\n${vector}\n`;
 // Lune's instances have no events. So a NAME.tsx, which has elements, runs with the Roblox of `bloodmoon test` and gets its `fire`.
 // And it gets `living`, which makes a state object, `piece`, which runs a function in a piece of a screen, and `reported`, the count of errors.
 const world = folder => `local world = require("${path.relative(folder, path.join(import.meta.dirname, "../testing/luau/roblox")).replaceAll("\\", "/")}")({

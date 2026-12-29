@@ -1,0 +1,99 @@
+namespace lower
+
+// `const sell = Effect.fn(function* (player: Player) { … })`. Who has `sell` gets a program from it, a table that runs the steps once
+// somebody asks. But `yield* sell(player)` of the same file makes that table only to run it at once. So there the function that runs the
+// steps has a name, and the call is one of that.
+
+/// The `Effect.fn` that a variable always holds.
+pub struct ProgramFn {
+    /// Something other than `yield* sell(…)` takes it, so there has to be a function that gives programs.
+    is_value: bool
+    /// Something runs it directly.
+    is_run: bool
+    /// The function that runs the steps, when that is not in the variable itself.
+    beside: luau.Expr = .None
+    /// The list of statements it is declared in, where `beside` can be seen, and its declaration.
+    block: u32
+    decl: u32
+}
+
+/// The `Effect.fn` that `sym` always holds.
+priv fn Lower.fn_of(mut l: Lower, a: syntax.Ast, sym: u32) -> Option<ProgramFn> {
+    if l.programs.fns.lookup(sym) is .Some(known) { return known }
+    let found = l.find_fn(a, sym)
+    l.programs.fns.insert(sym, found.clone())
+    found
+}
+
+priv fn Lower.find_fn(mut l: Lower, a: syntax.Ast, sym: u32) -> Option<ProgramFn> {
+    if !(l.c.b.syms[sym].kind is .Const) || l.c.b.syms[sym].decls.len() != 1 { return .None }
+    let decl = l.c.b.syms[sym].decls[0]
+    if decl < l.usage.first || decl > l.usage.root { return .None }
+    while !(a.nodes[decl].data is .Decl { .. } | .File(_)) { decl = a.parent(decl) }
+    let .Decl { name, init: .Some(init), .. } = a.nodes[decl].data else { return .None }
+    let made = a.skip_down(init)
+    if !(a.nodes[name].data is .Ident(_)) || l.effect_called(a, made) != "fn" || steps_of(a, made) is .None { return .None }
+    let statement = a.parent(decl)
+    let .Var { mods, .. } = a.nodes[statement].data else { return .None }
+    let found = ProgramFn { is_value: mods.exported, is_run: false, block: a.parent(statement), decl }
+    for at in l.uses(a, sym, l.usage.root) {
+        if l.is_direct(a, at, found) { found.is_run = true } else { found.is_value = true }
+    }
+    if found.is_value && found.is_run { found.beside = l.temp(l.c.b.syms[sym].name) }
+    .Some(found)
+}
+
+/// Whether the name `at` is only there to run the steps of `found`: it is called after its declaration, or in the steps themselves, and
+/// what it gives is run.
+priv fn Lower.is_direct(l: Lower, a: syntax.Ast, at: u32, found: ProgramFn) -> bool {
+    let up = a.parent(a.skip_up(at))
+    let .Call { callee, args, opt, .. } = a.nodes[up].data else { return false }
+    if opt || a.skip_down(callee) != at || !l.is_run(a, up) { return false }
+    if args.any({ arg => a.nodes[arg].data is .Spread(_) }) { return false }
+    a.nodes[at].start > a.nodes[found.decl].start && a.within(at, found.block)
+}
+
+/// What to call to run the program `id` at once, when that is a call of an `Effect.fn` in view.
+pub fn Lower.direct_callee(mut l: Lower, a: syntax.Ast, id: u32) -> Option<luau.Expr> {
+    if l.kit.names.len() == 0 { return .None }
+    let .Call { callee, .. } = a.nodes[id].data else { return .None }
+    let at = a.skip_down(callee)
+    if !(a.nodes[at].data is .Ident(_)) || l.c.b.uses.contains(at) || l.c.b.of[at] == check.NO_SYM { return .None }
+    let .Some(found) = l.fn_of(a, l.c.b.of[at]) else { return .None }
+    if !l.is_direct(a, at, found) { return .None }
+    .Some(if found.beside is .None { l.variable(a, at) } else { found.beside.clone() })
+}
+
+/// The call `id` of `Effect.fn` with the steps `func`, for its value.
+pub fn Lower.program_fn(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, func: u32) -> luau.Expr {
+    let known: Option<ProgramFn> = .None
+    if a.nodes[a.parent(a.skip_up(id))].data is .Decl { name, .. } && a.nodes[name].data is .Ident(_) { known = l.fn_of(a, l.c.b.of[name]) }
+    let beside: luau.Expr = .None
+    if known is .Some(found) {
+        if !found.is_value { return l.program_body(a, func) }
+        beside = found.beside.clone()
+    }
+    let .Func { params, .. } = a.nodes[func].data else { return .None }
+    let body = l.program_body(a, func)
+    if beside is .None {
+        if l.params_stay(a, params) {
+            let .Func { params: names, varargs, body: code, .. } = move body else { return .None }
+            return .Func { params: move names, varargs, body: [.Return([as_value(.Func { params: [], varargs: false, body: move code })])] }
+        }
+        beside = l.temp("run")
+    }
+    let .Func { params: names, varargs, body: code, .. } = move body else { return .None }
+    let count = names.len()
+    out.push(.Func { name: beside.clone(), method: .None, is_local: true, params: move names, varargs, body: move code })
+    if varargs { return luau.call(l.effect_function(a, id, "fn"), [move beside]) }
+    let given: Vec<luau.Expr> = [l.temp("arg") for _ in 0..count]
+    let run = luau.call(move beside, given.clone())
+    .Func { params: move given, varargs: false, body: [.Return([as_value(.Func { params: [], varargs: false, body: [.Return([move run])] })])] }
+}
+
+/// Whether every run finds the parameters `params` as they were given: names without a default, which nothing assigns.
+priv fn Lower.params_stay(l: Lower, a: syntax.Ast, params: Vec<u32>) -> bool {
+    params.all { p =>
+        a.nodes[p].data is .Param { name, init: .None, rest: false, .. } && a.nodes[name].data is .Ident(_) && !l.c.is_assigned(l.c.b.of[name])
+    }
+}

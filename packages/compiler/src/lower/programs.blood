@@ -1,0 +1,281 @@
+namespace lower
+
+// Typed programs, `Effect` of our own library. A program becomes a plain function that gives `failure, value`, without a generator and
+// without a coroutine: `const save = yield* saves.of(player)` is
+//
+//     local _failure, save = saves.of(player).run()
+//     if _failure then
+//         return _failure
+//     end
+//
+// A program that is kept as a value is a table with that function, `{ run = function() ... end }`. So is what a function of programs
+// gives. Only where the file itself has the `Effect.fn` in view does a call run it at once (`program_fns.blood`).
+//
+// The types say what is a program and what is a failure: `packages/framework/modules/framework/effect.d.ts` marks both.
+
+/// The module with the Luau that programs need.
+const EFFECT: str = "framework/effect"
+
+/// Each `yield*` takes up to two of the 200 locals that Luau allows a function.
+const MOST_YIELDS: u64 = 90
+
+/// What a file has of programs.
+pub struct Programs {
+    /// The generators that are the steps of a program.
+    bodies: Set<u32> = Set.new()
+    /// By variable: the `Effect.fn` it always holds, or nothing once it was looked for.
+    fns: Map<u32, Option<ProgramFn>> = Map.new()
+}
+
+/// What the types say of the operand of a `yield*`.
+@derive(Copy, Eq)
+priv enum Yielded { Program, Failure, Either, Neither }
+
+/// A program that runs where it stands.
+priv enum Ran {
+    /// This gives `failure, value`.
+    Call { expr: luau.Expr }
+    /// It does nothing but fail with this.
+    Failed { expr: luau.Expr }
+}
+
+/// Whether `found` is `Effect`.
+priv fn is_effect(found: (KitModule, str)) -> bool { found.0.name == EFFECT && found.1 == "Effect" }
+
+/// `run` of `Effect.run`, or "" for anything else.
+priv fn Lower.effect_word(l: Lower, a: syntax.Ast, id: u32) -> str {
+    if l.kit.names.len() == 0 { return "" }
+    let .Member { object, name, .. } = a.nodes[a.skip_down(id)].data else { return "" }
+    let .Some(sym) = l.c.b.uses.lookup(a.skip_down(object)) else { return "" }
+    let .Some(found) = l.kit.names.lookup(sym) else { return "" }
+    if is_effect(found) { name.clone() } else { "" }
+}
+
+/// The same for what the call `id` calls.
+pub fn Lower.effect_called(l: Lower, a: syntax.Ast, id: u32) -> str {
+    if a.nodes[id].data is .Call { callee, .. } { l.effect_word(a, callee) } else { "" }
+}
+
+/// Reports `Effect` itself, taken for a value. Its functions are only called.
+pub fn Lower.effect_value(mut l: Lower, node: u32, found: (KitModule, str)) -> bool {
+    if !is_effect(found) { return false }
+    l.report(node, "`Effect` is no value of its own: call its functions, as in `Effect.run(program)`")
+    true
+}
+
+/// `name` of the module with what programs need.
+pub fn Lower.effect_function(mut l: Lower, a: syntax.Ast, node: u32, name: str) -> luau.Expr {
+    for path in l.place.kit.keys_view() {
+        if l.place.kit.lookup(path) is .Some(module) && module.name == EFFECT { return l.kit_function(a, node, module, name) }
+    }
+    .None
+}
+
+/// Whether `ty` has the property `[name]` that our own declarations give to all of a kind.
+priv fn Lower.has_mark(mut l: Lower, a: syntax.Ast, ty: u32, name: str) -> bool {
+    for held in l.c.prop_names(a, ty) {
+        if a.nodes[held.decl].data is .MField { key, .. } && a.nodes[key].data is .Computed(symbol) && a.nodes[symbol].data is .Ident(text) {
+            if text == name && l.kit_of(a, held.decl) is .Some(_) { return true }
+        }
+    }
+    false
+}
+
+priv fn Lower.yielded(mut l: Lower, a: syntax.Ast, ty: u32) -> Yielded {
+    let programs = false
+    let failures = false
+    for part in l.bounded_parts(ty) {
+        if l.has_mark(a, part, "program") { programs = true } else if l.has_mark(a, part, "failure") { failures = true } else { return .Neither }
+    }
+    if programs && failures { .Either } else if programs { .Program } else if failures { .Failure } else { .Neither }
+}
+
+/// Whether the code at `id` is a step of a program, and not of a function inside it.
+pub fn Lower.in_program(l: Lower, a: syntax.Ast, id: u32) -> bool {
+    if l.programs.bodies.len() == 0 { return false }
+    let at = id
+    while !(a.nodes[at].data is .Func { .. } | .File(_)) { at = a.parent(at) }
+    l.programs.bodies.contains(at)
+}
+
+/// The generator that the call `id` of `Effect.gen` or `Effect.fn` is given.
+priv fn steps_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Call { args, .. } = a.nodes[id].data else { return .None }
+    if args.len() != 1 { return .None }
+    let func = a.skip_down(args[0])
+    if a.nodes[func].data is .Func { mods, body: .Some(_), .. } && mods.is_gen { .Some(func) } else { .None }
+}
+
+priv fn Lower.no_steps(mut l: Lower, id: u32, word: str) -> luau.Expr {
+    l.report(id, "Write the steps right here, as in `Effect.$word(function* () { … })`: the compiler makes a plain function of them")
+    .None
+}
+
+/// How many `yield*` stand in `id`, those in the functions in it left out.
+priv fn yields_in(a: syntax.Ast, id: u32) -> u64 {
+    let count: u64 = if a.nodes[id].data is .Yield { all: true, .. } { 1 } else { 0 }
+    for kid in a.children(id) {
+        if !(a.nodes[kid].data is .Func { .. }) { count += yields_in(a, kid) }
+    }
+    count
+}
+
+/// The function that runs the steps `func`.
+pub fn Lower.program_body(mut l: Lower, a: syntax.Ast, func: u32) -> luau.Expr {
+    let .Func { name, params, body: .Some(body), mods, .. } = a.nodes[func].data else { return .None }
+    if name is .Some(n) { l.refuse(n, rbxts.NO_FUNCTION_EXPRESSION_NAME) }
+    if mods.is_async { l.refuse(func, rbxts.NO_ASYNC_GENERATOR_FUNCTIONS) }
+    if params.len() > 0 && a.nodes[params[0]].data is .Param { name: first, .. } && a.nodes[first].data is .This {
+        l.report(params[0], "A program has no `this`")
+    }
+    if yields_in(a, func) > MOST_YIELDS { l.report(func, "Bloodmoon does not support more than 90 `yield*` in one program yet: split it into smaller ones") }
+    let _ = l.programs.bodies.insert(func)
+    let code: Vec<luau.Stmt> = []
+    let head = l.params(a, func, mut code)
+    if a.nodes[body].data is .Block(stmts) { code.append_move(l.statements(a, body, stmts)) }
+    let facts = l.calls_body(head.0, code)
+    .Func { params: std.mem.take(mut head.0), varargs: head.1, body: move code, facts }
+}
+
+/// `{ run = func }`.
+priv fn as_value(move func: luau.Expr) -> luau.Expr { .Table([luau.Field { key: luau.string("run"), value: move func }]) }
+
+/// The call `id` of a function of `Effect`, for its value.
+pub fn Lower.effect_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Option<luau.Expr> {
+    let word = l.effect_called(a, id)
+    if word == "" { return .None }
+    if word == "gen" || word == "fn" {
+        let .Some(func) = steps_of(a, id) else { return .Some(l.no_steps(id, word)) }
+        return .Some(if word == "gen" { as_value(l.program_body(a, func)) } else { l.program_fn(a, mut out, id, func) })
+    }
+    if word == "run" && a.nodes[id].data is .Call { args, .. } && args.len() == 1 {
+        let func = l.program_later(a, mut out, args[0])
+        return .Some(luau.call(l.effect_function(a, id, "run"), [move func]))
+    }
+    l.report(id, "Bloodmoon does not support this call of `Effect.$word` yet")
+    .Some(.None)
+}
+
+/// Whether the program `id` is run right where it stands, or handed on as the function that runs it.
+pub fn Lower.is_run(l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let at = a.skip_up(id)
+    let up = a.parent(at)
+    match a.nodes[up].data {
+        .Yield { all, .. } => all
+        .Call { args, .. } => l.effect_called(a, up) == "run" && args.len() == 1 && args[0] == at
+        _ => false
+    }
+}
+
+/// The program `id` as a function without parameters that runs it.
+priv fn Lower.program_later(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
+    let at = a.skip_down(id)
+    if l.effect_called(a, at) == "gen" && steps_of(a, at) is .Some(func) { return l.program_body(a, func) }
+    if l.direct_callee(a, at) is .Some(callee) && a.nodes[at].data is .Call { args, .. } {
+        if args.len() == 0 { return callee }
+        let given: Vec<luau.Expr> = []
+        // They are worked out now, and it runs later, perhaps more than once.
+        for value in l.args(a, mut out, args) {
+            given.push(if value.is_primitive() || l.is_fixed(value) { value.clone() } else { l.keep(mut out, value.clone(), "arg") })
+        }
+        return .Func { params: [], varargs: false, body: [.Return([luau.call(move callee, move given)])] }
+    }
+    let kind = l.yielded(a, l.type_of(a, id))
+    let value = l.expr(a, mut out, id)
+    if kind is .Program {
+        // Worked out now. It may be a failure all the same, as for `yield*` in `run_here`.
+        let held = if value.is_primitive() || l.is_fixed(value) { value.clone() } else { l.keep(mut out, value.clone(), "program") }
+        return .Func { params: [], varargs: false, body: [.Return([luau.call(l.effect_function(a, id, "perform"), [move held])])] }
+    }
+    l.report(id, "This is no program that can run by itself")
+    .None
+}
+
+/// Runs the program `id` on the spot.
+priv fn Lower.run_here(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Ran {
+    let at = a.skip_down(id)
+    if l.effect_called(a, at) == "gen" && steps_of(a, at) is .Some(func) { return .Call(luau.call(luau.paren(l.program_body(a, func)), [])) }
+    if l.direct_callee(a, at) is .Some(callee) && a.nodes[at].data is .Call { args, .. } { return .Call(l.plain_call(a, mut out, at, move callee, args)) }
+    let kind = l.yielded(a, l.type_of(a, id))
+    if kind is .Neither {
+        l.report(id, "`yield*` in a program takes a program or a failure. For other steps, write a program with `Effect.fn` and run that")
+        return .Failed(.Nil)
+    }
+    let value = l.expr(a, mut out, id)
+    // Only what is made right here is surely what its type says: TypeScript goes by what a variable was given last, also after a
+    // function has given it something else. So all other values are asked when they run.
+    if kind is .Failure && a.nodes[at].data is .New { .. } { return .Failed(move value) }
+    .Call(luau.call(l.effect_function(a, id, "perform"), [move value]))
+}
+
+/// `yield*` in a program: runs what it is given, and ends the program when that failed.
+pub fn Lower.program_yield(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Option<luau.Expr> {
+    if l.place.kit.len() == 0 { return .None }
+    let .Yield { expr, all } = a.nodes[id].data else { return .None }
+    if !l.in_program(a, id) {
+        if expr is .Some(e) && !(l.yielded(a, l.type_of(a, e)) is .Neither) {
+            l.report(id, "Only a program can run another one: write the steps in `Effect.gen` or `Effect.fn`")
+            return .Some(.None)
+        }
+        return .None
+    }
+    let .Some(e) = expr else {
+        l.report(id, "`yield` gives nothing in a program: `yield*` runs another one")
+        return .Some(.None)
+    }
+    if !all {
+        l.report(id, "`yield` does nothing with a program: `yield*` runs it")
+        return .Some(.None)
+    }
+    match move l.run_here(a, mut out, e) {
+        .Failed(failure) => {
+            out.push(.Do([l.return_values(a, id, [move failure])]))
+            .Some(if is_statement(a, id) { .None } else { .Nil })
+        }
+        .Call(call) => {
+            let failure = l.temp("failure")
+            let names: Vec<luau.Expr> = [failure.clone()]
+            let value: luau.Expr = .None
+            if !is_statement(a, id) {
+                value = l.temp("value")
+                names.push(value.clone())
+            }
+            out.push(.Local { names: move names, values: [move call] })
+            out.push(.If { cond: failure.clone(), yes: [l.return_values(a, id, [move failure])], no: [], chained: false })
+            .Some(move value)
+        }
+    }
+}
+
+/// What `return expr` of a program gives: `nil, value`, or all that another program gives.
+pub fn Lower.program_result(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, expr: u32) -> Vec<luau.Expr> {
+    let at = a.skip_down(expr)
+    if a.nodes[at].data is .Yield { expr: .Some(e), all: true } {
+        return match move l.run_here(a, mut out, e) {
+            .Failed(failure) => [move failure]
+            .Call(call) => [move call]
+        }
+    }
+    if l.answers_tuple(a, expr) { l.report(expr, "Bloodmoon does not support a program that gives a `LuaTuple`: give a list or an object") }
+    l.check_returned(a, expr)
+    let value = l.expr(a, mut out, at)
+    [.Nil, move value]
+}
+
+/// Lets `local _failure, _value = ...`, its test and `local save = _value` at the end of `out` name the value at once.
+pub fn Lower.name_value(l: Lower, mut out: Vec<luau.Stmt>) {
+    if l.programs.bodies.len() == 0 || out.len() < 3 { return }
+    let n = out.len()
+    let .Local { names, values } = out[n - 1] else { return }
+    if names.len() != 1 || values.len() != 1 { return }
+    let .Temp { id: value, .. } = values[0] else { return }
+    let .If { cond, .. } = out[n - 2] else { return }
+    let .Temp { id: tested, .. } = cond else { return }
+    let .Local { names: both, values: calls } = out[n - 3] else { return }
+    if both.len() != 2 { return }
+    let is_it = both[0] is .Temp { id: failure, .. } && failure == tested && both[1] is .Temp { id: held, .. } && held == value
+    if !is_it { return }
+    let named: luau.Stmt = .Local { names: [both[0].clone(), names[0].clone()], values: calls.clone() }
+    out.truncate(n - 1)
+    out[n - 3] = move named
+}

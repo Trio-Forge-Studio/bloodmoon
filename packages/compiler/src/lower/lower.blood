@@ -77,6 +77,10 @@ pub struct Lower {
     pub shapes: Shapes = Shapes {}
     /// The checks for `is` that stand at the top of the file.
     pub checks: Checks = Checks {}
+    /// Its typed programs.
+    pub programs: Programs = Programs {}
+    /// Whether the statements being counted by [[Lower.count_statement]] are a whole function, so that a `return` leaves nothing out.
+    pub counts_body: bool = false
 }
 
 /// The uses of the variables of one file, as a list for each symbol.
@@ -159,6 +163,8 @@ priv fn Lower.turn_to(mut l: Lower, move place: Place, move usage: Usage) {
     l.elements = ElementUse {}
     l.shapes = Shapes {}
     l.checks = Checks {}
+    l.programs = Programs {}
+    l.counts_body = false
 }
 
 /// The Luau for file `at` of `a`.
@@ -776,12 +782,16 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
         .Array(items) => l.array(a, mut out, items)
         .Object(props) => l.object(a, mut out, props)
         .Member { .. } | .Index { .. } | .Call { .. } => {
+            if l.effect_call(a, mut out, id) is .Some(value) { return value }
             if l.inlined(a, id) is .Some(value) { return value }
             if l.known_symbol(a, id) is .Some(key) { return key }
             l.chain(a, mut out, id)
         }
         .Func { .. } => l.function(a, id)
-        .Yield { .. } => l.yield_expression(a, mut out, id)
+        .Yield { .. } => {
+            if l.program_yield(a, mut out, id) is .Some(value) { return value }
+            l.yield_expression(a, mut out, id)
+        }
         .New { .. } => l.new_object(a, mut out, id)
         .ImportCall(args) => l.import_call(a, id, args)
         .Refused { why, .. } => {
