@@ -92,7 +92,7 @@ A new file of `packages/compiler/src/check/` goes into the folder of what it doe
 small.
 
 A package uses another only when its `package.blood` says so. The way is `syntax`, `library` and `rojo`, then `compiler`, then `format`, `lint`,
-`testing`, `tree`, `docs` and `editor`, then the program: never back. A `check/relate/relate.blood` in a text is the file in `packages/compiler/src/`.
+`testing`, `tree`, `start`, `docs` and `editor`, then the program: never back. A `check/relate/relate.blood` in a text is the file in `packages/compiler/src/`.
 
 ## Rules
 
