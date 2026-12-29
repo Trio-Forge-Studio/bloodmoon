@@ -172,7 +172,8 @@ const makers = {
 		const from = path.join(golden, "dealt", name);
 		fs.cpSync(from, path.join(p.dir, "src"), { recursive: true });
 		p.known = walk(from).map(f => fs.readFileSync(f, "utf8").match(/^\/\/ known: (.+)$/m)?.[1]).find(Boolean) ?? "";
-		const count = walk(from).filter(f => /\.tsx?$/.test(f)).length;
+		// Declarations are read by every core.
+		const count = walk(from).filter(f => /(?<!\.d)\.tsx?$/.test(f)).length;
 		p.deals = (count <= 4 ? every_deal(count) : Array.from({ length: 12 }, (_, n) => `${seed + n}`)).flatMap(deal => [deal, `turned:${deal}`]);
 		return [p];
 	}])),
