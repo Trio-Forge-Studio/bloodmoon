@@ -35,6 +35,10 @@ local function numbers()
 		local said = coroutine.yield(7)
 		print("a variable", rest(said))
 		print("bare", rest(coroutine.yield(8), coroutine.yield(9)))
+		print("tagged", (function(text, first, second)
+			return second == nil
+		end)({ "a ", " b" }, coroutine.yield(10)))
+		print("in a string", `a {rest(coroutine.yield(11))}`)
 	end)
 end
 for _result in numbers().next do

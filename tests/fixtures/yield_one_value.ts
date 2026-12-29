@@ -16,6 +16,8 @@ function* numbers(): Generator<number, void, undefined> {
 	const said = yield 7;
 	print("a variable", rest(said));
 	print("bare", rest(yield 8, yield 9));
+	print("tagged", ((text: TemplateStringsArray, first?: unknown, second?: unknown) => second === undefined)`a ${yield 10} b`);
+	print("in a string", `a ${rest(yield 11)}`);
 }
 for (const n of numbers()) print(n);
 
