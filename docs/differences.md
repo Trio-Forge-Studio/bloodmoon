@@ -74,7 +74,6 @@ Without an error in the game:
 | `enum-spread` | A spread of an enum, `{ ...Color }`, has no names by number: `{ ...Color }[1]` is nothing | `miscompiled_enum_spread` |
 | `sort-equal` | `sort` with a function does not keep items that are equal for it in the order they had: players sorted by team stand in another order inside each team. Until it is repaired, let the function decide between equal items too, `a.team === b.team ? a.name < b.name : a.team < b.team` | `miscompiled_sort_equal` |
 | `text-too-late` | An object with a `toString` of its own in a text, `` `${score}:${score.n++}` ``, is made a text after what follows has run | `miscompiled_text_too_late` |
-| `generator-default-late` | The default of a generator's parameter, `function* loot(id = ++rolls)`, is worked out at the first `next()` and not at the call | `miscompiled_generator_default` |
 | `own-then` | `await` of an object with a `then` of its own gives the object, and does not wait for what its `then` gives. So does `Promise.all` | `miscompiled_own_then` |
 | `any-of-none` | `Promise.any([])` gives `undefined`, and does not fail | `miscompiled_promise_library` |
 | `race-hook-throws` | `Promise.race` and `Promise.all` never end where one fails and the `onCancel` of another one throws | `miscompiled_promise_hook` |
