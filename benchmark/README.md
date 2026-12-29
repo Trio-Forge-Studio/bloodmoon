@@ -92,7 +92,7 @@ The website reads its tables from `results/` by itself. Its sentences and what s
 ## The check before a merge
 
 ```sh
-blood build --dev -o bloodmoon.exe            # or a release build, or any binary
+blood build bloodmoon.main --dev -o bloodmoon.exe            # or a release build, or any binary
 node benchmark/check.mjs                      # takes ./bloodmoon.exe (or ./bloodmoon)
 node benchmark/check.mjs --bloodmoon PATH     # another binary; also $BLOODMOON
 node benchmark/check.mjs --variants plain --keep   # one variant, and keep its project folders
@@ -128,7 +128,7 @@ node benchmark/since.mjs --run RUN --usual-cores    # without --cores, as people
 
 It says whether Bloodmoon got slower since the last release: small and medium, plain, and small with Flamework, 24 full builds of each
 program in turns (A B C, C B A), with `--cores 1` and held to one core. It compares their CPU time. For a person to run, on Linux; the steps of a
-release (`npm/README.md`) say when, and what to do then.
+release (`release/npm/README.md`) say when, and what to do then.
 
 - **With `--usual-cores`** both start without `--cores` and may use every core, and the time that passes is compared, not the CPU time.
   This shows what a new default does to people's builds; one core shows whether the code got slower. The CPU time is said beside it and fails
@@ -252,7 +252,7 @@ every biome reaches the rest of the game. The same seed gives the same files.
 | Id | What | Stack | Variants | Its Luau must match |
 |---|---|---|---|---|
 | `roblox-ts-dev` | roblox-ts 3.0.0-dev-d850993 on TypeScript 5.9.3 | `ts5-dev` | plain, flamework-v1 | (reference) |
-| `roblox-ts-seven` | the same roblox-ts on TypeScript 6.0.3 in the order of types of 7.1.2 (`oracle-7/stock.cjs`); never timed | `ts5-dev` | plain, flamework-v1 | (reference) |
+| `roblox-ts-seven` | the same roblox-ts on TypeScript 6.0.3 in the order of types of 7.1.2 (`tests/reference/typescript/stock.cjs`); never timed | `ts5-dev` | plain, flamework-v1 | (reference) |
 | `bloodmoon` | this repository, `blood build --release` | `ts5-dev` | plain, flamework-v1 | `roblox-ts-seven` |
 | `roblox-ts-3.0.0` | the 3.0.0 release on TypeScript 5.5.3; only when named in `--compilers` | `ts5-300` | all three | (reference) |
 | `bloodmoon-cores-1` | the same binary as `bloodmoon`, with `--cores 1`; the full build only | `ts5-dev` | plain, flamework-v1 | `roblox-ts-seven` |

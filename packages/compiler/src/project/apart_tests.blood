@@ -1,0 +1,33 @@
+namespace project
+
+priv fn paths_at(p: Program, places: Vec<u64>) -> Vec<str> { [p.ast.files[i].path.clone() for i in places] }
+
+test "where a tree is put shows in no order that a program has" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        put_file("/p/a.ts", std.bytes.of_str("import { d } from \"./d\"; export const a = d"))?
+        put_file("/p/b.ts", std.bytes.of_str("export const b = 1"))?
+        put_file("/p/c.ts", std.bytes.of_str("import { b } from \"./b\"; export const c = b"))?
+        put_file("/p/d.ts", std.bytes.of_str("import { c } from \"./c\"; export const d = c"))?
+        let c = Config { path: "/p/tsconfig.json", dir: "/p", options: Map.new(), files: ["/p/a.ts", "/p/b.ts", "/p/c.ts", "/p/d.ts"] }
+        let told: Set<str> = Set.new()
+        let places: Set<str> = Set.new()
+        for deal in 0..12 {
+            let own = Ahead.new(c.files, Map.new())
+            let found = own.work_beside(2)
+            let trees = own.trees(move found)
+            trees.deal = deal
+            let finder = Finder.new(c)
+            let p = read_program(c, mut finder, syntax.Ast.new(), library.Loader.new(library.Options.standard("/p")), Map.new(), false, move trees, Leaving {})?
+            let _ = told.insert("${paths_at(p, p.order)} ${paths_at(p, p.turns)} ${paths_at(p, p.ast.in_program())}")
+            let _ = places.insert("${[f.path.clone() for f in p.ast.files]}")
+            for i in 0..p.ast.files.len() {
+                for name in p.ast.files[i].links.keys_view() {
+                    let to = p.ast.files[i].links.lookup(name) ?? 99
+                    assert p.ast.files[to].path == "/p/${name[2..]}.ts"
+                }
+            }
+        }
+        assert told.len() == 1
+        assert places.len() > 5
+    }
+}

@@ -1,0 +1,195 @@
+namespace bloodmoon
+
+/// The declarations the packages of the project in `dir` give every module.
+pub fn real_library(dir: str) -> Result<syntax.Ast, str> needs { std.sys.Fs } {
+    try { .Ok(library.standard(dir)?) } catch {
+        library.Missing { code, text } => .Err(if code == 0 { "error bloodmoon: $text\n" } else { "error TS$code: $text\n" })
+        library.Broken { path, at, text } => .Err("$path:${at.0}:${at.1}: error: $text\n")
+    }
+}
+
+// What the scripts of `tests/reference/roblox-ts/` ask for is not in it: `--types`, `--order`, `--sorted`, `--files`, `--tree`, `--declarations`, `--batch`, `--each`.
+const USAGE: str = "usage: bloodmoon [OPTIONS]                  build the project in this folder\n       bloodmoon -w                        build again on every save\n       bloodmoon FILE.ts [-o FILE.luau]    print the Luau of one file alone, or write it: it can\n                                           only import packages\n\nCommands:\n  test       run your tests, without Studio\n  lint       find and fix mistakes\n  fmt        format your code\n  trace      find the TypeScript line of an error in the running game\n  pack       build a place or model file\n  sourcemap  write which file each instance comes from\n  tree       write the types of the instances in your game\n  serve      sync to Studio (experimental)\n  studio     install the Studio plugin that serve syncs to (experimental)\n  docs       read and search the documentation, offline\n  lsp        run the language server for editors\n\nFor the options of a command: bloodmoon COMMAND --help\n\nOptions:\n  -p, --project PATH        the project folder or its tsconfig.json. With one file, the folder\n                            whose node_modules it uses\n  -w, --watch               build again on every save\n  --usePolling              with -w: check the files for changes, where the system does not report them\n  --serve                   with -w: sync to Studio too, with the --port, --address and\n                            --allowed-hosts of bloodmoon serve (experimental)\n  --type KIND               game, model or package (default: detected)\n  --rojo FILE               the Rojo project file (default: detected)\n  -i, --includePath DIR     the folder for the runtime library (default: include)\n  --noInclude               do not write the runtime library\n  --luau                    write .luau files; with --no-luau, .lua files (default: on)\n  --optimizedLoops          compile counting loops to Luau's own for loop where possible (default: on)\n  --writeOnlyChanged        accepted for rbxtsc: unchanged files are never written again\n  --writeTransformedFiles   also write the TypeScript that the transformers made\n  --allowCommentDirectives  allow @ts-ignore, @ts-expect-error and @ts-nocheck\n  --logTruthyChanges        warn where a number or a string is used as a condition\n  --traces [all]            have the game lead its errors back to TypeScript: on the server and in Studio,\n                            or with all for every player too\n  --cores N                 the number of CPU cores to use (default: by the size of the project)\n  --json                    print the errors as JSON\n  --verbose                 print each step of the build, with its time\n  -v, --version             print the version, and the roblox-ts version it is compatible with\n  -h, --help                print this help\n\nDocumentation: bloodmoon docs, or https://bloodmoon-rbx.dev/docs/\n"
+
+/// Bloodmoon's own version, that of `package.blood`, and the roblox-ts it matches.
+const VERSION: str = "0.1.0-alpha.10 (roblox-ts 3.0.0-dev-d850993)"
+
+/// Bloodmoon's own version alone.
+priv fn own_version() -> str { VERSION[..VERSION.find(" ") ?? VERSION.len()].clone() }
+
+/// What a command line asks to be told instead of a build. As with `rbxtsc`, whatever else it says
+/// does not matter then, and help goes first.
+priv fn asked(args: Vec<str>) -> Option<str> {
+    for a in args {
+        if a == "--help" || a == "-h" {
+            return .Some(if args[0] == "test" { testing.USAGE } else if args[0] == "trace" { traces.USAGE } else if args[0] == "tree" { instances.USAGE } else if place.is_command(args[0]) { "usage:\n${place.USAGE}" } else { USAGE })
+        }
+    }
+    for a in args {
+        if a == "--version" || a == "-v" { return .Some("$VERSION\n") }
+    }
+    .None
+}
+
+/// Whether the command line asks for a whole project rather than for one file.
+priv fn wants_project(args: Vec<str>) -> bool {
+    if args.len() > 0 && args[0].starts_with("-") && args.contains("--batch") { return false }
+    for a in args {
+        if project.source_ext(a) != "" { return false }
+    }
+    true
+}
+
+priv extern service CLibrary { fn exit(code: i32) = "exit"; }
+
+/// Compiles a project into its `outDir`.
+priv fn compile_project(args: Vec<str>, move style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc, CLibrary } {
+    let words = [arg.clone() for arg in args if arg != "--json"]
+    if args.contains("--json") { style = .Json }
+    if words.contains("--serve") { return build_and_serve(words, style) }
+    if project.is_watch(words) { return project.keep_building(words, ".", style, project.own_stamp()) }
+    let held = project.Held { is_last: true }
+    let said = project.build_into(words, ".", style, project.own_stamp(), mut held)
+    if said.text != "" || !said.is_ok { let _ = project.tell(said.text) }
+    let code: u8 = if said.is_ok { 0 } else { 1 }
+    // Before `held` is freed, but as a program that returns, unlike `std.os.exit`: one built to count for `release/build.mjs`
+    // writes its counts then.
+    CLibrary.exit(code.to_i32())
+    // Not reached. A value is freed after its last use, which has to come after that.
+    if held.is_last { code } else { 1 }
+}
+
+/// Compiles a project, or one TypeScript file, printing the Luau or writing it to `-o`.
+pub fn main() -> u8 {
+    provide { std.sys.Host, Malloc } { grow_in_large_steps() }
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, CLibrary, std.os.ExitCleanup, terminal.HostSys } { run_main() }
+}
+
+/// How to write to the stream `fd`.
+priv fn style_for(fd: i32) -> report.Style needs { std.sys.Stdio, std.sys.Env } {
+    if !std.sys.Stdio.is_tty(fd) { .Plain } else if std.sys.Env.var("NO_COLOR") is .Some(_) { .Pretty } else { .Color }
+}
+
+priv fn run_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc, CLibrary, std.os.ExitCleanup, terminal.HostSys } {
+    let args = std.os.args()
+    if args.len() > 0 && args[0] == "--each" { return compile_each(args.slice(1, args.len())) }
+    if args.len() > 0 && args[0] == "serve" && asked(args) is .None { return serve_alone(args) }
+    if args.len() > 0 && place.is_command(args[0]) && asked(args) is .None { return place.run(args, own_version()) }
+    if args.len() > 0 && args[0] == "fmt" { return format.main_of(args.slice(1, args.len())) }
+    if args.len() > 0 && args[0] == "docs" { return manual.command(args.slice(1, args.len()), VERSION) }
+    if args.len() > 0 && args[0] == "lsp" { return editor.command(args.slice(1, args.len()), VERSION) }
+    if args.len() > 0 && args[0] == "lint" { return lint.command(args.slice(1, args.len()), style_for(1)) }
+    if asked(args) is .Some(said) { return show(.Ok(said)) }
+    if args.len() > 0 && args[0] == "test" { return testing.run(args.slice(1, args.len()), style_for(1)) }
+    if args.len() > 0 && args[0] == "trace" { return traces.run(args.slice(1, args.len()), style_for(2)) }
+    if args.len() > 0 && args[0] == "tree" { return instances.run(args.slice(1, args.len())) }
+    if args.len() == 2 && args[0] == "--order" && rojo.is_dir(args[1]) { return orders_of(args[1]) }
+    if args.len() == 2 && args[0] == "--files" { return files_of(args[1]) }
+    let is_whole = wants_project(args)
+    // What is wrong with a project goes to stdout, as with `rbxtsc`. The Luau of one file goes there.
+    let style = style_for(if is_whole { 1 } else { 2 })
+    if is_whole { return compile_project(args, style) }
+    let path = ""
+    let to = ""
+    let project = ""
+    let dump = ""
+    let folder = ""
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--json" {
+            style = .Json
+        } else if args[i] == "--types" || args[i] == "--order" || args[i] == "--sorted" || args[i] == "--tree" || args[i] == "--declarations" {
+            dump = args[i].clone()
+        } else if args[i] == "--batch" && i + 1 < args.len() {
+            folder = args[i + 1].clone()
+            i += 1
+        } else if args[i] == "-o" && i + 1 < args.len() && to == "" {
+            to = args[i + 1].clone()
+            i += 1
+        } else if (args[i] == "--project" || args[i] == "-p") && i + 1 < args.len() {
+            project = args[i + 1].clone()
+            i += 1
+        } else if !args[i].starts_with("-") && path == "" {
+            path = args[i].clone()
+        } else {
+            path = ""
+            break
+        }
+        i += 1
+    }
+    if (path == "") == (folder == "") {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let text = ""
+    if folder == "" {
+        let .Some(read) = source(path) else { return 1 }
+        text = read.clone()
+    }
+    if dump == "--tree" { return show(tree_of(path, text)) }
+    let named = project.clone()
+    if project == "" {
+        let near = if folder == "" { path.clone() } else { std.path.join(folder, "0.ts") }
+        let .Some(found) = library.find_project(near) else {
+            std.sys.Stdio.eprintln("error bloodmoon: no folder around $near has @rbxts/compiler-types in its node_modules")
+            return 1
+        }
+        project = found.clone()
+    }
+    let shared = match real_library(project) {
+        .Ok(tree) => tree
+        .Err(why) => {
+            std.sys.Stdio.eprintln(why.trim())
+            return 1
+        }
+    }
+    if folder != "" { return batch(shared, folder) }
+    if dump != "" { return show(if dump == "--types" { types_of(move shared, path, text) } else if dump == "--order" || dump == "--sorted" { order_of(move shared, path, text, dump == "--sorted") } else { declarations_of(move shared, path, text) }) }
+    let source = Source { path: path.clone(), text: move text }
+    match build(move shared, [move source]) {
+        .Err(refusal) => {
+            std.sys.Stdio.eprintln(report.write(refusal.files, refusal.problems, style).trim_end())
+            // Not among what a program reads.
+            if !(style is .Json) && says_it_is_alone(refusal.problems, named) is .Some(why) { std.sys.Stdio.eprintln("\n$why") }
+            1
+        }
+        .Ok(files) => {
+            try {
+                if to != "" { std.sys.write_text(to, files[0])? } else { std.sys.Stdio.write_out(files[0])? }
+                0
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("bloodmoon: cannot write the output")
+                    1
+                }
+            }
+        }
+    }
+}
+
+/// Prints a dump, or why there is none.
+priv fn show(made: Result<str, str>) -> u8 needs { std.sys.Stdio } {
+    match made {
+        .Err(why) => {
+            std.sys.Stdio.eprintln(why.trim())
+            1
+        }
+        .Ok(shown) => {
+            std.sys.Stdio.write_out(shown) catch { std.sys.IoError { .. } => { return 1 } }
+            0
+        }
+    }
+}
+
+priv fn source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bloodmoon: cannot read $path")
+            .None
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("bloodmoon: $path is not UTF-8")
+            .None
+        }
+    }
+}

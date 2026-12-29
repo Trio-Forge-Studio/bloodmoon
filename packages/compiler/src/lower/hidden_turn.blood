@@ -1,0 +1,74 @@
+namespace lower
+
+// The body of a `for` can have a variable with the name of the loop's own. What carries the loop's to the next turn stands
+// where a `continue` is, or at the end of the body, and would take the wrong one there. roblox-ts does.
+
+/// Gives the variable `name` of the loop `id` another name, when something hides it where the turn ends.
+pub fn Lower.keep_apart(mut l: Lower, a: syntax.Ast, id: u32, name: u32) {
+    let .For { body, .. } = a.nodes[id].data else { return }
+    // Not as it is written: a letter can be an escape.
+    let .Ident(text) = a.nodes[name].data else { return }
+    if !declares_in(a, body, text) && !is_hidden_at_continue(a, body, id, text) { return }
+    l.apart.insert(l.c.b.of[name], l.free_name(a, id, text))
+}
+
+/// `text` with a number behind it, so that nothing in the file of `id` has that name. Other files are not asked: an edit of
+/// one would change this one's Luau.
+pub fn Lower.free_name(l: Lower, a: syntax.Ast, id: u32, text: str) -> str {
+    let file = a.file_of(id)
+    let source = a.files[file].text.clone()
+    let n: u64 = 1
+    loop {
+        let name = "${text}_$n"
+        if !source.contains(name) && !is_named_in(a, file, name) && !l.is_apart_as(name) { return name }
+        n += 1
+    }
+}
+
+/// Whether something in `file` is called `name`, also when it is written with an escape.
+priv fn is_named_in(a: syntax.Ast, file: u64, name: str) -> bool {
+    for id in a.files[file].first..a.files[file].root {
+        if a.nodes[id].data is .Ident(text) && text == name { return true }
+    }
+    false
+}
+
+/// Whether a variable goes by `name` instead of its own.
+priv fn Lower.is_apart_as(l: Lower, name: str) -> bool {
+    for sym in l.apart.keys_view() {
+        if l.apart.lookup(sym) is .Some(used) && used == name { return true }
+    }
+    false
+}
+
+/// Whether `list`, or another clause of the same `switch`, declares `name` for what stands in it.
+priv fn declares_in(a: syntax.Ast, list: u32, name: str) -> bool {
+    match a.nodes[list].data {
+        .Block(stmts) => stmts.any { s => declares(a, s, name) }
+        .Case { .. } => {
+            for clause in a.children(a.parent(list)) {
+                if a.nodes[clause].data is .Case { stmts, .. } && stmts.any({ s => declares(a, s, name) }) { return true }
+            }
+            false
+        }
+        .Catch { decl: .Some(decl), .. } => a.nodes[decl].data is .Decl { name: whole, .. } && declared_names(a, whole).any({ n => a.nodes[n].data is .Ident(own) && own == name })
+        _ => false
+    }
+}
+
+/// Whether a `continue` in `at` that goes on with `loop_` stands where `name` is another variable.
+priv fn is_hidden_at_continue(a: syntax.Ast, at: u32, loop_: u32, name: str) -> bool {
+    match a.nodes[at].data {
+        .Continue => {
+            let up = a.parent(at)
+            while up != loop_ {
+                if declares_in(a, up, name) { return true }
+                up = a.parent(up)
+            }
+            return false
+        }
+        .Block(_) | .Case { .. } | .If { .. } | .Try { .. } | .Catch { .. } | .Switch { .. } => {}
+        _ => { return false }
+    }
+    a.children(at).any { kid => is_hidden_at_continue(a, kid, loop_, name) }
+}

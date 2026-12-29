@@ -6,22 +6,97 @@
 
 ### New
 
+- **`bloodmoon tree` writes the types of the instances in your game** to `src/tree.d.ts`, from the files of your Rojo project.
+  `Workspace.Map.Shop.Counter` then has a type, and so has `Workspace.Map.WaitForChild("Shop")`. Commit the file, and run the command again when
+  the map changes. `--check` tells your continuous integration when it is out of date, and `--place map.rbxl` adds what only a place file has.
+  `bloodmoon serve` and `bloodmoon -w --serve` do it for you once the file is there. They read the options from `"tree": { "place": "map.rbxl" }` in `bloodmoon.json`.
+  Above 2,000 instances and groups the file only has the names that your code uses, and says so at its top.
+  [What is in the file](https://github.com/Trio-Forge-Studio/bloodmoon/blob/main/docs/rojo.md#types-of-the-instances-in-the-game).
+- `bloodmoon lint` has four new rules, 146 in all:
+  - `bloodmoon/no-server-only`, on as a warning: `ServerStorage` or `ServerScriptService` in a script of the player, which finds nothing in there.
+  - `bloodmoon/no-method-cast`, on as a warning: a cast such as `{ buy: (n: number) => n } as unknown as Shop`, where `Shop` has `buy` as a method. In
+    Luau `n` is then the object. Neither TypeScript nor the build tells you.
+  - `bloodmoon/no-missing-wait`, on as a warning: `Workspace.Map.Shop` at the start of a script of the player, where the types from
+    `bloodmoon tree` have `@streams` on `Shop`. It may not be there yet.
+  - `bloodmoon/no-unknown-child`, on as a warning: `map.WaitForChild("Shpo")`, where the types from `bloodmoon tree` have a `Shop` there.
+- `bloodmoon/no-miscompiled` also reports `list[0]` where `list` is an `ArrayLike`, and `list[i]` in a loop that begins at 0: in Luau the first element is
+  `list[1]`. A `ReadonlyArray` is right. It is quiet about `list[1]` and `list[i + 1]`, where you may count from 1 already.
+- **`bloodmoon test` runs the test classes of `@rbxts/lunit`**, of version 3 and 4. You need no runner: a file exports its class with `export =`.
+  `@Retry` and `@Repeat` do not work yet. [How to write one](https://bloodmoon-rbx.dev/docs/integrations/tests/#lunit).
+
 ### Changed
+
+- **A file with too many local variables is an error at the build.** Luau allows 200 at once in a function, and in a file outside its
+  functions. With more, the file was built without a word and did not load in the game: `Out of local registers`. Now the error stands at the
+  variable that is one too many. Move a part of the code into a function, a block `{ }` or another file. A file that loads builds as before.
 
 ### Fixed
 
 #### Loops and `switch`
 
+- **A counting loop sees every write to its variable**: behind a `!`, as in `for (let i = 0; i < 9; i++) { i! += 2; }`, behind a cast, and behind a
+  `...` in a pattern. The loop went on from its own count as if nothing had been written, without an error and as with roblox-ts.
+  `bloodmoon/no-miscompiled` no longer warns of it. In such a loop a variable named like a global of Luau, such as `type`, is refused now, as in
+  every other loop. Give it another name.
+- In `for (let i = 0; …)`, a second `i` inside the body, as in `if (…) { const i = "text"; continue; }`, no longer takes the place of the loop's own
+  in the next turn. As with roblox-ts, the loop then stopped with an error or counted on from the wrong number.
+  0.1.0-alpha.10 also has this with a `continue` in a `switch`, which was right in 0.1.0-alpha.9.
+- **The cases of a `switch` see what the others declare.** A function, a class or an `enum` of one `case` stopped another with an error. A `let` or a
+  `const` with the name of what is switched over, or one that a function reads above its line, was taken for another variable without an error,
+  as with roblox-ts. `bloodmoon/no-miscompiled` no longer says anything of it.
+- **The field of a class that is made in a `for` keeps the variable of its turn.** In `for (let i = 0; i !== 3; i++)`, an object of a class with
+  `n = i` made after the loop got what `i` was in the end, without an error and as with roblox-ts.
+
 #### Functions and classes
+
+- **The fields of a class are set before the parameters of its constructor get their defaults**, as in JavaScript, in a class that extends nothing.
+  With `const ids = [1, 2]` and `class Pair { a = ids.pop(); constructor(readonly b = ids.pop()) {} }`, `new Pair()` now has `a` 2 and `b` 1.
+  It was the other way round, and roblox-ts has it so. You only see it where a default and a field both do something, such as
+  taking from one list or counting up. Fields whose values use `this` still find what `constructor(private speed: number)` sets.
+- **A function that gives several values could lose all but the first**, when its type is an interface of a package that extends `LuaTuple`, such as
+  `interface Row extends LuaTuple<[number, string]> {}`. `const row = read()` kept the first value in place of a table of both, without an error.
+  The same could happen with such an interface in another file of your game, when the build used several cores.
 
 #### `try`, promises and generators
 
 #### Lists, maps, sets and texts
 
+- **`list[i]` is right for every type that is made from that of an array and keeps at least one member that only an array has.** 0.1.0-alpha.10
+  repaired `Omit<number[], "push">`, but not `Omit<number[], "join">` or another type that lacks a member of `ReadonlyArray`: there `list[0]` was still
+  `undefined`, without an error. **If you wrote `list[i + 1]` for such a list, take the `+ 1` out.** `for (const x of list)` and `[...list]` over one
+  were refused, and now compile. `Pick<number[], number>` stays as it is, as an object with numbers for keys fits it too.
+- **`{ ...value }` copies nothing when `value` has the type `unknown`, `any`, `object` or `{}` and is no object**, as in `{ ...(settings || {}) }` with
+  `settings: unknown`. A number or `true` there stopped the game with an error, as with roblox-ts. The same in JSX, `<frame {...value} />`.
+- `list[key]` finds the place that a text such as `"0"` names where the type of `key` hangs on a type parameter, as `keyof T` does, or is any text. It
+  gave `undefined` in 0.1.0-alpha.10 alone, without an error. It is right as well in a function that has a variable called `tonumber`.
+
 #### Names
+
+- **Two enums in two files that name each other failed when the game ran, or were refused**, by the order of the files and the number of cores:
+  `enum A { X = 1, Y = B.X }` in one, `enum B { X = A.X }` in the other. `A.Y` was read from a `B` that nothing imported, and with `const enum`
+  the build could stop with TS2474. `A.Y` is `1` now, always. Your editor can still show TS2474 there; it doesn't when both are a plain `enum`.
+- **An enum member whose value is read from another file's enum when the game runs**, `enum A { Size = B.Size }` where `B.Size` is
+  `"text".size()`, failed, since the import of `B` was missing.
+- **The compiler crashed when an enum read a `const` that leads back to itself through another file.**
+- A variable, function or loop variable of yours named as one that the compiler makes, such as `_exp`, `_continue` or `_fallthrough`, no longer
+  stands in for it. As with roblox-ts, a `switch` then compared the wrong value or went on with the wrong case, without an error.
 
 #### Types and errors
 
+- **`if (value)` could take `0`, `NaN` and `""` for true** where the type of `value` is a type parameter whose bound names no property, such as
+  `T extends Omit<{ id: number }, "id">` or `T extends Partial<U>`. The same goes for `!value`, `value || other` and `value ? a : b`.
+- **The error for a name that you cannot use says which name it is, why, and what to do**: "Cannot use the name `next`, which the compiled Luau
+  needs for itself. Give it another name." It was "Cannot use identifier reserved for compiler internal usage.", as with roblox-ts. The errors for
+  Luau's keywords, for names with characters that Luau does not take, and for the members `new` and `__index` of a class do the same.
+- An object to the right of `??` or `||` may hold more than you take out of it, where you assign to variables that exist:
+  `({ n } = load() ?? { n: 1, more: 2 })`. It was refused with TS2353, and a function in it could be refused with TS7006.
+- **What `{ ...value }`, `<Frame {...value} />` and `const { id, ...rest } = value` make of a union has the fixed order of TypeScript 7.1 too.**
+  Where the members of the union are objects, their order could still hang on which type was read first, in error messages, in `.d.ts` files and in
+  what Flamework writes for such a type. A guard accepts the same as before. If your game packs data of a type that you take from such a spread or
+  rest, as with `typeof`, read "Games with Flamework that pack data" under 0.1.0-alpha.10: that list can move once more.
+- **A conditional type on a function that is a type guard without saying so is right inside a generic function.** With `const is = (x: unknown) =>
+  isT(x, y)`, where `y` is a `T`, `typeof is extends (x: unknown) => x is string ? 1 : 2` was the same for every `T`. Without an error, the Luau
+  could be wrong. 0.1.0-alpha.10 still has this fault.
 - An interface that extends its own type parameter and gets itself there, `interface C<S extends object> extends S {}` with `interface D extends C<D>`, no
   longer ends the compiler with a stack overflow. In your own files TypeScript refuses the first line; in the `.d.ts` file of a package nobody
   sees it, and the project builds now. All versions so far have this fault.
@@ -32,22 +107,54 @@
 
 #### Builds, `--watch` and the command line
 
+- **`bloodmoon FILE.ts` says what to type when the file imports another file of your project.** It compiles one file alone, which can only import
+  packages, and only said that the module cannot be found. It now adds that `bloodmoon` without a file builds the whole project. `-p DIR` works
+  with a file too, as the help says. It printed the help, and only `--project DIR` worked.
 - **A build after an edit could leave old Luau in a file that you did not edit** when a `delete` whose value is kept, `const gone = delete object.key;`, came,
   went or changed and `object.key` was exported below it. With 0.1.0-alpha.10 and before, delete `out/` once after such an edit.
-- **A build after an edit could miss an error, or leave old Luau, in a file that you did not edit** when the edit gave a function a variable of its
-  own with the name of one around it, such as `let x = 0;`, or took that away. With 0.1.0-alpha.10 and before, delete `out/` once after such an
-  edit.
+- **A build after an edit could miss an error in a file that you did not edit, or leave old Luau there that runs wrong**, when several things in the
+  edited file had one name, such as a variable `x` of the file and a parameter or a local variable `x` of a function. An edit that began or ceased
+  to assign the variable in a function, or to declare one of that name there, could go unseen. With 0.1.0-alpha.10 and before, delete `out/` once
+  after such an edit.
 - **With `noUnusedLocals`, a build after an edit could be wrong about a private member that only another file reads**, by `object["name"]`. When
   that file no longer read it, nothing said that it is unused now. And with Flamework, in watch mode or with `"incremental": true`, an edit of the
   class stopped the build with TS6133, though the other file still read it. Delete `out/` once to get out of that with an older version.
+- **A build could fill the memory and never end**, where a list holds a function with a property, `step.order = 1`, and is used above that line, as in
+  `[step].map(s => s())`. An object with a getter could do the same beside a type error. The build ends now. A function with a property still stops the
+  script in Roblox, which has no such functions. 0.1.0-alpha.1 to 0.1.0-alpha.10 have this fault.
+
+#### `bloodmoon test`
+
+- **`FireServer` and `InvokeServer` give your server code a player**, `Player1`, who joins with the first call. It was `undefined`, so a
+  handler that reads `player.UserId` failed. `Players.LocalPlayer` stays `undefined`.
+- **A remote in `ServerStorage` or `ServerScriptService` no longer reaches the client**, as in the game. `FireServer` and `InvokeServer` on it are an
+  error, and `FireClient` and `FireAllClients` print that nobody gets this. Put the remote in `ReplicatedStorage`.
+- When code that an earlier test started throws during another one, the message names the test that started it.
+- `bloodmoon test src/server/save.spec.ts` finds the file by the path that the report shows. It said that there are no spec files, as only the
+  path in the output counted.
+- `bloodmoon test -t NAME` warns when no test has that name. It ended as if all was well. It also no longer lists every file without such a test.
+- **Packages that use `require("./module")` or `require("@self/module")` load**, such as `@rbxts/ripple`. Every test that imported one failed with
+  "Attempted to call require with invalid argument(s)".
+- An `exclude` in your `tsconfig.json` counts without an `include` too. Files that you had left out were compiled for the tests, and could stop them.
+- `game.FindFirstChild("CoreGui")` finds it, setting `FontSize` sets `TextSize`, and `TextBox.IsFocused()` is `false`.
 
 #### The linter and the editor
 
+- `bloodmoon lint` did not end in a project whose interfaces fork and meet again over many levels.
+- **Five rules of `roblox-ts/` no longer take something of your own for Roblox's**, only because it has the same name: `prefer-task-library` a
+  function `wait`, `delay` or `spawn`, `no-array-pairs` a `pairs`, `prefer-get-players` an object `Players`, `no-object-math` a type
+  `Vector3`, and `no-user-defined-lua-tuple` a `$tuple` or a `LuaTuple`. eslint-plugin-roblox-ts reports them.
+- `roblox-ts/no-user-defined-lua-tuple` no longer reports `$tuple` where Roblox asks for one, as in
+  `store.UpdateAsync(key, (old) => $tuple(next))`: there is nothing else to write.
+
 ### Faster
 
-#### The linter and the editor
-
-### Faster
+- A long list whose type you wrote down, such as `const all: Enemy[] = [new Bat(), new Wolf(), …]`, takes less time to check when each entry
+  is of a class of its own.
+- **A name that does not exist in `IsA` of an `EnumItem` is an error at once**, as it is for an `Instance` since 0.1.0-alpha.9. It took
+  over a minute. In a callback, `items.filter((x) => x.IsA("Nope"))` over a list of `EnumItem` still takes that long, with roblox-ts too.
+- A type guard that leaves some members of a large union with a literal in each, such as forty kinds of `{ kind: "..." }`, takes a
+  fraction of the time, above all where the same guard is used often.
 
 ## 0.1.0-alpha.10
 
@@ -73,7 +180,8 @@ On Windows, use Git Bash. `diff` shows every line of Luau that is different now.
 
 **If you wrote `list[i + 1]` because `list[i]` gave the wrong element, take the `+ 1` out.** This is so for a list whose type is an `Omit`, a `Pick` or
 a mapped type of your own with `as` over an array or a tuple, such as `Omit<number[], "push">`, and for an interface that extends one. In what
-`diff` shows, the index of such a list is one higher than before: `list[i + 2]` where you wrote `list[i + 1]`.
+`diff` shows, the index of such a list is one higher than before: `list[i + 2]` where you wrote `list[i + 1]`. Keep the `+ 1` if the type leaves
+out a method that `ReadonlyArray` has, such as `Omit<number[], "join">`: that is still wrong.
 
 If your game saved a list that such code wrote to, its values can stand one place too low. Look at an old save.
 
@@ -166,7 +274,7 @@ build tells you where: `return await` of something that cannot be awaited, and `
 - **`list[i]` is the right element where the type of `list` is made from that of an array**: an `Omit`, a `Pick` or a mapped type of your own
   with `as` over an array or a tuple, such as `Omit<number[], "push">`, and an interface that extends one. It read and wrote one place too
   low, without an error: `list[0]` was `undefined`. All versions since 0.1.0-alpha.1 have this. **If you wrote `list[i + 1]` to get the
-  right one, take the `+ 1` out.** A list that such code wrote to and that your game saved can have its values one place too low.
+  right one, take the `+ 1` out**, with the exception under "Before you update". A list that such code wrote to and that your game saved can have its values one place too low.
   `for (const x of list)` and `[...list]` over such a list were refused, and now compile. `{ ...list, 0: x }` is an error now, and so is
   `{ ...list, ...{ 0: x } }`: they put the `x` in the wrong place.
 - **`Promise.all` takes values that are no promises**, as its type says and as in JavaScript: `Promise.all([load(), 5])`. It stopped with
