@@ -1,0 +1,38 @@
+namespace place.publish
+
+/// The ids in the section that `text` is, or `way: text`, with `key ` before it where the key is wrong.
+priv fn read_ids(text: str) -> str fails { std.json.Bad } {
+    let given = std.json.Value.parse(text)?
+    try {
+        let t = target_of(.Some(move given))?
+        "${t.universe} ${t.place}"
+    } catch {
+        WrongPublish { way, text: why, is_key } => {
+            let before = if is_key { "key " } else { "" }
+            "$before${std.text.join(way, ".")}: $why"
+        }
+    }
+}
+
+test "the ids are two whole numbers above 0" {
+    assert read_ids("{ \"universe\": 123, \"place\": 456 }")? == "123 456"
+    assert read_ids("{ \"universe\": 7000000000, \"place\": 139999999999999 }")? == "7000000000 139999999999999"
+}
+
+test "a wrong id says which key it is" {
+    for wrong in ["0", "-1", "1.5", "\"123\"", "null", "[1]"] {
+        assert read_ids("{ \"universe\": $wrong, \"place\": 456 }")? == "universe: expected the id of your game, a whole number above 0, without quotes"
+        assert read_ids("{ \"universe\": 123, \"place\": $wrong }")? == "place: expected the id of your place, a whole number above 0, without quotes"
+    }
+}
+
+test "what is missing or unknown is told" {
+    assert read_ids("{ \"place\": 456 }")? == ": \"universe\" is missing: add the id of your game"
+    assert read_ids("{ \"universe\": 123 }")? == ": \"place\" is missing: add the id of your place"
+    assert read_ids("[123, 456]")? == ": expected an object, as in { \"universe\": 123, \"place\": 456 }"
+    assert read_ids("{ \"universe\": 123, \"placeId\": 456 }")? == "key placeId: \"publish\" has no setting \"placeId\", expected universe, place"
+    let none: Option<std.json.Value> = .None
+    let said = try { let _ = target_of(none)?
+        "" } catch { WrongPublish { text, .. } => text }
+    assert said == "it is missing: add \"publish\": { \"universe\": 123, \"place\": 456 }, with the ids of your game and your place"
+}

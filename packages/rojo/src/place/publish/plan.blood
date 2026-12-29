@@ -1,0 +1,96 @@
+namespace place.publish
+
+// What a publish of a project would send, from the place that `pack` makes of it.
+
+/// A script of the place.
+pub struct Script {
+    /// The names on the way to it in the game, with `/` between them.
+    pub way: str
+    pub class: str
+    /// Of its source.
+    pub bytes: u64
+}
+
+/// The place that a project makes, as far as a publish asks about it.
+pub struct Plan {
+    /// By their ways.
+    pub scripts: Vec<Script> = []
+    pub services: u64 = 0
+    /// The instances that are neither a service nor a script.
+    pub others: u64 = 0
+    /// Of the whole place file, in bytes.
+    pub size: u64 = 0
+    /// Whether the project makes a place, and not a model.
+    pub is_place: bool = false
+    /// What `pack` warns of.
+    pub warnings: Vec<str> = []
+    /// What it says of the map that may be right as it is.
+    pub notes: Vec<str> = []
+}
+
+/// Why there is no telling what a project makes.
+pub struct Unreadable { pub text: str }
+
+/// Reads the project in `dir` and makes of it what `bloodmoon pack -o FILE.rbxl` makes. Nothing is written.
+pub fn plan_of(dir: str) -> Plan needs { std.sys.Fs } fails { Unreadable } {
+    let kit = place.Kit.new()
+    let p = place.files.read(dir, mut kit) catch { place.Problem { path, text } => fail Unreadable { text: "$path: $text" } }
+    let warnings = std.mem.take(mut p.warnings)
+    warnings.append_move(place.settle(mut p.root, mut kit.data))
+    warnings.append_move(place.unread_map(p.settings.path))
+    let out = Plan { is_place: p.root.class == "DataModel" }
+    kit.meta = []
+    if place.map_beside(p.settings.path) is .Some(map) {
+        let told = place.put_map_under(mut p, map, mut kit) catch { place.Problem { path, text } => fail Unreadable { text: "$path: $text" } }
+        warnings.append_move(told.warnings)
+        out.notes = move told.notes
+    }
+    out.warnings = move warnings
+    for child in p.root.children { out.add(child, child.name, true) }
+    out.scripts.sort_by { a, b => a.way.cmp(b.way) }
+    out.size = (place.write_model("place.rbxl", p.root.children, mut kit) catch { place.Wrong { text } => fail Unreadable { text: "$dir: $text" } }).len()
+    out
+}
+
+/// Counts `n`, which is at `way`, and all below it.
+priv fn Plan.add(mut p: Plan, n: place.Node, way: str, is_top: bool) {
+    if n.class == "Script" || n.class == "LocalScript" || n.class == "ModuleScript" {
+        p.scripts.push(Script { way: way.clone(), class: n.class.clone(), bytes: source_len(n) })
+    } else if is_top {
+        p.services += 1
+    } else {
+        p.others += 1
+    }
+    for child in n.children { p.add(child, "$way/${child.name}", false) }
+}
+
+priv fn source_len(n: place.Node) -> u64 {
+    let .Some(source) = n.property("Source") else { return 0 }
+    match source {
+        .String(text) => text.len()
+        .BinaryString(bytes) => bytes.len()
+        _ => 0
+    }
+}
+
+/// The plan for a person. It is the same for the same project, every time.
+pub fn Plan.text(p: Plan) -> str {
+    let all: u64 = 0
+    for s in p.scripts { all += s.bytes }
+    let out = "Scripts to send: ${p.scripts.len()}, ${count(all, "byte")}\n"
+    let in_packages: (u64, u64) = (0, 0)
+    for s in p.scripts {
+        if s.way.contains("/node_modules/") {
+            in_packages.0 += 1
+            in_packages.1 += s.bytes
+        } else {
+            out.push("  ${s.way}  ${s.class}  ${count(s.bytes, "byte")}\n")
+        }
+    }
+    if in_packages.0 > 0 { out.push("  and ${count(in_packages.0, "script")} of packages  ${count(in_packages.1, "byte")}\n") }
+    out.push("Besides them the place has ${count(p.services, "service")} and ${count(p.others, "other instance")}.\n")
+    out.push("The whole place file is ${count(p.size, "byte")}.\n")
+    out
+}
+
+priv fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }

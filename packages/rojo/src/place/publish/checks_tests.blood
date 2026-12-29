@@ -1,0 +1,122 @@
+namespace place.publish
+
+/// A computer where `BLOODMOON_KEY` is this, and nothing else is set.
+priv layer Keyed(key: str): std.sys.Env needs { std.sys.Env } {
+    fn var(name: str) -> Option<str> { if name == "BLOODMOON_KEY" { .Some(key.clone()) } else { .None } }
+    ..
+}
+
+/// The problems of the game in `/g`, a line each.
+priv fn problems_of_game() -> str needs { std.sys.Fs, std.sys.Env } { std.text.join([problem.clone() for problem in check("/g").problems], "\n") }
+
+const IDS: str = "{ \"publish\": { \"universe\": 123, \"place\": 456 } }"
+
+test "a game that is ready has no problem" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
+        put_moon()?
+        let checked = check("/g")
+        assert checked.problems.is_empty()
+        assert checked.target is .Some(t) && t.universe == 123 && t.place == 456
+        assert checked.plan is .Some(p) && p.scripts.len() == 3
+    } }
+}
+
+test "ids that are missing or wrong stop it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
+        put_game([("out/server/a.server.luau", "print(1)\n"), ("src/server/a.server.ts", "")])?
+        assert problems_of_game() == "/g/bloodmoon.json: publish: it is missing: add \"publish\": { \"universe\": 123, \"place\": 456 }, with the ids of your game and your place"
+        put_game([("bloodmoon.json", "{ \"publish\": { \"universe\": 123, \"place\": 4.5 } }")])?
+        assert problems_of_game() == "/g/bloodmoon.json: publish.place: expected the id of your place, a whole number above 0, without quotes"
+        assert check("/g").target is .None && check("/g").plan is .Some(_)
+        put_game([("bloodmoon.json", "{ \"publish\": ")])?
+        assert problems_of_game().starts_with("/g/bloodmoon.json: line 1, ") && check("/g").problems.len() == 1
+    } }
+}
+
+test "without a key nothing goes" {
+    let said = "there is no key: set the environment variable BLOODMOON_KEY to an Open Cloud API key, which you make at https://create.roblox.com/dashboard/credentials"
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        put_moon()?
+        assert problems_of_game() == said
+        for empty in ["", "  \n"] {
+            provide { Keyed(empty.clone()) } { assert problems_of_game() == said }
+        }
+    }
+}
+
+test "a place that is larger than Roblox takes stops it" {
+    let script = Script { way: "ServerScriptService/a", class: "Script", bytes: 1 }
+    let fits = Plan { scripts: [script], is_place: true, size: 104857600 }
+    assert problems_in(fits).is_empty()
+    fits.size = 104857601
+    assert problems_in(fits) == ["the place is 104857601 bytes, and Roblox takes 104857600 at most: take large models and unused instances out of the project"]
+}
+
+test "a place where no script starts stops it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
+        put_game([("bloodmoon.json", IDS), ("src/shared/a.ts", ""), ("out/shared/a.luau", "return 1\n")])?
+        assert problems_of_game() == "no script in the place starts by itself: it needs one whose name ends in .server.ts or .client.ts, in a folder that is part of the game"
+    } }
+}
+
+test "what `pack` warns of stops it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
+        put_moon()?
+        put_game([("out/server/main.meta.json", "{ \"properties\": { \"Name\": \"other\" } }")])?
+        assert problems_of_game() == "fix this warning first: /g/out/server/main.meta.json: the property Name of main is ignored"
+    } }
+}
+
+/// Studio's place beside the game in `/g`, whose service for scripts has `more`.
+priv fn put_map(mut kit: place.Kit, move more: Vec<place.Node>) needs { std.sys.Fs } fails { std.sys.IoError, place.Wrong } {
+    let scripts = kit.pool.node("ServerScriptService", "ServerScriptService")
+    scripts.children = move more
+    std.sys.Fs.write("/g/${place.MAP}", place.write_model(place.MAP, [move scripts], mut kit)?)?
+}
+
+test "what is in the map counts" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
+        let kit = place.Kit.new()
+        put_game([("bloodmoon.json", IDS), ("src/shared/a.ts", ""), ("out/shared/a.luau", "return 1\n")])?
+        put_map(mut kit, [kit.pool.node("Start", "Script")])?
+        assert problems_of_game() == ""
+        assert check("/g").plan is .Some(p) && p.scripts.any({ s => s.way == "ServerScriptService/Start" })
+        // What the packed game would lose stops it.
+        put_moon()?
+        let server = kit.pool.node("server", "Folder")
+        server.children = [kit.pool.node("Door", "Part")]
+        put_map(mut kit, [move server])?
+        assert problems_of_game().starts_with("fix this warning first: map.rbxl has the Part ServerScriptService.server.Door")
+        // The code of an earlier day does not.
+        let old = kit.pool.node("server", "Folder")
+        old.children = [kit.pool.node("gone", "Script")]
+        put_map(mut kit, [move old])?
+        assert problems_of_game() == "" && check("/g").plan is .Some(q) && q.notes.len() == 1
+        std.sys.Fs.rename("/g/map.rbxl", "/g/map.rbxlx")?
+        assert problems_of_game() == "fix this warning first: map.rbxlx is not read: save the place from Studio as map.rbxl"
+    } }
+}
+
+test "settings that cannot be read are told once" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
+        put_game([("bloodmoon.json", "{ \"game\": { \"folders\": { \"a\": \"ReplicatedStorage\" } }"), ("a/b.luau", "return 1\n")])?
+        assert check("/g").problems.len() == 1
+    } }
+}
+
+test "a model, a folder without a project and no folder stop it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
+        put_game([("bloodmoon.json", IDS), ("default.project.json", "{ \"name\": \"lib\", \"tree\": { \"$$path\": \"out\" } }"), ("out/a.luau", "return 1\n")])?
+        assert problems_of_game() == "the project makes a model and no place: the $$className at the root of its tree should be DataModel"
+        std.sys.Fs.make_dir_all("/empty")?
+        assert check("/empty").problems.contains("/empty: there is no project file")
+        assert check("/nothing").problems == ["/nothing is no folder: give the folder of your project"]
+    } }
+}
+
+test "all problems are told at once" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        put_game([("src/server/main.server.ts", "")])?
+        assert check("/g").problems.len() == 3
+    }
+}

@@ -1,0 +1,95 @@
+namespace place.publish
+
+/// Whether any file below `dir` has `text` in it, or its name.
+priv fn is_written(dir: str, text: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(dir)? {
+        let path = "$dir/${entry.name}"
+        if entry.name.contains(text) { return true }
+        if entry.kind is .Dir {
+            if is_written(path, text)? { return true }
+        } else if has_bytes(std.sys.Fs.read(path)?, std.bytes.of_str(text)) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_bytes(all: Vec<u8>, part: Vec<u8>) -> bool {
+    if part.len() > all.len() { return false }
+    for i in 0..=(all.len() - part.len()) {
+        if all.view_of()[i..i + part.len()] == part.view_of() { return true }
+    }
+    false
+}
+
+test "a dry run shows the plan, sends nothing, and ends with 0" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Stdio.Capture } { provide { Keyed("k") } {
+        put_moon()?
+        assert run(["publish", "/g", "--dry-run"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "Publish to place 456 of universe 123.\n${plan_of("/g")?.text()}Nothing was sent.\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    } }
+}
+
+test "a dry run with a check that fails ends with 1" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Stdio.Capture } {
+        put_moon()?
+        assert run(["publish", "--dry-run", "/g"]) == 1
+        assert std.sys.Stdio.Capture.stderr_text()?.starts_with("error bloodmoon: there is no key:")
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("Nothing was sent.\n")
+    }
+}
+
+test "without --dry-run, and for wrong words, it ends with 2" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Stdio.Capture } {
+        put_moon()?
+        assert run(["publish", "/g"]) == 2
+        assert std.sys.Stdio.Capture.stderr_text()?.starts_with("error bloodmoon: publish needs --dry-run: ")
+        assert run(["publish", "--live"]) == 2 && run(["publish", "a", "b", "--dry-run"]) == 2
+        let said = std.sys.Stdio.Capture.stderr_text()?
+        assert said.contains("publish has no option --live") && said.contains("two folders: a and b")
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+test "the key is in nothing that is printed, written or told" {
+    let key = "sk-Zq81-very-secret"
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Stdio.Capture } { provide { Keyed(key.clone()) } {
+        put_moon()?
+        // Every way through: all is well, the ids are wrong, the place warns, there is no project, the words are wrong.
+        assert run(["publish", "/g", "--dry-run"]) == 0
+        assert run(["publish", "/g"]) == 2
+        put_game([("bloodmoon.json", "{ \"publish\": { \"universe\": 0 } }"), ("out/server/main.meta.json", "{ \"properties\": { \"Name\": \"x\" } }")])?
+        assert run(["publish", "/g", "--dry-run"]) == 1
+        std.sys.Fs.make_dir_all("/empty")?
+        assert run(["publish", "/empty", "--dry-run"]) == 1
+        assert run(["publish", "--key"]) == 2
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        let err = std.sys.Stdio.Capture.stderr_text()?
+        assert out.len() > 0 && err.len() > 0 && !out.contains(key) && !err.contains(key)
+        assert !is_written("/g", key)?
+        assert publish(check("/g"), { _to, _plan => Answer { status: 200 } }) is .Err(why) && !why.contains(key)
+    } }
+}
+
+test "`publish` sends what was checked, and tells what came of it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } { provide { Keyed("k") } {
+        put_moon()?
+        assert publish(check("/g"), { to, plan => Answer { status: 200, message: "${to.place} ${plan.scripts.len()}" } }) is .Ok(said) && said == "Published to place 456 of universe 123."
+        assert publish(check("/g"), { to, plan => Answer { status: 404, code: "NOT_FOUND", message: "${to.universe} ${plan.scripts.len()}" } }) is .Err(why) && why.starts_with("Roblox finds no such game or place.") && why.ends_with("Roblox said: 123 3")
+    } }
+}
+
+test "`publish` sends nothing while there is a problem" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        put_moon()?
+        let checked = check("/g")
+        let sent: u64 = 0
+        let came = publish(checked, { _to, _plan =>
+            sent += 1
+            Answer { status: 200 }
+        })
+        assert sent == 0
+        assert came is .Err(why) && why.starts_with("there is no key:")
+    }
+}

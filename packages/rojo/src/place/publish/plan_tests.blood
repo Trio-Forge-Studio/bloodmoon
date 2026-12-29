@@ -1,0 +1,58 @@
+namespace place.publish
+
+/// A game in `/g` with these files.
+priv fn put_game(files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (path, text) in files {
+        std.sys.Fs.make_dir_all(rojo.parent("/g/$path"))?
+        std.sys.write_text("/g/$path", text)?
+    }
+}
+
+/// A built game with three scripts, ready to be published.
+priv fn put_moon() needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_game([
+        ("bloodmoon.json", "{ // where to\n  \"publish\": { \"universe\": 123, \"place\": 456 },\n}")
+        ("src/server/main.server.ts", ""), ("out/server/main.server.luau", "print(1)\n"), ("out/shared/pets.luau", "return {}\n"), ("out/client/ui.client.luau", "print(\"ui\")\n")
+    ])?
+}
+
+test "the plan has the scripts with their ways and sizes, and counts what else there is" {
+    provide { std.sys.MemFs } {
+        put_moon()?
+        let plan = plan_of("/g")?
+        assert plan.is_place && plan.warnings.is_empty() && plan.size > 0
+        assert plan.text() == "Scripts to send: 3, 31 bytes\n  ReplicatedStorage/shared/pets  ModuleScript  10 bytes\n  ServerScriptService/server/main  Script  9 bytes\n  StarterPlayer/StarterPlayerScripts/client/ui  LocalScript  12 bytes\nBesides them the place has 4 services and 4 other instances.\nThe whole place file is ${plan.size} bytes.\n"
+        // The same every time.
+        assert plan_of("/g")?.text() == plan.text()
+    }
+}
+
+test "the scripts of packages take one line" {
+    provide { std.sys.MemFs } {
+        put_moon()?
+        // The packages lie within the runtime.
+        put_game([("include/RuntimeLib.lua", "return 0\n"), ("node_modules/@rbxts/maid/package.json", "{ \"main\": \"init.lua\" }"), ("node_modules/@rbxts/maid/init.lua", "return 1\n")])?
+        let text = plan_of("/g")?.text()
+        assert text.starts_with("Scripts to send: 5, ") && text.contains("  and 1 script of packages  9 bytes\n") && !text.contains("maid")
+    }
+}
+
+test "the size is that of the place `pack` makes" {
+    provide { std.sys.MemFs } {
+        put_moon()?
+        let kit = place.Kit.new()
+        let p = place.files.read("/g", mut kit)?
+        let _ = place.settle(mut p.root, mut kit.data)
+        let packed = place.write_model("moon.rbxl", p.root.children, mut kit)?
+        assert plan_of("/g")?.size == packed.len()
+    }
+}
+
+test "a folder without a project cannot be read" {
+    provide { std.sys.MemFs } {
+        put_game([("readme.md", "")])?
+        let said = try { let _ = plan_of("/g")?
+            "" } catch { Unreadable { text } => text }
+        assert said == "/g: there is no project file"
+    }
+}

@@ -1,0 +1,64 @@
+namespace place.publish
+
+// `bloodmoon publish --dry-run`. It checks the game and tells what would be sent, and sends nothing: that is for the function
+// that [[publish]] is given.
+
+pub const USAGE: str = "       bloodmoon publish [DIR] --dry-run\n\n  DIR          the folder of the project (default: .)\n  --dry-run    check everything and show what would be sent, and send nothing\n\n  bloodmoon.json says where to: { \"publish\": { \"universe\": 123, \"place\": 456 } }\n  BLOODMOON_KEY holds your Open Cloud API key\n"
+
+/// The folder that the words of the command are about, or why they mean nothing.
+pub fn folder_in(args: Vec<str>) -> Result<str, str> {
+    let dir: Option<str> = .None
+    let is_dry = false
+    for i in 1..args.len() {
+        let word = args[i].clone()
+        if word == "--dry-run" {
+            is_dry = true
+        } else if word.starts_with("-") {
+            return .Err("publish has no option $word")
+        } else if dir is .Some(first) {
+            return .Err("two folders: $first and $word")
+        } else {
+            dir = .Some(move word)
+        }
+    }
+    if is_dry { .Ok(dir ?? ".") } else { .Err("publish needs --dry-run: it checks the game and shows what would be sent") }
+}
+
+/// Runs the command that `args` begins with on a game that is built, and answers the exit status: 0 when a publish could go, 1 when a
+/// check fails, 2 for words that ask for nothing that is there.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let dir = match folder_in(args) {
+        .Ok(dir) => dir
+        .Err(why) => return misread(why)
+    }
+    let checked = check(dir)
+    let out = ""
+    if checked.target is .Some(to) { out.push("Publish to place ${to.place} of universe ${to.universe}.\n") }
+    if checked.plan is .Some(plan) { out.push(plan.text()) }
+    print(out)
+    if checked.plan is .Some(plan) {
+        for note in plan.notes { std.sys.Stdio.eprintln("warning bloodmoon: $note") }
+    }
+    for problem in checked.problems { std.sys.Stdio.eprintln("error bloodmoon: $problem") }
+    print("Nothing was sent.\n")
+    if checked.problems.is_empty() { 0 } else { 1 }
+}
+
+/// Sends what was checked with `send`, and says what came of it. Nothing is sent while there is a problem.
+pub fn publish(checked: Checked, send: (Target, Plan) -> Answer) -> Result<str, str> {
+    if !checked.problems.is_empty() { return .Err(std.text.join([problem.clone() for problem in checked.problems], "\n")) }
+    let .Some(to) = checked.target else { return .Err("there is nowhere to publish to") }
+    let .Some(plan) = checked.plan else { return .Err("there is nothing to publish") }
+    let answer = send(to, plan)
+    if !answer.is_done() { return .Err(answer.told()) }
+    .Ok("Published to place ${to.place} of universe ${to.universe}.")
+}
+
+priv fn misread(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error bloodmoon: $why\nusage:\n$USAGE")
+    2
+}
+
+priv fn print(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str(text)) catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("error bloodmoon: cannot write the plan: ${kind.message()}") }
+}
