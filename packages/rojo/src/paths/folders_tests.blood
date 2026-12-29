@@ -57,13 +57,19 @@ test "a project file that is there decides, and a folder with neither has none" 
         assert !is_made("/g/default.project.json") && project_text("/g/default.project.json")?.contains("\"$$path\":\"out\"")
         std.sys.Fs.make_dir_all("/h/src/lib")?
         assert find_config("/h")?.0 is .None
+        // A package has no place of its own, unless it says so.
+        std.sys.Fs.make_dir_all("/p/src/shared")?
+        std.sys.write_text("/p/package.json", "{\"name\":\"@me/lib\"}")?
+        assert find_config("/p")?.0 is .None
+        std.sys.write_text("/p/bloodmoon.json", "{\"game\":{}}")?
+        assert find_config("/p")?.0 is .Some(_)
     }
 }
 
 /// What is said of `game`, in a project with `src/admin` and `src/shared/a`.
 priv fn why(game: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    put([("src/admin/a.ts", ""), ("src/shared/a/b.ts", ""), ("bloodmoon.json", "{\"game\":$game}")])?
-    let _ = project_text("/g/default.project.json") catch { NotJson { why, .. } => { return why.clone() } }
+    put([("src/admin/a.ts", ""), ("src/shared/a/b.ts", ""), ("src/bloodmoon/a.ts", ""), ("src/boot.server.ts", ""), ("lib/server/a.luau", ""), ("maps/a.rbxm", ""), ("bloodmoon.json", "{\"game\":$game}")])?
+    let _ = project_text("/g/default.project.json") catch { NotJson { why, .. } => { return why.clone() }, _ => ? }
     ""
 }
 
@@ -75,6 +81,30 @@ test "what is wrong in `game` is said" {
         assert why("{\"folders\":{\"src/admin\":\"Storage\"}}")?.starts_with("game.folders.src/admin: \"Storage\" does not begin with a service that can hold it: ServerScriptService, ")
         assert why("{\"folders\":{\"src/shared/a\":\"ServerStorage\"}}")? == "game.folders.src/shared/a: src/shared/a is in src/shared, and would be in the game twice. Move it out of there"
         assert why("{\"folders\":{\"../x\":\"ServerStorage\"}}")? == "game.folders.../x: expected a folder within the project, as in \"src/admin\""
+        assert why("{\"folders\":{\"src/boot.server.ts\":\"ServerStorage\"}}")? == "game.folders.src/boot.server.ts: a single file of src can't be given a place. Put it into a folder"
+        assert why("{\"folders\":{\"src/Admin\":\"ServerStorage\"}}")? == "game.folders.src/Admin: there is no src/Admin here"
+        assert why("{\"folders\":{\"out/admin\":\"ServerStorage\"}}")?.contains("expected the folder that is compiled")
+        assert why("{\"folders\":{\"src/bloodmoon\":\"ReplicatedStorage\"}}")? == "game.folders.src/bloodmoon: ReplicatedStorage.bloodmoon is the place of the runtime and the packages"
+        assert why("{\"folders\":{\"lib/server\":\"ServerScriptService\"}}")? == "game.folders.lib/server: src/server goes to the same place"
+        assert why("{\"folders\":{\"src/admin\":\"ReplicatedStorage\",\"maps\":\"ReplicatedStorage/admin\"}}")? == "game.folders.maps: src/admin is ReplicatedStorage.admin in the game, and nothing else can go into it"
         assert why("{\"settings\":{\"Workspace\":1}}")? == "game.settings.Workspace: expected an object with properties, as in { \"StreamingEnabled\": true }"
+    }
+}
+
+test "names, places and packages that are not as usual" {
+    provide { std.sys.MemFs } {
+        for (path, text) in [
+            ("/w/package.json", "{\"name\":\"w\"}"), ("/w/node_modules/@rbxts/services/package.json", "{\"main\":\"init.lua\"}")
+            ("/w/games/a/package.json", "{\"name\":\"a\"}"), ("/w/games/a/node_modules/@me/x/package.json", "{\"main\":\"init.lua\"}")
+            ("/w/games/a/src/server/a.ts", ""), ("/w/games/a/src/v1.5/a.ts", ""), ("/w/games/a/assets/pets.model.json", "{}")
+            ("/w/games/a/bloodmoon.json", "{\"game\":{\"folders\":{\"src/v1.5\":\"ReplicatedStorage/StarterKits\",\"assets/pets.model.json\":\"ServerStorage\"}}}")
+        ] {
+            std.sys.Fs.make_dir_all(parent(path))?
+            std.sys.write_text(path, text)?
+        }
+        let text = project_text("/w/games/a/default.project.json")?
+        assert text.contains(r#""StarterKits":{"$className":"Folder","v1.5":{"$path":{"optional":"out/v1.5"}}}"#)
+        assert text.contains(r#""pets":{"$path":{"optional":"assets/pets.model.json"}}"#)
+        assert text.contains(r#""@me":{"$path":"node_modules/@me"},"@rbxts":{"$path":"../../node_modules/@rbxts"}"#)
     }
 }
