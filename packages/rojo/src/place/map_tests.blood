@@ -34,33 +34,35 @@ priv fn names_of(all: Vec<Node>) -> str {
     std.text.join(words, " ")
 }
 
+/// Packs the game in `/g` into the file `to`, and gives what went wrong.
+priv fn pack_to(to: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let made = make("pack", Asked { project: "/g", output: to.clone() }, to)?
+        deliver(made, to)?
+        ""
+    } catch { Failed { text } => text }
+}
+
 test "pack puts the code of today into the map" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc } {
-        for old_class in ["Folder", "ModuleScript"] {
-            let t = std.r#test.TempDir.with_prefix("map")?
-            defer std.r#test.TempDir.close_quiet(move t)
-            let dir = files.real_path(t.path())?
-            with_a_map(dir, old_class)?
-            assert run(["pack", dir.clone(), "-o", "$dir/game.rbxl"], "1") == 0
-            let names = what_is_in("$dir/game.rbxl")?
+    for old_class in ["Folder", "ModuleScript"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Null } {
+            with_a_map("/g", old_class)?
+            assert pack_to("/g/game.rbxl") == ""
+            let names = what_is_in("/g/game.rbxl")?
             assert names.contains("ServerScriptService:ServerScriptService(Folder:server(Script:main) Script:Own)")
             assert names.contains("Workspace:Workspace(Part:Door)") && names.ends_with(" ExplicitAutoJoints=true")
             // The map itself is never written to.
-            let before = std.sys.Fs.read("$dir/$MAP")?
-            assert run(["pack", dir.clone(), "-o", "$dir/$MAP"], "1") == 1
-            assert std.sys.Fs.read("$dir/$MAP")? == before
+            let before = std.sys.Fs.read("/g/$MAP")?
+            assert pack_to("/g/$MAP") == "/g/$MAP is your map, which pack only reads: give the game another name"
+            assert std.sys.Fs.read("/g/$MAP")? == before
         }
     }
 }
 
 test "a game with a project file does not look at map.rbxl" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc } {
-        let t = std.r#test.TempDir.with_prefix("map")?
-        defer std.r#test.TempDir.close_quiet(move t)
-        let dir = files.real_path(t.path())?
-        with_a_map(dir, "Folder")?
-        std.sys.write_text("$dir/default.project.json", "{ \"name\": \"g\", \"tree\": { \"$$className\": \"DataModel\", \"ServerStorage\": { \"x\": { \"$$path\": \"out/server\" } } } }")?
-        assert run(["pack", dir.clone(), "-o", "$dir/game.rbxl"], "1") == 0
-        assert !what_is_in("$dir/game.rbxl")?.contains("Door")
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        with_a_map("/g", "Folder")?
+        std.sys.write_text("/g/default.project.json", "{ \"name\": \"g\", \"tree\": { \"$$className\": \"DataModel\", \"ServerStorage\": { \"x\": { \"$$path\": \"out/server\" } } } }")?
+        assert pack_to("/g/game.rbxl") == "" && !what_is_in("/g/game.rbxl")?.contains("Door")
     }
 }
