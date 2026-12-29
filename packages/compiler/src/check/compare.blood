@@ -57,6 +57,8 @@ priv struct Orders {
 
 priv struct Used {
     syms: Set<u32> = Set.new()
+    /// The values it says `typeof` of.
+    queried: Vec<u32> = []
     this: bool = false
     all: bool = false
 }
@@ -559,7 +561,7 @@ priv fn Checker.put_in_for(c: Checker, puts: Vec<Put>, param: u32) -> u32 {
 priv fn Checker.params_around(c: Checker, a: syntax.Ast, node: u32, left: Vec<Put>, right: Vec<Put>, mut o: Orders) -> Vec<u32> {
     if !o.used.contains(node) {
         let found = Used {}
-        if a.nodes[a.parent(node)].data is .MMethod { .. } | .CMethod { .. } | .MethodDef { .. } { c.uses(a, node, mut found.syms, mut found.this, mut found.all) } else { found.all = true }
+        if a.nodes[a.parent(node)].data is .MMethod { .. } | .CMethod { .. } | .MethodDef { .. } { c.signature_uses(a, node, mut found.syms, mut found.queried, mut found.this, mut found.all) } else { found.all = true }
         o.used.insert(node, move found)
     }
     let out: Vec<u32> = []
@@ -570,7 +572,7 @@ priv fn Checker.params_around(c: Checker, a: syntax.Ast, node: u32, left: Vec<Pu
                 if out.contains(p) { continue }
                 let .Some(key) = c.param_place(a, node, p) else { continue }
                 let .Param { sym, .. } = c.t.kinds[p] else { continue }
-                let named = if o.used.get_view(node) is .Some(u) { u.all || (if key.1 == std.u64.MAX { u.this } else { u.syms.contains(sym) }) } else { false }
+                let named = if o.used.get_view(node) is .Some(u) { u.all || (if key.1 == std.u64.MAX { u.this } else { u.syms.contains(sym) || c.queries_under(a, sym, u.queried) }) } else { false }
                 // `get() { return this.value }` names no parameter, and has a type for each all the same.
                 let wanted = named || c.always_depends(a, node, p)
                 if !wanted { continue }
