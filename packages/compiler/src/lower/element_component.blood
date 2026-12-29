@@ -1,0 +1,119 @@
+namespace lower
+
+// `<Card pet={pet} coins={save.coins} />` calls the function `Card` in its place, with a table of what the attributes give. What surely
+// stays as it is lies in that table. The others are asked for anew each time that `Card` reads them, so whatever shows one follows it:
+//
+//     Card(_jsx_runtime.props({
+//         pet = pet,
+//     }, "coins", function(_, _key)
+//         if _key == "coins" then
+//             return save.coins
+//         end
+//     end))
+//
+// So a component is an ordinary function that reads `props.coins`, and is the same whether the element stands in its file or in another.
+// A loop over the props finds all of them. `table.clone` and `pairs` do not, so nothing of the component itself may come out as those.
+
+/// Calls the component `tag` for the element `id`. The answer is the call.
+pub fn Lower.component(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, tag: u32, attrs: Vec<u32>, children: Vec<u32>) -> luau.Expr {
+    let ty = l.type_of(a, tag)
+    l.not_any(a, tag)
+    if l.c.t.parts(ty).any({ p => l.c.t.is_stringy(p) }) {
+        l.report(tag, "Bloodmoon does not support an element of `bloodmoon/ui` whose name is in a variable yet")
+        return .None
+    }
+    if l.takes_self(a, tag, ty) {
+        l.report(tag, "A component of `bloodmoon/ui` is a function by itself, and this one is a method, which needs its object. Declare it as a function, or as a property with an arrow function")
+        return .None
+    }
+    for child in l.jsx_children(a, children) { l.report(child, "Bloodmoon does not support children of a component of `bloodmoon/ui` yet") }
+    let callee: Vec<luau.Stmt> = []
+    let function = l.expr(a, mut callee, tag)
+    let before: Vec<luau.Stmt> = []
+    let props = l.component_props(a, mut before, attrs)
+    let values = l.ordered(mut out, [Operand { expr: move function, before: move callee }, Operand { expr: move props, before: move before }])
+    luau.call(luau.take(mut values[0]), [luau.take(mut values[1])])
+}
+
+/// What to call the variable that holds what the element `id` gave.
+pub fn component_name(a: syntax.Ast, id: u32) -> str {
+    let .Jsx { tag, .. } = a.nodes[id].data else { return "element" }
+    match a.nodes[tag].data {
+        .Ident(name) | .Member { name, .. } => name_or(luau.name(name), "element")
+        _ => "element"
+    }
+}
+
+/// The table that a component gets for `attrs`.
+priv fn Lower.component_props(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, attrs: Vec<u32>) -> luau.Expr {
+    let fixed = Filling { name: "props" }
+    let key = l.temp("key")
+    let asked: Vec<luau.Stmt> = []
+    let names: Vec<str> = []
+    for at in attrs {
+        let .JsxAttr { name, value } = a.nodes[at].data else {
+            l.report(at, "Bloodmoon does not support `...` in an element of `bloodmoon/ui` yet")
+            continue
+        }
+        if value is .Some(v) && has_element(a, v) {
+            l.report(at, "Bloodmoon does not support an element in an attribute of a component of `bloodmoon/ui` yet")
+            continue
+        }
+        let body: Vec<luau.Stmt> = []
+        let is_followed = value is .Some(v) && l.is_followed(a, v)
+        let held = if value is .Some(v) { l.element_value(a, mut body, v) } else { luau.Expr.True }
+        if is_followed {
+            body.push(.Return([move held]))
+            names.push(name.clone())
+            asked.push(.If { cond: luau.binary(key.clone(), "==", luau.string(name)), yes: move body, no: [], chained: false })
+            continue
+        }
+        if body.len() > 0 {
+            let _ = l.open(mut out, mut fixed)
+            out.append_move(move body)
+        }
+        l.put(mut out, mut fixed, luau.string(name), move held)
+    }
+    let table = fixed.done()
+    if asked.len() == 0 { return table }
+    let read: luau.Expr = .Func { params: [l.temp(""), move key], varargs: false, body: move asked }
+    luau.call(l.element_helper(a, attrs[0], "props"), [move table, luau.string(std.text.join(names, ",")), move read])
+}
+
+/// Whether the function `func` gives an element of `bloodmoon/ui`, as a component does.
+priv fn Lower.gives_element(mut l: Lower, a: syntax.Ast, func: u32) -> bool {
+    if l.place.kit.len() == 0 { return false }
+    for sig in l.c.calls_of(a, l.c.node_ty[func]) {
+        let given = l.c.ret_of(a, sig)
+        for part in l.bounded_parts(given) {
+            let .Ref { sym, .. } = l.c.t.kinds[part] else { continue }
+            if l.c.b.syms[sym].name != "Element" || l.c.b.syms[sym].decls.len() == 0 { continue }
+            if l.place.kit.lookup(a.files[a.file_of(l.c.b.syms[sym].decls[0])].path) is .Some(m) && m.name == ELEMENTS { return true }
+        }
+    }
+    false
+}
+
+/// Notes the parameter that holds the props of the component `func`, if it is one.
+pub fn Lower.note_props(mut l: Lower, a: syntax.Ast, func: u32, params: Vec<u32>) {
+    if params.len() == 0 || !l.has_own_elements(a, a.file_of(func)) { return }
+    let .Param { name, rest: false, .. } = a.nodes[params[0]].data else { return }
+    if !(a.nodes[name].data is .Ident(_)) || !l.gives_element(a, func) { return }
+    let sym = l.c.b.of[name]
+    let _ = l.elements.tables.insert(sym)
+    for at in l.uses(a, sym, func) {
+        let .Call { callee, .. } = a.nodes[a.parent(a.skip_up(at))].data else { continue }
+        if a.nodes[a.skip_down(callee)].data is .Ident(called) && called is "pairs" | "next" {
+            l.report(at, "Bloodmoon does not support `$called` of the props of a component of `bloodmoon/ui` yet: it would not find those that can change. Copy them first, as in `{ ...props }`")
+        }
+    }
+}
+
+/// Whether `id` is the parameter that holds the props of a component.
+pub fn Lower.is_props(l: Lower, a: syntax.Ast, id: u32) -> bool { a.nodes[a.skip_down(id)].data is .Ident(_) && l.elements.tables.contains(l.c.b.of[a.skip_down(id)]) }
+
+/// Whether an element stands in `id`, but for those in functions, which make theirs when they are called.
+priv fn has_element(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .Func { .. } { return false }
+    a.nodes[id].data is .Jsx { .. } | .JsxFragment(_) || a.children(id).any { kid => has_element(a, kid) }
+}

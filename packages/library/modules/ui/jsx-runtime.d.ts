@@ -52,7 +52,8 @@ export declare namespace JSX {
 		readonly _element: unique symbol;
 	}
 	type Children = Element | ReadonlyArray<Children>;
-	type ElementType = keyof IntrinsicElements;
+	/** A function that gives an element is a component: `<Card pet={pet} />` calls `Card` once, with `{ pet }`. */
+	type ElementType = keyof IntrinsicElements | ((props: any) => Element);
 	interface ElementChildrenAttribute {
 		children: {};
 	}
