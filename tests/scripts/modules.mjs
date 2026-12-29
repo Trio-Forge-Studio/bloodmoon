@@ -74,10 +74,19 @@ function write() {
 
 const prelude = new vm.Script(fs.readFileSync(path.join(import.meta.dirname, "run/prelude.js"), "utf8"), { filename: "prelude.js" });
 
+/** A module runs its imports before the rest of it, wherever they stand, and CommonJS as TypeScript writes it does not. */
+function importsFirst(name, source) {
+	const file = ts.createSourceFile(`${name}.ts`, source, ts.ScriptTarget.ES2022, true);
+	const imports = file.statements.filter(s => ts.isImportDeclaration(s) || (ts.isExportDeclaration(s) && s.moduleSpecifier !== undefined));
+	let rest = source;
+	for (const s of [...imports].reverse()) rest = rest.slice(0, s.getStart()) + rest.slice(s.end);
+	return [...imports.map(s => s.getText()), rest].join("\n");
+}
+
 /** Runs the modules `sources` as JavaScript, beginning with `main`, and answers the lines they print. */
 async function runTypeScript(sources) {
 	const compilerOptions = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, strict: true, experimentalDecorators: true, jsx: ts.JsxEmit.React };
-	const made = Object.entries(sources).map(([name, source]) => `${JSON.stringify(name)}: (exports, module, require) => {${ts.transpileModule(source, { fileName: `${name}.ts`, compilerOptions }).outputText}\n}`);
+	const made = Object.entries(sources).map(([name, source]) => `${JSON.stringify(name)}: (exports, module, require) => {${ts.transpileModule(importsFirst(name, source), { fileName: `${name}.ts`, compilerOptions }).outputText}\n}`);
 	const lines = [];
 	const context = vm.createContext({ __print: line => lines.push(line), __run: "{}", setTimeout });
 	give(context, {});
