@@ -1,0 +1,182 @@
+namespace lint
+
+/// `list[0]` where `list` is an `ArrayLike`, and `list[i]` in a loop that begins at 0. The first element of a list has the place 1 in Luau.
+/// roblox-ts counts one more for an array, and not for an `ArrayLike`. Nothing is said of any other place: who writes `list[1]` or
+/// `list[i + 1]` may count from 1 already.
+pub fn Look.one_before(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Index { object, index, .. } = a.nodes[id].data else { return }
+    let at = a.skip_down(index)
+    let is_zero = match a.nodes[at].data {
+        .Num(raw) => (syntax.number_value(raw) ?? 1.0) == 0.0
+        _ => false
+    }
+    // Few places are one of the two, so the types are asked for last.
+    let loop_id: Option<u32> = if is_zero { .None } else { loop_from_zero(a, c, at) }
+    if !is_zero && loop_id is .None { return }
+    let .Some(given) = type_of(mut c, a, object) else { return }
+    let ty = c.non_null(given)
+    if !is_builtin(mut c, a, ty, ["ArrayLike"]) { return }
+    // An array is an `ArrayLike` as well, and so may be what is made from one: `ArrayLike<number> & Omit<number[], "push">`.
+    c.note_list_like(a, ty)
+    if counts_from_one(mut c, a, ty, 0) { return }
+    let gives = "it gives nil"
+    if loop_id is .Some(around) {
+        if is_written_in(a, c, around, c.b.of[at]) { return }
+        gives = if misses_last(a, c, around, c.b.of[at], object) { "the first turn of the loop gives nil, and the last element is never read" } else { "the first turn of the loop gives nil" }
+    }
+    l.report(a, id, "The places of an `ArrayLike` begin at 1 in Luau, and this one is read as it is written, so $gives. Take a `ReadonlyArray` instead.", .None)
+}
+
+/// The loop `for (let i = 0; ...)` whose variable the name `at` is, where that stands in the condition or the body.
+priv fn loop_from_zero(a: syntax.Ast, c: check.Checker, at: u32) -> Option<u32> {
+    if !(a.nodes[at].data is .Ident(_)) { return .None }
+    let sym = c.b.of[at]
+    if sym == check.NO_SYM || c.b.syms[sym].decls.len() != 1 { return .None }
+    let named = c.b.syms[sym].decls[0]
+    let decl = if a.nodes[named].data is .Ident(_) { a.parent(named) } else { named }
+    let .Decl { name, init: .Some(start), .. } = a.nodes[decl].data else { return .None }
+    let around = a.parent(a.parent(decl))
+    let .For { init: .Some(init), cond, body, .. } = a.nodes[around].data else { return .None }
+    if init != a.parent(decl) { return .None }
+    let .Var { kind: .Let, .. } = a.nodes[init].data else { return .None }
+    let .Ident(_) = a.nodes[name].data else { return .None }
+    // In the step it is another number already.
+    if !a.within(at, body) && !a.within(at, cond ?? body) { return .None }
+    let .Some(first) = whole_number(a, c, start) else { return .None }
+    if first == 0.0 { .Some(around) } else { .None }
+}
+
+/// Whether the loop `around` writes to the variable `sym`, but for where it goes on to the next turn.
+priv fn is_written_in(a: syntax.Ast, c: check.Checker, around: u32, sym: u32) -> bool {
+    let .For { update, .. } = a.nodes[around].data else { return false }
+    for at in check.first_node(a, around)..around {
+        let .Ident(_) = a.nodes[at].data else { continue }
+        if c.b.of[at] != sym || !lower.is_target(a, at) { continue }
+        let .Some(step) = update else { return true }
+        if !a.within(at, step) { return true }
+    }
+    false
+}
+
+/// Whether the loop `around` counts its variable `sym` one by one while it is less than the size of `list`, a name that keeps its value there.
+priv fn misses_last(a: syntax.Ast, c: check.Checker, around: u32, sym: u32, list: u32) -> bool {
+    let .For { cond: .Some(cond), update: .Some(update), .. } = a.nodes[around].data else { return false }
+    let .Binary { op, left, right } = a.nodes[a.skip_down(cond)].data else { return false }
+    let (lower, upper) = match op {
+        .Lt => (left, right)
+        .Gt => (right, left)
+        _ => { return false }
+    }
+    if !names_sym(a, c, lower, sym) { return false }
+    let .Some(step) = step_of(a, c, update, sym) else { return false }
+    let .Call { callee, .. } = a.nodes[a.skip_down(upper)].data else { return false }
+    let .Member { object, name, .. } = a.nodes[a.skip_down(callee)].data else { return false }
+    let held = a.skip_down(list)
+    let .Ident(_) = a.nodes[held].data else { return false }
+    if step != 1.0 || name != "size" || c.b.of[held] == check.NO_SYM { return false }
+    names_sym(a, c, object, c.b.of[held]) && !is_written_in(a, c, around, c.b.of[held])
+}
+
+/// Whether the Luau counts one more for a place in a `ty`, as `Lower.array_index` does: each part is an array or `undefined`, or its bound
+/// is, and of an intersection one half is enough. What is only made from an array counts once `Checker.note_list_like` has seen it.
+priv fn counts_from_one(mut c: check.Checker, a: syntax.Ast, ty: u32, depth: u64) -> bool {
+    if depth > 20 { return false }
+    for part in c.t.parts(ty) {
+        if check.is_undefined(part) || part == check.VOID || c.is_array(part) || c.ops.lists.contains(part) || c.ops.list_like.contains(part) { continue }
+        if c.t.kinds[part] is .Inter(_) {
+            let some = false
+            for half in c.t.inter_parts(part) { if !some && counts_from_one(mut c, a, half, depth + 1) { some = true } }
+            if some { continue }
+            return false
+        }
+        let bound = loosely_constrained(mut c, a, part)
+        if bound == part || !counts_from_one(mut c, a, bound, depth + 1) { return false }
+    }
+    true
+}
+
+priv fn names_sym(a: syntax.Ast, c: check.Checker, id: u32, sym: u32) -> bool {
+    let at = a.skip_down(id)
+    a.nodes[at].data is .Ident(_) && c.b.of[at] == sym
+}
+
+/// How far `update` moves the variable `sym`, when it says so by a number. One with a name is left out: roblox-ts asks more
+/// of it.
+priv fn step_of(a: syntax.Ast, c: check.Checker, update: u32, sym: u32) -> Option<f64> {
+    match a.nodes[a.skip_down(update)].data {
+        .Step { expr, up, .. } => if !names_sym(a, c, expr, sym) { .None } else if up { .Some(1.0) } else { .Some(-1.0) }
+        .Assign { op, left, right } => {
+            if !names_sym(a, c, left, sym) { return .None }
+            let by = right
+            let is_less = op is .Sub
+            if op is .Set {
+                let .Binary { op: inner, left: x, right: y } = a.nodes[a.skip_down(right)].data else { return .None }
+                if !(inner is .Add | .Sub) { return .None }
+                is_less = inner is .Sub
+                if names_sym(a, c, x, sym) {
+                    by = y
+                } else if !is_less && names_sym(a, c, y, sym) {
+                    by = x
+                } else {
+                    return .None
+                }
+            } else if !(op is .Add | .Sub) {
+                return .None
+            }
+            for at in check.first_node(a, by)..by + 1 {
+                if a.nodes[at].data is .Ident(_) { return .None }
+            }
+            let .Some(n) = whole_number(a, c, by) else { return .None }
+            .Some(if is_less { 0.0 - n } else { n })
+        }
+        _ => .None
+    }
+}
+
+/// The whole number that `id` is in each run, as roblox-ts works it out: from numbers, sums and `const`s of the file.
+priv fn whole_number(a: syntax.Ast, c: check.Checker, id: u32) -> Option<f64> {
+    // Each name may lead to two others, so that a few lines could keep it busy for ever.
+    let steps: u64 = 200
+    whole_part(a, c, id, mut steps)
+}
+
+priv fn whole_part(a: syntax.Ast, c: check.Checker, id: u32, mut steps: u64) -> Option<f64> {
+    if steps == 0 { return .None }
+    steps -= 1
+    let at = a.skip_down(id)
+    let value: f64 = match a.nodes[at].data {
+        .Num(text) => {
+            let .Some(n) = syntax.number_value(text) else { return .None }
+            n
+        }
+        .Unary { op: .Minus, expr } => {
+            let .Some(n) = whole_part(a, c, expr, mut steps) else { return .None }
+            0.0 - n
+        }
+        .Binary { op, left, right } => {
+            let .Some(x) = whole_part(a, c, left, mut steps) else { return .None }
+            let .Some(y) = whole_part(a, c, right, mut steps) else { return .None }
+            match op {
+                .Add => x + y
+                .Sub => x - y
+                .Mul => x * y
+                .Div => x / y
+                .Pow => x.pow(y)
+                _ => { return .None }
+            }
+        }
+        .Ident(_) => {
+            let sym = c.b.of[at]
+            if sym == check.NO_SYM || !(c.b.syms[sym].kind is .Const) || c.b.uses.contains(at) { return .None }
+            let decl = c.b.syms[sym].decls[0]
+            let whole = if a.nodes[decl].data is .Ident(_) { a.parent(decl) } else { decl }
+            let .Decl { name, init: .Some(init), .. } = a.nodes[whole].data else { return .None }
+            if !(a.nodes[name].data is .Ident(_)) || a.file_of(whole) != a.file_of(at) || check.is_ambient(a, whole) { return .None }
+            let .Some(n) = whole_part(a, c, init, mut steps) else { return .None }
+            n
+        }
+        _ => { return .None }
+    }
+    // Past this a number is not exact.
+    if value.abs() <= 9007199254740991.0 && value.to_i64().to_f64() == value { .Some(value) } else { .None }
+}

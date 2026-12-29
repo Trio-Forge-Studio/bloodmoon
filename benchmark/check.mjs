@@ -1,10 +1,12 @@
-// node benchmark/check.mjs [--bloodmoon PATH] [--variants plain,flamework-v1] [--cores 1,4] [--keep] [-- OPTION...]
+// node benchmark/check.mjs [--bloodmoon PATH] [--variants plain,flamework-v1] [--cores 1,4] [--keep] [--ours] [-- OPTION...]
 //
 // Compiles the small benchmark game, plain and with Flamework 1.3.2, with a Bloodmoon binary,
 // and compares what it writes with what stock roblox-ts 3.0.0-dev-d850993 writes, byte for byte. The library in
 // `include/` has to be ours, `runtime/`. Each is built with each number of `--cores`, as how many Bloodmoon takes by itself
 // depends on the system.
 // Both get each OPTION too: `-- --no-optimizedLoops`. It times nothing. Exit 0 when every file is the same, 1 otherwise.
+// A file that `tests/fixtures/ours/benchmark.txt` lists has to be what `tests/fixtures/ours/benchmark/` keeps of it, and not stock's.
+// `--ours` writes those anew.
 //
 // The binary: `--bloodmoon PATH`, else $BLOODMOON, else `bloodmoon.exe` or `bloodmoon` at the top of
 // the checkout, else `bloodmoon` on the PATH.
@@ -18,15 +20,16 @@
 // - `work/`: a project folder for each run, its packages hard-linked, deleted afterwards.
 //
 // After the first run, a check is the time of four Bloodmoon builds and a few hundred small files.
-import "../oracle-7/on-six.mjs";
+import "../tests/reference/typescript/on-six.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { version } from "../oracle-7/judge.mjs";
+import { version } from "../tests/reference/typescript/judge.mjs";
 import { BENCH, GAME, assemble } from "./lib/assemble.mjs";
 import { keepLatest, once, packages } from "./lib/kept.mjs";
 import { cacheRoot } from "./lib/references.mjs";
+import { suite } from "../tests/scripts/ours.mjs";
 
 const STACK = "ts5-dev";
 const REPO = path.resolve(BENCH, "..");
@@ -118,7 +121,7 @@ function outputs(dir) {
 }
 
 /** What of the output is ours for every game: the files of `runtime/`, which began as stock's. */
-const RUNTIME = path.join(REPO, "runtime");
+const RUNTIME = path.join(REPO, "packages/compiler/runtime");
 const library = Object.fromEntries(fs.readdirSync(RUNTIME).map(f => [`include/${f}`, fs.readFileSync(path.join(RUNTIME, f))]));
 
 /** Stock's output for `variant`, made once for this game, this assembly and these packages, with our own library in it. */
@@ -157,11 +160,30 @@ function firstDifference(got, want) {
 	for (let i = 0; i < Math.max(a.length, b.length); i++) {
 		if (a[i] !== b[i]) return `line ${i + 1}\n      stock:     ${(b[i] ?? "(end of file)").slice(0, 200)}\n      bloodmoon: ${(a[i] ?? "(end of file)").slice(0, 200)}`;
 	}
-	return "line endings or bytes past the last line";
+	return "line endings or bytes past the last line, or it is stock's again: take it out of tests/fixtures/ours/benchmark.txt";
 }
 
 const bloodmoon = findBloodmoon();
 let failed = false;
+const own = suite("benchmark");
+/** The name that `tests/fixtures/ours/benchmark.txt` has for a file of `variant`, `plain/server/main.ts`. */
+const listed = (variant, file) => `${variant}/${file.replace(/^out\//, "").replace(/\.luau$/, ".ts")}`;
+if (args.includes("--ours")) {
+	const made = new Map();
+	for (const variant of variants) {
+		const dir = project("ours", variant);
+		const built = run(bloodmoon, ["-p", dir], { cwd: dir });
+		if (built.status !== 0) fail(`${bloodmoon} failed on ${variant}: ${built.error?.message ?? built.stdout + built.stderr}`);
+		for (const [file, bytes] of Object.entries(outputs(dir))) made.set(listed(variant, file), bytes.toString("utf8"));
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+	own.keep(p => made.get(p));
+	own.wrong = suite("benchmark").wrong;
+}
+for (const line of extras.length === 0 ? own.wrong : []) {
+	console.log(`FAIL ${line}`);
+	failed = true;
+}
 for (const variant of variants) {
 	const want = reference(variant);
 	for (const n of cores) checkBuild(variant, n, want);
@@ -176,16 +198,18 @@ function checkBuild(variant, n, want) {
 	const different = [];
 	const missing = [];
 	const extra = [];
+	let ours = 0;
 	for (const [file, bytes] of Object.entries(want)) {
 		if (!(file in got)) missing.push(file);
-		else if (!bytes.equals(got[file])) different.push(file);
+		else if (extras.length === 0 && own.own(listed(variant, file), got[file].toString("utf8")) && !bytes.equals(got[file])) ours++;
+		else if (!bytes.equals(got[file]) || (extras.length === 0 && own.all.has(listed(variant, file)))) different.push(file);
 	}
 	for (const file of Object.keys(got)) if (!(file in want)) extra.push(file);
 	const ok = built.status === 0 && different.length === 0 && missing.length === 0 && extra.length === 0;
 	failed ||= !ok;
-	const identical = Object.keys(want).length - different.length - missing.length;
+	const identical = Object.keys(want).length - different.length - missing.length - ours;
 	console.log(
-		`${ok ? "ok  " : "FAIL"} ${variant}, --cores ${n}: exit ${built.status ?? built.signal}, ${identical} identical, ${different.length} different, ${missing.length} missing, ${extra.length} extra`,
+		`${ok ? "ok  " : "FAIL"} ${variant}, --cores ${n}: exit ${built.status ?? built.signal}, ${identical} identical, ${ours} our own, ${different.length} different, ${missing.length} missing, ${extra.length} extra`,
 	);
 	if (built.status !== 0) {
 		const text = (built.stdout + built.stderr).replaceAll(dir + path.sep, "").replaceAll(dir + "/", "");

@@ -1,0 +1,228 @@
+namespace lint
+
+const METHOD_CAST: str = "bloodmoon/no-method-cast"
+
+/// What Luau has as plain tables. The compiler writes out what their methods do, and calls none.
+const WRITTEN_OUT: [str; 8] = ["Array", "ReadonlyArray", "Map", "ReadonlyMap", "WeakMap", "Set", "ReadonlySet", "WeakSet"]
+
+/// A function in one of the two types of a cast.
+priv struct CastFunction {
+    ty: u32
+    decl: u32
+    /// Whether a call by that type gives it the object first, as `Lower.takes_self` has it.
+    is_method: bool
+}
+
+/// `bloodmoon/no-method-cast`: a cast after which a function gets the object as its first argument and does not know of it, or gets none and
+/// does. The type decides between `:` and `.`, and only a cast can make it say something else than the function: `cast-to-method` in
+/// `docs/differences.md`. It looks at the two types and at their members, and no deeper.
+///
+/// There is no fix: the type that is wrong may be declared anywhere.
+priv fn no_method_cast(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .As { ty: written_type, .. } = a.nodes[id].data else { return }
+    if a.text(written_type) == "const" || is_cast_again(a, id) { return }
+    let from = a.skip_down(id)
+    // `Lower.params` writes a function by the type of the casts around it.
+    if a.nodes[from].data is .Func { .. } { return }
+    let .Some(have) = type_of(mut c, a, from) else { return }
+    let .Some(want) = type_of(mut c, a, id) else { return }
+    if have == want { return }
+    if function_in(mut c, a, have, c.node_prop.lookup(from) ?? from) is .Some(given) {
+        let .Some(asked) = function_in(mut c, a, want, written_type) else { return }
+        if given.is_method == asked.is_method || !minds_object(a, mut c, given, asked, .None) { return }
+        let text = if asked.is_method {
+            "This is a plain function, and the type of this cast has a `this`, so Luau gives it the object as its first argument. Leave `this` out of that type, or write it in the function, too."
+        } else {
+            let called = if a.nodes[from].data is .Member { .. } && path_end(a, from) is .Some(_) { a.text(from) } else { "object.method" }
+            "This is a method, and the type of this cast is a plain function, so Luau takes its first argument for the object. Write a function that calls it: `(...) => $called(...)`."
+        }
+        l.report(a, written_type, text, .None)
+        return
+    }
+    let owners = objects_in(mut c, a, have)
+    let wanted = objects_in(mut c, a, want)
+    if owners.len() == 0 || wanted.len() == 0 { return }
+    // Most casts are from one class of Roblox to another, and those agree.
+    if are_librarys(c, owners) && are_librarys(c, wanted) { return }
+    if is_luau_table(mut c, a, owners) || is_luau_table(mut c, a, wanted) { return }
+    let seen: Set<str> = Set.new()
+    for part in wanted {
+        for p in c.all_props(a, part) {
+            if seen.contains(p.name) { continue }
+            let _ = seen.insert(p.name.clone())
+            if owners.len() == 1 {
+                let .Some(own) = c.prop(a, owners[0], p.name) else { continue }
+                // The declaration alone tells nothing: with other type arguments, or in a mapped type, it is of another type.
+                if own.ty == p.ty { continue }
+            }
+            let .Some(asked) = member_in(mut c, a, wanted, p.name) else { continue }
+            let .Some(given) = member_in(mut c, a, owners, p.name) else { continue }
+            if given.is_method == asked.is_method || !minds_object(a, mut c, given, asked, .Some(if asked.is_method { want } else { have })) { continue }
+            let text = if asked.is_method {
+                "`${p.name}` is a plain function, and a method in the type of this cast, so Luau gives it the object as its first argument. Declare it in that type as a property: `${p.name}: (...) => ...`."
+            } else {
+                "`${p.name}` is a method, and a property in the type of this cast, so Luau takes its first argument for the object. Declare it in that type as a method: `${p.name}(...): ...`."
+            }
+            let place = if is_within(a, given.decl, from) { cast_member_key(a, given.decl) } else if is_within(a, asked.decl, written_type) { asked.decl } else { written_type }
+            l.report(a, place, text, .None)
+        }
+    }
+}
+
+/// Whether another cast takes what the cast `id` gives, and so says the last word.
+priv fn is_cast_again(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    loop {
+        match a.nodes[up].data {
+            .Paren(_) | .NonNull(_) | .Satisfies { .. } => { up = a.parent(up) }
+            .As { .. } => { return true }
+            _ => { return false }
+        }
+    }
+}
+
+priv fn is_within(a: syntax.Ast, decl: u32, root: u32) -> bool { decl != 0 && a.within(decl, root) }
+
+priv fn cast_member_key(a: syntax.Ast, decl: u32) -> u32 {
+    match a.nodes[decl].data {
+        .Prop { key, .. } | .MethodDef { key, .. } | .CField { key, .. } | .CMethod { key, .. } => key
+        _ => decl
+    }
+}
+
+/// The objects that `ty` may be, an intersection as one. None for `any` and `unknown`.
+priv fn objects_in(mut c: check.Checker, a: syntax.Ast, ty: u32) -> Vec<u32> {
+    let whole = constrained(mut c, a, c.non_null(ty))
+    [part for part in c.sorted_parts(a, whole) if object_parts(mut c, a, .Some(part)).len() > 0]
+}
+
+priv fn is_luau_table(mut c: check.Checker, a: syntax.Ast, objects: Vec<u32>) -> bool {
+    for one in objects { if is_builtin(mut c, a, one, WRITTEN_OUT) { return true } }
+    false
+}
+
+/// Whether the library declares all of `objects`.
+priv fn are_librarys(c: check.Checker, objects: Vec<u32>) -> bool {
+    for one in objects {
+        let .Ref { sym, .. } = c.t.kinds[one] else { return false }
+        if !is_the_librarys(c, sym) { return false }
+    }
+    true
+}
+
+/// The member `name` of `objects`, when it is a function in each that has it, and of one kind.
+priv fn member_in(mut c: check.Checker, a: syntax.Ast, objects: Vec<u32>, name: str) -> Option<CastFunction> {
+    let out: Option<CastFunction> = .None
+    for one in objects {
+        let .Some(p) = c.prop(a, one, name) else { continue }
+        let .Some(held) = function_in(mut c, a, p.ty, p.decl) else { return .None }
+        if out is .Some(before) && before.is_method != held.is_method { return .None }
+        if out is .None { out = .Some(held) }
+    }
+    out
+}
+
+/// The function that `ty` is, declared by `decl`, when each part of a union that can be called is of one kind. Of an intersection one half
+/// with a `this` is enough, as for the compiler.
+priv fn function_in(mut c: check.Checker, a: syntax.Ast, ty: u32, decl: u32) -> Option<CastFunction> {
+    let out: Option<CastFunction> = .None
+    let whole = constrained(mut c, a, ty)
+    for part in c.sorted_parts(a, whole) {
+        let is_called = false
+        let is_method = false
+        for half in c.t.inter_parts(part) {
+            for sig in c.calls_of(a, half) {
+                is_called = true
+                if c.t.sigs[sig].is_method { is_method = true }
+            }
+        }
+        if !is_called { continue }
+        if out is .Some(before) && before.is_method != is_method { return .None }
+        if out is .None { out = .Some(CastFunction { ty: part, decl, is_method }) }
+    }
+    out
+}
+
+/// Whether the function `given` goes wrong when it is called as `asked` is: its code uses what it is given, or, where that is not here to
+/// read, it is a method or its type has a parameter. `owner` is the type of the object that has the method.
+priv fn minds_object(a: syntax.Ast, mut c: check.Checker, given: CastFunction, asked: CastFunction, owner: Option<u32>) -> bool {
+    let .Some(mine) = first_call(mut c, a, given.ty) else { return false }
+    let .Some(theirs) = first_call(mut c, a, asked.ty) else { return false }
+    // One may write down as a parameter what the other has as the object: `(self: Shop, count: number) => number`.
+    let (plain, method) = if given.is_method { (theirs, mine) } else { (mine, theirs) }
+    if names_object(a, mut c, plain, method, owner) { return false }
+    if code_of(a, c, given.decl) is .Some(func) { return uses_given(a, c, func) }
+    // Nearly every method needs its object, also one without parameters.
+    given.is_method || c.param_count(mine) > 0
+}
+
+priv fn first_call(mut c: check.Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    for half in c.t.inter_parts(ty) {
+        let sigs = c.calls_of(a, half)
+        if sigs.len() > 0 { return .Some(sigs[0]) }
+    }
+    .None
+}
+
+/// Whether the plain function `plain` has the object of the method `method` as its first parameter.
+priv fn names_object(a: syntax.Ast, mut c: check.Checker, plain: u32, method: u32, owner: Option<u32>) -> bool {
+    let has_more = c.param_count(plain) > c.param_count(method)
+    // An optional parameter in one of the two is no object.
+    if has_more && c.min_args(a, plain) > c.min_args(a, method) { return true }
+    if !has_more && (!c.has_rest(plain) || c.param_count(plain) < 2) { return false }
+    let .Some(object) = owner else { return false }
+    let .Some(first) = c.param_at(a, plain, 0) else { return false }
+    !c.t.is_any(first) && first != check.UNKNOWN && c.assignable(a, object, first)
+}
+
+/// The function with its code that `decl` is, holds or names.
+priv fn code_of(a: syntax.Ast, c: check.Checker, decl: u32) -> Option<u32> {
+    let at = a.skip_down(decl)
+    // A `const` may hold another one.
+    for _ in 0..STEPS {
+        match a.nodes[at].data {
+            .Func { body, .. } => { return if body is .Some(_) { .Some(at) } else { .None } }
+            .Prop { value, .. } => { at = a.skip_down(value) }
+            .MethodDef { func, .. } | .CMethod { func, .. } => { at = func }
+            .CField { init: .Some(value), .. } => { at = a.skip_down(value) }
+            .Short(name) => { at = name }
+            .Ident(_) => {
+                let sym = c.b.of[at]
+                if sym == check.NO_SYM || c.b.syms[sym].decls.len() != 1 { return .None }
+                let named = c.b.syms[sym].decls[0]
+                let whole = if a.nodes[named].data is .Ident(_) { a.parent(named) } else { named }
+                match a.nodes[whole].data {
+                    .Func { .. } => { at = whole }
+                    .Decl { name, init: .Some(value), .. } => {
+                        let .Ident(_) = a.nodes[name].data else { return .None }
+                        let .Var { kind: .Const, .. } = a.nodes[a.parent(whole)].data else { return .None }
+                        at = a.skip_down(value)
+                    }
+                    _ => { return .None }
+                }
+            }
+            _ => { return .None }
+        }
+    }
+    .None
+}
+
+/// Whether the code of the function `func` uses a parameter or `this`.
+priv fn uses_given(a: syntax.Ast, c: check.Checker, func: u32) -> bool {
+    let .Func { kind, params, body: .Some(body), .. } = a.nodes[func].data else { return true }
+    if kind != syntax.FuncKind.Arrow && this_in(a, body) is .Some(_) { return true }
+    for p in params {
+        let .Param { name, .. } = a.nodes[p].data else { continue }
+        match a.nodes[name].data {
+            .This => {}
+            .Ident(_) => {
+                for at in check.first_node(a, func)..func {
+                    let .Ident(_) = a.nodes[at].data else { continue }
+                    if at != name && c.b.of[at] == c.b.of[name] { return true }
+                }
+            }
+            _ => { return true }
+        }
+    }
+    false
+}

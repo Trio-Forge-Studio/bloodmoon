@@ -1,8 +1,8 @@
 # Flamework in Bloodmoon
 
 What `rbxts-transformer-flamework` 1.3.2 does to a program, read from its source and checked
-against `golden/flamework`, and how Bloodmoon does the same. The transformer is MIT, © 2021
-Flamework; Hashids, which it uses for short identifiers, is MIT too. `flamework/LICENSE`
+against `tests/fixtures/flamework`, and how Bloodmoon does the same. The transformer is MIT, © 2021
+Flamework; Hashids, which it uses for short identifiers, is MIT too. `packages/compiler/src/flamework/LICENSE`
 keeps both notices.
 
 ## Where it goes
@@ -12,11 +12,11 @@ text again and compiles it. Bloodmoon keeps that shape, since the second check i
 the new code its types:
 
 1. Parse and check the program. Type errors stop here, as the transformer stops on them.
-2. `flamework/` reads the tree and the types, and answers with edits to the source text.
+2. `packages/compiler/src/flamework/` reads the tree and the types, and answers with edits to the source text.
 3. Parse, check and lower the edited text. Files without edits do not change. Those that reach
-   none with edits are lowered with the checker of step 1 (`project/first.blood`).
+   none with edits are lowered with the checker of step 1 (`packages/compiler/src/project/first.blood`).
 
-`NAME.transformed.ts` in `golden/flamework` is step 2's answer from the real transformer, so
+`NAME.transformed.ts` in `tests/fixtures/flamework` is step 2's answer from the real transformer, so
 that step can be compared alone, token by token, before the compiler can take the result.
 
 It turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `plugins`.
@@ -27,7 +27,7 @@ It fills in the macros that ask for `t` guards, identifiers, call sites, hashes,
 lists of those, checks what it wrote as if it had been there, and describes classes that have
 Flamework's decorators or `@metadata reflect`, components and their attributes included.
 It fills in the events and functions of `@flamework/networking`, and hides their names. It runs when a project is built whose
-`tsconfig.json` lists it (`project/transform.blood`); any other transformer is refused. Every
+`tsconfig.json` lists it (`packages/compiler/src/project/transform.blood`); any other transformer is refused. Every
 `idGenerationMode` works, and `flamework.build`, `include/flamework/config.json` and `globs.json` are written.
 
 `--writeTransformedFiles` puts `NAME.transformed.ts` in the output, as roblox-ts does. What is in
@@ -72,7 +72,7 @@ function.
 **Lists that move.** A macro that is given an array of a union (`(keyof T)[]`, or what a serializer lays out from a type) gets
 the members in the order the checker has them. Who numbers them and saves by the numbers reads old data wrongly once
 that order is another. So before a build writes a file with such a call, it compares the call with the one in the output there, also
-when roblox-ts wrote that, and warns with the type, the old list and the new one (`project/moved.blood`). Members added after the
+when roblox-ts wrote that, and warns with the type, the old list and the new one (`packages/compiler/src/project/moved.blood`). Members added after the
 others say nothing. Networking goes by name, guards by value: neither counts. Without an earlier output, nothing is said.
 While nothing changes, a build repeats what the last one said. After the next edit the warning is gone, since the output has the
 new order then.
@@ -157,7 +157,7 @@ unknown keys in one piece.
 compiler was started in, which need not be that of the project. `addPathsGlob` gets the
 glob as a name, and `flamework.build` and `include/flamework/globs.json` get what it found once
 the whole program is read, with what the globs of packages found. The game requires those in
-order, so `flamework/globs.blood` finds them in the order of the `glob` package (9.3.5): one
+order, so `packages/compiler/src/flamework/globs.blood` finds them in the order of the `glob` package (9.3.5): one
 folder at a time, each backwards, but for names it asked for before it read the folder.
 
 **Files.** `flamework.json` (`logLevel`, `profiling`, `disableDependencyWarnings`) is
@@ -181,7 +181,7 @@ refused.
 
 ## The order of lists
 
-In a later version, the members of a union have the order of TypeScript 7 (`check/compare.blood`), and so has every list that a
+In a later version, the members of a union have the order of TypeScript 7 (`packages/compiler/src/check/compare.blood`), and so has every list that a
 macro makes of one. It goes by what the types are, not by when they were made. Until 0.1.0-alpha.9, and in roblox-ts on
 TypeScript 5.9.3, it was the order in which the compiler met the types, which an edit in another file could change.
 
@@ -202,7 +202,7 @@ program that does something else:
 | What | What the order decides |
 |---|---|
 | A macro that asks for a list of a union, `Many<T[]>` | The place of each member. A serializer that sends the place of a literal in its list gives another value on the other side when that side was compiled in another order |
-| A type that turns the keys of an object into a list | The order of the fields in the bytes a serializer writes; `golden/flamework/packed_order.ts` holds it |
+| A type that turns the keys of an object into a list | The order of the fields in the bytes a serializer writes; `tests/fixtures/flamework/packed_order.ts` holds it |
 | A parameter that takes several macros, `Generic<T, "id"> \| Generic<T, "text">` | Which one it gets: the first |
 | Identifiers of the modes `short`, `tiny` and `obfuscated` | Their number, where a macro lists the identifiers of a union. Otherwise that is the order of files and declarations |
 
@@ -233,20 +233,20 @@ program that does something else:
   lists whose members have moved, with the old order and the new one ("Lists that move" above). It does not find every case.
 - **A field added later goes in by its name**, often between two others. So the version goes up then too.
 
-[The page for users](../site/src/content/docs/docs/limits.mdx) has the whole example, and what to do with objects inside a save and
+[The page for users](../apps/site/src/content/docs/docs/limits.mdx) has the whole example, and what to do with objects inside a save and
 with choices. It was run with `@rbxts/flamework-binary-serializer` 0.7.0, and its parts with `@rbxts/serio` 1.2.7 too: saves that
 0.1.0-alpha.7 packed, read by a program built in the new order.
 
-After a change to the order, read the diff of `golden/flamework/` with this table at hand.
+After a change to the order, read the diff of `tests/fixtures/flamework/` with this table at hand.
 
 ## Known limits of the comparison
 
-`blood test` has the declarations of `@rbxts` but no package of Flamework, and `golden/projects/flamework` small packages of its own.
-`node oracle-flamework/compare.mjs` builds every fixture as a project with the real packages.
-`node oracle-flamework/games.mjs` does so with the whole games of `golden/flamework/games`, where
+`blood test` has the declarations of `@rbxts` but no package of Flamework, and `tests/fixtures/projects/flamework` small packages of its own.
+`node tests/reference/flamework/compare.mjs` builds every fixture as a project with the real packages.
+`node tests/reference/flamework/games.mjs` does so with the whole games of `tests/fixtures/flamework/games`, where
 identifiers, the order of types and globs depend on many files.
 
-`project/turns.blood` finds the order roblox-ts compiles files in, and `flamework/pass.blood` checks and transforms them one by one
+`packages/compiler/src/project/turns.blood` finds the order roblox-ts compiles files in, and `packages/compiler/src/flamework/pass.blood` checks and transforms them one by one
 in it. Identifiers with a number are counted that way. The order of a union's members does not hang on it.
 
 UUIDs, shuffled orders and the default salt are random in the original. Fixtures fix the
