@@ -1,0 +1,125 @@
+namespace lower
+
+// What a screen of `bloodmoon/ui` has to follow. An expression in an element is worked out again when something alive that it read has
+// changed: a field of a state object, or the value of a state. Whatever may have read such a thing is followed. What surely has not is
+// written once.
+//
+// A type does not say whether an object is a state: `state({ open: false })` is an `{ open: boolean }`, as any other object. So "surely
+// not" is only said of what can be seen, and never by a name: following without need costs a moment when the screen is made, and a wrong
+// "surely not" is a screen that stays old.
+
+/// Whether working out the expression `id` surely reads nothing alive. What stands inside a function is read when that is called.
+pub fn Lower.is_settled(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        // A name holds what was read when it was declared.
+        .Ident(_) | .This | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Func { .. } => true
+        .Paren(expr) | .As { expr, .. } | .Satisfies { expr, .. } | .NonNull(expr) | .Applied { expr, .. } | .Computed(expr) => l.is_settled(a, expr)
+        .Tpl { exprs, .. } => l.are_plain(a, exprs)
+        .Cond { cond, yes, no } => l.is_settled(a, cond) && l.is_settled(a, yes) && l.is_settled(a, no)
+        .Unary { op: .Not | .Typeof | .Void, expr } => l.is_settled(a, expr)
+        .Unary { op: .Minus | .Plus | .BitNot, expr } => l.is_plain_value(a, expr)
+        .Binary { op: .Comma | .Or | .And | .Nullish | .Eq | .Ne, left, right } => l.is_settled(a, left) && l.is_settled(a, right)
+        .Binary { left, right, .. } => l.is_plain_value(a, left) && l.is_plain_value(a, right)
+        .Array(items) | .Object(items) => {
+            for i in items {
+                if !l.is_settled(a, i) { return false }
+            }
+            true
+        }
+        .Prop { key, value } => (!(a.nodes[key].data is .Computed(_)) || l.is_settled(a, key)) && l.is_settled(a, value)
+        .Short(_) => true
+        .MethodDef { key, .. } => !(a.nodes[key].data is .Computed(_)) || l.is_settled(a, key)
+        // It goes through what it spreads.
+        .Spread(expr) => l.is_plain_value(a, expr)
+        .Member { object, .. } => l.is_enum_read(a, id) || l.has_fixed_fields(a, object)
+        .Index { object, index, .. } => l.has_fixed_fields(a, object) && l.is_plain_value(a, index)
+        .Call { callee, args, .. } => l.is_known_callee(a, callee) && l.are_given_plain(a, args)
+        .New { callee, args, .. } => l.is_known_callee(a, callee) && l.are_given_plain(a, args)
+        _ => false
+    }
+}
+
+/// Whether `id` is fixed, and what it gives has nothing alive in it that somebody could read.
+priv fn Lower.is_plain_value(mut l: Lower, a: syntax.Ast, id: u32) -> bool { l.is_settled(a, id) && l.is_never_alive(a, l.type_of(a, id)) }
+
+priv fn Lower.are_plain(mut l: Lower, a: syntax.Ast, ids: Vec<u32>) -> bool {
+    for id in ids {
+        if !l.is_plain_value(a, id) { return false }
+    }
+    true
+}
+
+/// Whether `args` leave nothing to read to what is called with them. A function among them would be called.
+priv fn Lower.are_given_plain(mut l: Lower, a: syntax.Ast, args: Vec<u32>) -> bool {
+    for id in args {
+        if a.nodes[id].data is .Spread(_) || !l.is_plain_value(a, id) { return false }
+    }
+    true
+}
+
+/// Whether no value of type `ty` can be a state: strings, numbers and the like, instances, the values of Roblox, as a `Vector2`, and lists
+/// and maps, which a state holds as frozen tables. All of them are marked in their declarations. Not every type that Roblox declares is:
+/// some are only tables, which a state can be as well. So is a `Partial<Frame>`, though it has the marks of a `Frame`.
+priv fn Lower.is_never_alive(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    if l.is_primitive_type(ty) { return true }
+    for part in l.bounded_parts(ty) {
+        if l.is_primitive_type(part) || l.item_space(a, part) is .Some(_) { continue }
+        if !l.c.all_props(a, part).any({ p => p.name.starts_with("_nominal_") && !p.mapped && !p.copied && !p.opt && is_for_all(a, p.decl) }) { return false }
+    }
+    true
+}
+
+/// Whether reading a field of `object` tells nobody who follows: the object is no state, and getting at it reads nothing alive.
+priv fn Lower.has_fixed_fields(mut l: Lower, a: syntax.Ast, object: u32) -> bool {
+    l.is_roblox_name(a, object) || l.is_enum_name(a, object) || l.is_written_out(a, object) || l.is_plain_value(a, object)
+}
+
+/// Whether `id` is one of the enums of Roblox, `Enum.Font`.
+priv fn Lower.is_enum_name(l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let .Member { object, .. } = a.nodes[id].data else { return false }
+    a.nodes[object].data is .Ident(name) && name == "Enum" && l.is_roblox_name(a, object)
+}
+
+/// Whether `id` is an object written in place, or a `const` that was declared with one.
+priv fn Lower.is_written_out(l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let at = a.skip_down(id)
+    if a.nodes[at].data is .Ident(_) {
+        let sym = l.c.b.of[at]
+        if sym == check.NO_SYM || l.c.b.syms[sym].decls.len() != 1 { return false }
+        let decl = l.c.b.syms[sym].decls[0]
+        let .Decl { name, init: .Some(init), .. } = a.nodes[decl].data else { return false }
+        // A pattern takes the object apart.
+        if !(a.nodes[name].data is .Ident(_)) { return false }
+        if !(a.nodes[a.parent(decl)].data is .Var { kind: .Const, .. }) { return false }
+        at = a.skip_down(init)
+    }
+    let .Object(props) = a.nodes[at].data else { return false }
+    for p in props {
+        // Anything else, such as a getter, may read what it likes.
+        if !(a.nodes[p].data is .Prop { .. } | .Short(_) | .MethodDef { .. } | .Spread(_)) { return false }
+    }
+    true
+}
+
+/// Whether `node` is declared by Roblox or by the packages of its types, for every file.
+priv fn is_for_all(a: syntax.Ast, node: u32) -> bool { a.origin(node) is .Global | .Roblox }
+
+/// Whether `callee` is a function of Luau or Roblox, or a method of a string or of a value of Roblox.
+priv fn Lower.is_known_callee(mut l: Lower, a: syntax.Ast, callee: u32) -> bool {
+    let at = a.skip_down(callee)
+    let .Member { object, name, .. } = a.nodes[at].data else { return l.is_roblox_name(a, at) }
+    if l.library_at(a, object) is .Some(_) { return true }
+    if !l.is_roblox_name(a, object) && !l.is_plain_value(a, object) { return false }
+    // A program can add functions of its own to what Roblox declares, as to `_G`.
+    let .Some(decl) = l.c.node_prop.lookup(at) else { return false }
+    if !is_for_all(a, decl) { return false }
+    // It makes strings of what is in the list, and a state reads all its fields for that.
+    if name != "join" { return true }
+    if l.c.element_type(a, l.c.non_null(l.type_of(a, object))) is .Some(of) { l.is_never_alive(a, of) } else { false }
+}
+
+/// Whether `id` is a name that only Roblox and the packages of its types declare, for every file: `math`, `Color3`, `tostring`.
+priv fn Lower.is_roblox_name(l: Lower, a: syntax.Ast, id: u32) -> bool {
+    if !(a.nodes[id].data is .Ident(_)) || !l.is_global(a, id) { return false }
+    l.c.b.syms[l.c.b.of[id]].decls.all { d => is_for_all(a, d) }
+}

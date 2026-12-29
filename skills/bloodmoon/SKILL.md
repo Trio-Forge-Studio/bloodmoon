@@ -237,7 +237,10 @@ formatter:
 ```json
 {
   "lint": {
-    "rules": { "prefer-const": "off", "@typescript-eslint/no-unused-vars": "warn" },
+    "rules": {
+      "prefer-const": "off",
+      "@typescript-eslint/no-unused-vars": "warn"
+    },
     "ignores": ["src/generated"]
   },
   "format": { "useTabs": true, "printWidth": 100 }
