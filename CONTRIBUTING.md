@@ -35,6 +35,8 @@ node tests/reference/roblox-ts/setup.mjs
   `node tests/scripts/refresh.mjs NAME`. Never edit an expected file by hand. Read the diff of the
   expected files after a refresh.
 - Update the lists in [docs/support.md](docs/support.md) when a feature lands.
+- When people who use Bloodmoon should know of the change, say it in a file of its own, `release/changes/NAME.md`.
+  [release/changes/README.md](release/changes/README.md) has an example. Leave `CHANGELOG.md` alone: a script puts the files there before a release.
 
 Before you open a pull request, run:
 

@@ -3,7 +3,7 @@ namespace format
 // `bloodmoon fmt`: what it is asked, and what it says. The options of a file are found by
 // `settings.blood`, the files by `files.blood`; `rewrite.blood` formats one and writes it.
 
-const FMT_USAGE: str = "usage: bloodmoon fmt [FILE|DIR|GLOB...] [OPTIONS]\n       bloodmoon fmt --stdin-filepath NAME\n\nFormats .ts and .tsx files as Prettier does. Without a file, it formats the current folder.\n\n  --check                change nothing, list the files that are not formatted, and exit with 1\n  --stdin-filepath NAME  format the input as the file NAME, and print it\n  --config FILE          use this config file instead of the nearest one\n  --no-config            use no config file and no .editorconfig\n  --no-editorconfig      do not use .editorconfig\n  --ignore-path FILE     read ignored files from here instead of .gitignore and .prettierignore;\n                         can be repeated\n  --cores N              the maximum number of CPU cores to use (default: all)\n"
+const FMT_USAGE: str = "usage: bloodmoon fmt [FILE|DIR|GLOB...] [OPTIONS]\n       bloodmoon fmt --stdin-filepath NAME\n\nFormats .ts, .tsx and .json files as Prettier does. Without a file, it formats the current folder.\n\n  --check                change nothing, list the files that are not formatted, and exit with 1\n  --stdin-filepath NAME  format the input as the file NAME, and print it\n  --config FILE          use this config file instead of the nearest one\n  --no-config            use no config file and no .editorconfig\n  --no-editorconfig      do not use .editorconfig\n  --ignore-path FILE     read ignored files from here instead of .gitignore and .prettierignore;\n                         can be repeated\n  --cores N              the maximum number of CPU cores to use (default: all)\n"
 
 /// What the command line asks for.
 priv struct Request {
@@ -116,13 +116,30 @@ priv fn format_files(folder: str, request: Request, mut settings: Settings, mut 
     settings.plain = found.plain.clone()
     // Every option first, so that nothing is written when a config file is wrong.
     let jobs: Vec<Job> = []
+    // What is wrong with the config files of JSON files. A folder may hold nothing else, and does not keep
+    // the TypeScript of the project from being formatted.
+    let unread: Vec<str> = []
+    let has_code = false
     for path in found.files {
         if ignored.has(path, false) { continue }
         let options = settings.options_for(path) catch { BadSettings { text } => {
+            if is_json_file(path) {
+                if !unread.contains(text) { unread.push(text.clone()) }
+                continue
+            }
             std.sys.Stdio.eprintln(text)
             return 2
         } }
+        if !is_json_file(path) { has_code = true }
         jobs.push(Job { path: path.clone(), shown: rojo.relative(folder, path), options })
+    }
+    if unread.len() > 0 && !has_code {
+        std.sys.Stdio.eprintln(unread[0])
+        return 2
+    }
+    for text in unread {
+        let end = if text.ends_with(".") { "" } else { "." }
+        std.sys.Stdio.eprintln("${text.replace(": error: ", ": warning: ")}$end The JSON files it counts for are left alone.")
     }
     say_warnings(settings)
     let changed: u64 = 0
@@ -194,7 +211,7 @@ priv fn format_stdin(path: str, is_check: bool, mut settings: Settings, mut igno
         return 0
     }
     if !is_ours(path) {
-        std.sys.Stdio.eprintln("error: Bloodmoon formats .ts and .tsx files only, not \"$shown\".")
+        std.sys.Stdio.eprintln(not_ours(shown))
         return 2
     }
     let options = settings.options_for(path) catch { BadSettings { text } => {

@@ -334,8 +334,8 @@ priv fn Checker.bases_with(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u3
     let held = raw.to_owned()
     if closed { return held }
     let made = c.subst_all(a, held, c.formal(a, sym), args)
-    // One that is still a parameter may be bound by this very interface, and would lead back here for ever.
-    if made.any({ b => c.t.kinds[b] is .Param { .. } }) { made = [b for b in made if !c.is_bound_by(a, b, sym)] }
+    // What stands for a type parameter may be this very type, or lead back to it for ever.
+    if held.any({ b => c.t.is_open_base(b) }) { return c.without_circles(a, sym, args, held, made) }
     made
 }
 
@@ -407,16 +407,32 @@ pub fn Checker.meets_extending(mut c: Checker, sym: u32) -> bool {
 /// before it takes one: `hasBaseType`.
 priv fn Checker.meets_above(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: Set<u32>) {
     for sym in c.t.heads(ty) {
-        if !(c.b.syms[sym].kind is .Interface) || !seen.insert(sym) || c.meets_extending(sym) { continue }
+        if !(c.b.syms[sym].kind is .Interface | .Class) || !seen.insert(sym) { continue }
+        if c.b.syms[sym].kind is .Class {
+            if c.class_base(a, sym) is .Some(base) { c.meets_above(a, base.instance, mut seen) }
+            if c.b.syms[sym].decls.len() == 1 { continue }
+        }
+        if c.meets_extending(sym) { continue }
         for up in c.listed_bases(a, sym) { c.meets_above(a, up, mut seen) }
     }
 }
 
-/// Reports the interface `sym`, whose bases ask for its own members.
-priv fn Checker.tell_circular(mut c: Checker, a: syntax.Ast, sym: u32) {
+/// Whether what is above the base `ty` of `sym` has yet to be read, so that it may come back to `sym`. Declarations of
+/// libraries are not told of a circle.
+priv fn Checker.may_lead_back(c: Checker, sym: u32, ty: u32) -> bool {
+    if c.is_lib(c.b.syms[sym].decls[0]) { return false }
+    c.t.heads(ty).any({ up => c.b.syms[up].kind is .Class || !c.ops.listed.contains(up) })
+}
+
+/// Reports the interface or class `sym`, whose bases ask for its own members, at everything that declares it.
+pub fn Checker.tell_circular(mut c: Checker, a: syntax.Ast, sym: u32) {
     for d in c.b.syms[sym].decls.clone() {
-        let .Interface { name, .. } = a.nodes[d].data else { continue }
-        if !c.is_lib(d) { c.circle(name, 2310, "Type '${c.shown(a, c.instance_of(a, sym))}' recursively references itself as a base type.") }
+        let at = match a.nodes[d].data {
+            .Interface { name, .. } => name
+            .Class { .. } => d
+            _ => { continue }
+        }
+        if !c.is_lib(d) { c.circle(at, 2310, "Type '${c.shown(a, c.instance_of(a, sym))}' recursively references itself as a base type.") }
     }
 }
 
@@ -436,7 +452,8 @@ pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32>
             let ty = c.type_node(a, n)
             // TypeScript looks at each whether it can be one, which asks for the keys of a mapped type.
             let _ = c.can_be_base(a, ty)
-            if c.ops.extending.len() > 1 {
+            // One that names the interface itself needs no look at what it extends, and the others stay.
+            if !c.t.heads(ty).contains(sym) && (c.ops.extending.len() > 1 || c.may_lead_back(sym, ty)) {
                 let seen: Set<u32> = Set.new()
                 c.meets_above(a, ty, mut seen)
             }
@@ -686,24 +703,27 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
         .Ref { sym, args, .. } => {
             let m = c.list_members(a, sym)
             let out: Vec<Prop> = []
-            let seen: Set<str> = Set.new()
             for i in 0..c.ops.members[m].slots.len() {
                 let held: u32 = UNKNOWN
                 if typed {
                     let raw = c.member_slot(a, sym, i)
                     held = c.placed_member(a, c.ops.members[m].slots[i].decls[0], raw, sym, args, self_ty)
                 }
-                let p = c.slot_prop(m, i, held)
-                let _ = seen.insert(p.name.clone())
-                out.push(move p)
+                out.push(c.slot_prop(m, i, held))
             }
-            if c.is_woven(sym) {
+            let woven = c.is_woven(sym)
+            let bases = if woven { [] } else { c.bases_for(a, sym, args, self_ty) }
+            // Most extend nothing.
+            if !woven && bases.len() == 0 { return out }
+            let seen: Set<str> = Set.new()
+            for p in out { let _ = seen.insert(p.name.clone()) }
+            if woven {
                 for p in c.woven_props(a, ty, sym, args, self_ty, typed) {
                     if seen.insert(p.name.clone()) { out.push(p.clone()) }
                 }
                 return out
             }
-            for base in c.bases_for(a, sym, args, self_ty) {
+            for base in bases {
                 for p in c.gather(a, base, self_ty, typed) {
                     if seen.insert(p.name.clone()) { out.push(p.clone()) }
                 }
@@ -766,9 +786,11 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
 /// The properties of an instance of a class, without their types.
 priv fn Checker.member_heads(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, self_ty: u32) -> Vec<Prop> {
     let out = c.t.shapes[c.own_shape(a, sym)].props.clone()
+    let bases = c.bases_for(a, sym, args, self_ty)
+    if bases.len() == 0 { return out }
     let seen: Set<str> = Set.new()
     for p in out { let _ = seen.insert(p.name.clone()) }
-    for base in c.bases_for(a, sym, args, self_ty) {
+    for base in bases {
         for p in c.gather(a, base, self_ty, false) {
             if seen.insert(p.name.clone()) { out.push(p.clone()) }
         }

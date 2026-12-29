@@ -55,6 +55,40 @@ export type Max<Of extends string | ReadonlyArray<unknown> | ReadonlyMap<unknown
  */
 export declare function is<T = never>(value: unknown): value is T;
 
+// held: no release has this before a real save has been through a DataStore. `release/npm/pack.mjs` leaves it out.
+/**
+ * Packs `value` into a buffer that {@link fromBuffer} reads back: `toBuffer<Save>(save)`, with the type always written. It takes few bytes: one for a `u8`, two for a `u16`.
+ * A value that does not fit its type, such as `70000` for a `u16`, is an error that names the field.
+ *
+ * What was packed as one type is not read as another one. A new field makes another type, and so does one more `"axe"` in
+ * `item: "sword" | "bow"`: let a save have a `string` for what will grow, or keep the old type too, as {@link isBufferOf} shows.
+ */
+export declare function toBuffer<T>(value: T): buffer;
+
+/**
+ * Reads what {@link toBuffer} packed for the same type. Anything else is an error that says what is wrong: no data, a buffer
+ * of another type, one that was cut, or a value that does not fit. So a save that cannot be read is never taken for a new one.
+ * It cannot see that somebody changed a number into another one that fits as well.
+ */
+export declare function fromBuffer<T = never>(data: unknown): T;
+
+/**
+ * Whether `data` was packed as a `T`, to read a save from before its type changed:
+ *
+ * ```ts
+ * function load(data: unknown): Save {
+ * 	if (data === undefined) return { coins: 0, gems: 0 }; // a new player
+ * 	if (isBufferOf<SaveV1>(data)) return { ...fromBuffer<SaveV1>(data), gems: 0 }; // from before gems
+ * 	return fromBuffer<Save>(data); // an error for anything else
+ * }
+ * ```
+ *
+ * It looks only at the type that stands in front of the bytes. {@link fromBuffer} checks the rest, and can still be an error.
+ * It does not narrow `data`, as a buffer of another type is still a buffer.
+ */
+export declare function isBufferOf<T = never>(data: unknown): boolean;
+// end held
+
 /**
  * One value for each kind of object, by the property that tells them apart:
  * `match(shape, "kind", { circle: s => math.pi * s.r ** 2, box: s => s.w * s.h })`.

@@ -1,0 +1,47 @@
+namespace check
+
+/// The type of a function that returns `ret`, and the function.
+priv fn fn_giving(mut t: Types, ret: u32) -> (u32, u32) {
+    let sig = t.sig(Sig { type_params: [], params: [], ret, pending: false, inferred: true, guard: .None, node: 0, is_method: false })
+    (t.callable([sig]), sig)
+}
+
+test "a search ends at a function that returns itself" {
+    let t = Types.new()
+    let param = t.param(1, "T", .None)
+    let (own, sig) = fn_giving(mut t, STR)
+    assert !t.returns_itself(sig)
+    t.sigs[sig].ret = own
+    assert !t.mentions(own, [param])
+    assert t.returns_itself(sig)
+    t.sigs[sig].params.push(SigParam { name: "x", held: param, opt: false, rest: false })
+    assert t.mentions(own, [param])
+}
+
+test "a search ends at functions that lead to each other" {
+    let t = Types.new()
+    let param = t.param(1, "T", .None)
+    let (last, third) = fn_giving(mut t, STR)
+    let (middle, second) = fn_giving(mut t, last)
+    let (own, first) = fn_giving(mut t, middle)
+    // The last leads to the second and not to the first.
+    t.sigs[third].ret = middle
+    assert !t.mentions(own, [param])
+    assert !t.returns_itself(first) && t.returns_itself(second) && t.returns_itself(third)
+    // And now to the first.
+    t.sigs[third].ret = own
+    assert !t.mentions(own, [param])
+    assert t.returns_itself(first) && t.returns_itself(second) && t.returns_itself(third)
+    t.sigs[third].params.push(SigParam { name: "x", held: param, opt: false, rest: false })
+    assert t.mentions(own, [param])
+}
+
+test "a search tells the first function it met from the others" {
+    let seen = Searched {}
+    assert !seen.has_met(0)
+    assert seen.meets(0) && !seen.meets(0)
+    assert seen.sigs is .None
+    assert seen.meets(1) && seen.meets(2)
+    assert !seen.meets(0) && !seen.meets(1) && !seen.meets(2)
+    assert seen.has_met(0) && seen.has_met(1) && seen.has_met(2) && !seen.has_met(3)
+}

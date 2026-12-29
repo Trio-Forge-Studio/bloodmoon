@@ -55,14 +55,15 @@ const NOTICES = ["LICENSE", "THIRD_PARTY_NOTICES.md"];
 fs.mkdirSync(out, { recursive: true });
 for (const f of fs.readdirSync(out)) if (f.endsWith(".tgz") || f === "packages") fs.rmSync(path.join(out, f), { recursive: true });
 
-/** Packs a package of `files`, a map from name to where it is copied from. Those of `run` are programs too. */
+/** Packs a package of `files`, a map from name to where it is copied from, or to its `{ text }`. Those of `run` are programs too. */
 function pack(folder, manifest, files, run = []) {
 	const dir = path.join(out, "packages", folder);
 	fs.mkdirSync(dir, { recursive: true });
 	fs.writeFileSync(path.join(dir, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
 	for (const [to, from] of Object.entries(files)) {
 		fs.mkdirSync(path.dirname(path.join(dir, to)), { recursive: true });
-		fs.copyFileSync(from, path.join(dir, to));
+		if (from.text === undefined) fs.copyFileSync(from, path.join(dir, to));
+		else fs.writeFileSync(path.join(dir, to), from.text);
 	}
 	// A program that came through an artifact is not marked as one any more.
 	for (const f of [...Object.values(manifest.bin), ...run]) fs.chmodSync(path.join(dir, f), 0o755);
@@ -96,8 +97,21 @@ for (const [system, program] of programs) {
 }
 // The declarations of the library `bloodmoon/...`, whose Luau is inside the program.
 const kit = path.join(repo, "packages/library/modules");
-const declared = fs.readdirSync(kit, { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".d.ts")).sort();
-const library = Object.fromEntries(declared.map(f => [f, path.join(kit, f)]));
+// What stands between `// held: why` and `// end held`, or the end of the file, is on `main` and in no release yet. Without its declaration
+// TypeScript knows no such name, so nobody can use it by accident. To release it, take the marks out.
+const library = {};
+for (const f of fs.readdirSync(kit, { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".d.ts")).sort()) {
+	const whole = fs.readFileSync(path.join(kit, f), "utf8").replaceAll("\r\n", "\n");
+	const [first, ...others] = whole.split(/^\/\/ held: .*\n/m);
+	const text = first + others.map(part => part.split(/^\/\/ end held\n/m).slice(1).join("// end held\n")).join("");
+	if (/^\/\/ *(end )?held\b/m.test(text)) throw new Error(`${f}: \`// end held\` without a \`// held: why\` before it`);
+	if (others.length > 0) {
+		const names = of => [...of.matchAll(/^export (?:declare )?(?:function|const|type|interface) (\w+)/gm)].map(m => m[1]);
+		console.log(`held back, of ${f}: ${[...new Set(names(whole))].filter(n => !names(text).includes(n)).join(", ")}`);
+	}
+	if (text.trim() !== "") library[f] = { text };
+}
+const declared = Object.keys(library);
 main.files.push(...declared);
 const optionalDependencies = Object.fromEntries(Object.keys(SYSTEMS).map(s => [name(s), version]));
 pack("bloodmoon", { ...main, version, optionalDependencies }, { "bloodmoon.js": path.join(here, "bloodmoon/bloodmoon.js"), "README.md": path.join(here, "bloodmoon/README.md"), ...library, ...notices });

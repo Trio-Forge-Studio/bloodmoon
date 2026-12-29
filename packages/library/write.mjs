@@ -16,7 +16,7 @@ for (const { name: folder, namespace, also } of packages) {
 	const modules = fs
 		.readdirSync(here, { recursive: true })
 		.map(f => f.replaceAll("\\", "/"))
-		.filter(f => f.endsWith(".luau") && !f.endsWith(".spec.luau"))
+		.filter(f => f.endsWith(".luau") && !/\.(spec|help)\.luau$/.test(f))
 		.map(f => f.slice(0, -".luau".length))
 		.sort();
 	const text = name => JSON.stringify(fs.readFileSync(path.join(here, `${name}.luau`), "utf8").replaceAll("\r\n", "\n")).replaceAll("$", "$$$$");

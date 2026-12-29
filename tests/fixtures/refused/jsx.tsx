@@ -41,4 +41,4 @@ print(<Frame size={count == 1 ? 1 : 2} />);
 print(<Frame on={count === 1} />);
 print(<ui.Label text="a" />);
 print(<Frame click={x => { print(x); }} />);
-print(<Frame text= "a\"b" />); // missed: comes last in step 5
+print(<Frame text= "a\"b" />); // differs: as TypeScript 7.1 judges it

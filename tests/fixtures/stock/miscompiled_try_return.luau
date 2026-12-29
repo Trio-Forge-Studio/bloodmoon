@@ -54,6 +54,9 @@ local function called(n)
 end
 local function held(n)
 	local _exitType, _returns = TS.try(function()
+		if n < 0 then
+			error("thrown", 0)
+		end
 		return TS.TRY_RETURN, table.pack({
 			f = function()
 				return n
@@ -88,5 +91,5 @@ local function named(n)
 		return unpack(_returns, 1, _returns.n)
 	end
 end
-print(called(1), held(2).f(), named(3)(), named(-2)())
+print(called(1), held(2).f(), held(-2).f(), named(3)(), named(-2)())
 return nil

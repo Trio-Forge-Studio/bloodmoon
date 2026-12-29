@@ -49,11 +49,14 @@ priv fn find_up(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
 /// Whether a `package.json` gives its package a scope.
 priv fn is_scoped(name: str) -> bool { name.starts_with("@") && !name.starts_with("@/") && name.contains("/") }
 
+/// What somebody can do who has no `tsconfig.json`.
+const NO_PROJECT: str = "Run this in the folder of your project. If you have none yet, make one: npx bloodmoon init"
+
 /// The project file `cmd` names.
 pub fn find_config(cmd: Command) -> str needs { std.sys.Fs } fails { Refused } {
     let given = rojo.join(real_path(cmd.here), cmd.dir)
     if rojo.is_file(given) { return real_path(given) }
-    let .Some(found) = find_up(given, "tsconfig.json") else { fail stop("Unable to find tsconfig.json!") }
+    let .Some(found) = find_up(given, "tsconfig.json") else { fail stop("Unable to find tsconfig.json!\n$NO_PROJECT") }
     real_path(found)
 }
 
@@ -139,6 +142,8 @@ priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.F
             _ => ?
         }
     }
+    let clash = held.message_clash(nodes)
+    if clash != "" { fail Refused { text: clash } }
     put_kit(nodes, held)?
     wrong.settle()?
 }
@@ -755,6 +760,9 @@ priv fn routes_of(site: Site, translator: rojo.Translator, move shown: Map<str, 
     if r.resolver.network(at) != rojo.Network.Unknown { fail stop("Runtime library cannot be in a server-only or client-only container!") }
     if r.resolver.is_isolated(at) { fail stop("Runtime library cannot be in an isolated container!") }
     r.runtime = at
+    if site.rojo is .Some(config) {
+        for line in r.lost_scopes(config) { notes.say(line) }
+    }
     r
 }
 

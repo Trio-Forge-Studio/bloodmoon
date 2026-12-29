@@ -412,8 +412,10 @@ priv fn Parser.jsx_attr(mut p: Parser) -> u32 fails { Syntax } {
     }
     let value: Option<u32> = .None
     if p.at(.Eq) {
-        // TypeScript reads a string of JSX, without escapes, only right after the `=`.
-        let plain = byte_at(p.src, p.toks[p.pos].end.to_u64()) is '"' | '\''
+        // TypeScript reads a string of JSX, without escapes, only where nothing but space is between the `=` and it.
+        let at = p.toks[p.pos].end.to_u64()
+        while byte_at(p.src, at) is ' ' | '\t' | '\n' | '\r' { at += 1 }
+        let plain = byte_at(p.src, at) is '"' | '\''
         p.tag_step()
         if p.at(.Str) && !plain { p.rescan(p.behind()) }
         match p.tok() {
@@ -566,6 +568,11 @@ test "tags, attributes and children" {
     assert jsx_shape("<A.B>don't {x} <b/>{/* no */}{...z}</A.B>;")? == "<A.B`don't `{x}` `<'b'>{}{...z}>"
     assert jsx_shape("<>\n\t<a:b c:d='1'></a:b>\n</>;")? == "<_<'a:b' c:d=\"1\">_>"
     assert jsx_shape("<A x=<B/>/>;")? == "<A x=<B>>"
+}
+
+test "a string has no escapes behind a space either, but behind a comment it has" {
+    assert jsx_shape("<a b= \"\\x\" c =\n'\\'/>;")? == "<'a' b=\"\\\\x\" c=\"\\\\\">"
+    assert jsx_shape("<a b=/* no */ \"\\x41\"/>;")? == "<'a' b=\"\\x41\">"
 }
 
 test "text that looks broken as TypeScript is only text" {

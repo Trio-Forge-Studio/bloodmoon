@@ -84,6 +84,7 @@ export function overrides(): number {
 export function order(xs: number[]) {
 	let i = 0;
 	try {
+		if (xs.size() === 0) error("empty", 0);
 		return xs[i++] + xs[i++];
 	} catch (e) {
 		print(e, i++, i);

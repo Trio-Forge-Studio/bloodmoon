@@ -15,6 +15,7 @@ export const pages = [
 		items: [
 			page("Install", "installation", "Add Bloodmoon to a project"),
 			page("Your first game", "first-game", "A tutorial, from an empty folder"),
+			page("Publish your game", "publish", "And update it, or go back"),
 			page("Migrate a game", "from-roblox-ts", "Coming from roblox-ts"),
 		],
 	},
@@ -93,6 +94,8 @@ export const pages = [
 		about: "The tools and packages around it.",
 		items: [
 			page("Studio and Rojo", "studio", "Sync your game to Studio"),
+			page("Your map", "map", "In the place or in the project"),
+			page("Images and sounds", "images-and-sounds", "Upload them, and use their IDs"),
 			page("Packages from npm", "packages", "Install and import them"),
 			page("Flamework", "flamework", "Built in, and how to enable it"),
 			page("React", "react", "UI with JSX"),
