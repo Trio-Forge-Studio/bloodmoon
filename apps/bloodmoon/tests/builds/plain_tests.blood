@@ -6,7 +6,7 @@ const PLAIN_GAME: str = "{ \"name\": \"game\", \"tree\": { \"$$className\": \"Da
 
 const PLAIN_AT_START: str = "if not game:IsLoaded() then\n\tgame.Loaded:Wait()\nend\n"
 
-priv fn lay_plain(project_file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn lay_by_require(project_file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     write_at("$HOME/package.json", "{ \"name\": \"game\" }")?
     write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS } }")?
     write_at("$HOME/default.project.json", project_file)?
@@ -29,18 +29,18 @@ priv fn luau_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, 
 test "a file of a game loads another of its own by a plain `require`" {
     let shared = provide { std.sys.Host } { installed()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
-        lay_plain(PLAIN_GAME)?
+        lay_by_require(PLAIN_GAME)?
         assert built(shared) == ""
         let server = luau_of("server/main.server")?
         assert server.contains("local ReplicatedStorage = game:GetService(\"ReplicatedStorage\")\n")
         assert server.contains("require(ReplicatedStorage.shared.shop)")
         // A child that is called as a member of its parent is looked for.
         assert server.contains("require(ReplicatedStorage.shared:FindFirstChild(\"Name\"))")
-        assert server.contains("require(script.Parent.near)")
+        assert server.contains("require(ServerScriptService.server.near)")
         // A package comes through the runtime library.
         assert server.contains("TS.import(script, game:GetService(\"ReplicatedStorage\"), \"bloodmoon\", \"node_modules\", \"@rbxts\", \"made\")")
         assert !server.contains("IsLoaded")
-        assert luau_of("shared/shop")?.contains("require(script.Parent[\"my-list\"])") || luau_of("shared/shop")?.contains("require(ReplicatedStorage.shared[\"my-list\"])")
+        assert luau_of("shared/shop")?.contains("require(ReplicatedStorage.shared[\"my-list\"])")
 
         // A client script waits for the game once, before anything.
         let client = luau_of("client/main.client")?
@@ -55,13 +55,17 @@ test "a file of a game loads another of its own by a plain `require`" {
 test "in a game with code in `ReplicatedFirst`, each step waits where a client may be" {
     let shared = provide { std.sys.Host } { installed()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
-        lay_plain(PLAIN_GAME.replace("\"ReplicatedStorage\": {", "\"ReplicatedFirst\": { \"first\": { \"$$path\": \"out/first\" } }, \"ReplicatedStorage\": {"))?
+        lay_by_require(PLAIN_GAME.replace("\"ReplicatedStorage\": {", "\"ReplicatedFirst\": { \"first\": { \"$$path\": \"out/first\" } }, \"ReplicatedStorage\": {"))?
         write_at("$HOME/src/first/load.client.ts", "import { price } from \"../shared/shop\";\nprint(price);\n")?
+        write_at("$HOME/src/client/other.ts", "export const other = 5;\n")?
+        write_at("$HOME/src/client/own.ts", "export { other } from \"./other\";\n")?
         assert built(shared) == ""
         let first = luau_of("first/load.client")?
         assert first.contains("require(ReplicatedStorage:WaitForChild(\"shared\"):WaitForChild(\"shop\"))") && !first.contains("IsLoaded")
         assert luau_of("shared/shop")?.contains(":WaitForChild(\"my-list\"))")
         assert luau_of("server/main.server")?.contains("require(ReplicatedStorage.shared.shop)")
+        // Each player gets a copy of what is beside a client script, which code before the load cannot lead to.
+        assert luau_of("client/own")?.contains("require(script.Parent.other)")
         // It has waited for the game, so it need not wait at each step.
         let client = luau_of("client/main.client")?
         assert client.contains(PLAIN_AT_START) && client.contains("require(ReplicatedStorage.shared.shop)")
@@ -71,7 +75,7 @@ test "in a game with code in `ReplicatedFirst`, each step waits where a client m
 test "what a referenced package has is loaded by the runtime library, which hands itself to it" {
     let shared = provide { std.sys.Host } { installed()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
-        lay_plain(PLAIN_GAME.replace("\"shared\": { \"$$path\": \"out/shared\" }", "\"shared\": { \"$$path\": \"out/shared\" }, \"low\": { \"$$path\": \"low/out\" }"))?
+        lay_by_require(PLAIN_GAME.replace("\"shared\": { \"$$path\": \"out/shared\" }", "\"shared\": { \"$$path\": \"out/shared\" }, \"low\": { \"$$path\": \"low/out\" }"))?
         write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS }, \"references\": [{ \"path\": \"low\" }], \"include\": [\"src\"] }")?
         write_at("$HOME/low/package.json", "{ \"name\": \"@scope/low\" }")?
         write_at("$HOME/low/tsconfig.json", "{ \"compilerOptions\": { ${OPTIONS.replace("node_modules/@rbxts", "../node_modules/@rbxts")}, \"composite\": true, \"declaration\": true } }")?

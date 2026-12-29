@@ -21,7 +21,7 @@ return {
 	roll = roll,
 }
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
-local make = TS.import(script, game:GetService("ReplicatedStorage"), "TS", "a").make
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local make = require(ReplicatedStorage.TS.a).make
 print(make(1))
 return nil
