@@ -32,7 +32,7 @@ const exe = path.resolve(given ?? path.join(root, process.platform === "win32" ?
 if (!args.includes("--no-build") && !given) execFileSync("blood", ["build", "bloodmoon.main", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 
 /** The rules Bloodmoon has, as its code names them. */
-const known = fs.readdirSync(path.join(root, "packages/lint/src")).filter(f => f.endsWith(".blood"))
+const known = fs.readdirSync(path.join(root, "packages/lint/src"), { recursive: true }).filter(f => f.endsWith(".blood"))
 	.flatMap(f => [...fs.readFileSync(path.join(root, "packages/lint/src", f), "utf8").matchAll(/(?:About \{\s*name: |about_unused\()"([^"]+)"/g)].map(m => m[1]));
 const chosen = asked?.map(name => {
 	const rule = [name, `roblox-ts/${name}`, `@typescript-eslint/${name}`].find(n => known.includes(n));
