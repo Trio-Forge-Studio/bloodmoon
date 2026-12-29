@@ -85,8 +85,7 @@ export function forStock(config, said) {
  */
 export async function errorsOf(config, about = "") {
 	const dir = path.dirname(config);
-	// What is kept names the files with their folder, and says nothing of the same project in another one.
-	const hash = createHash("sha1").update(`${version}\0${path.resolve(dir)}\0${about}`);
+	const hash = createHash("sha1").update(`${version}\0${about}`);
 	for (const e of fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }) : []) {
 		const file = path.join(e.parentPath, e.name);
 		if (e.isFile() && !/node_modules[\\/](@rbxts[\\/](compiler-)?types|roblox-ts|rbxts-transform)/.test(file)) hash.update(`${path.relative(dir, file)}\0`).update(fs.readFileSync(file));
