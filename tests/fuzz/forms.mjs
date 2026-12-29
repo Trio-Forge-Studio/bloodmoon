@@ -125,9 +125,14 @@ const OWN = [
 	["a name in brackets is no place of a list", "listed_keys.ts", c => /\["\w+" \+ 1\]/.test(c.theirs)],
 	["the names that the compiler makes are apart from the program's", "temporary_names.ts", (c, x, y) => /\[with \w+ as _\w*\]$/.test(c.name) && x.code !== y.code && unnumbered(x.code) === unnumbered(y.code)],
 	["the clauses of a `switch` see what the others declare", "switch_scope.ts", c => /^(functions|classes): statement, in a case and used in another\b/.test(c.name)],
+	["the left side of `in` runs before the right one", "effects_in.ts", (c, x, y) => keptKey.test(y.code ?? "") && flat(inPlace(y.code)) === flat(x.code ?? "")],
 ];
 /** Without the numbers that keep names of the compiler apart: `_exp_1` is `_exp`, and `_2` is `_`. */
 const unnumbered = luau => luau?.replace(/\b(_[a-zA-Z]\w*?)_\d+\b/g, "$1").replace(/\b_\d+\b/g, "_");
+/** What calls something on the left of `in` and is kept for that: `local _key = f()`, then `q[_key] ~= nil`. */
+const keptKey = /^\s*local (_key\w*) = (.*\w\(.*)\n(?=.*\[\1\] ~= nil)/m;
+/** With that key where stock has it. */
+const inPlace = luau => luau.replace(new RegExp(`${keptKey.source}(.*\\[)\\1(?=\\] ~= nil)`, "m"), (_, name, value, before) => before + value);
 /** Without what the loops that copy fields ask before. */
 const untested = luau => luau.replace(/^(\s*)if .* then(?=\n\s*for _k)/gm, "$1if");
 for (const [, fixture] of OWN) if (!reasons().has(fixture)) throw new Error(`\`OWN\` names ${fixture}, which tests/fixtures/ours.txt does not list`);
