@@ -69,7 +69,6 @@ Without an error in the game:
 | `enum-member-name` | A member of an enum under its bare name, `B = f(A)`, is nothing where the value is worked out when the program runs | `miscompiled_enum_members`, `enums_more` |
 | `target-twice` | `(f().n)++`, with the target in parentheses and its value used, calls `f` twice. So do `++(f().n)` and `--` | `miscompiled_target_twice`, `effects_assign` |
 | `join-with-space` | `[2, 3].join()`, without a text, gives `"2, 3"` and not `"2,3"`. It stays until a version that may break code, since programs have built on it. Write `join(",")` | `arrays`, `mixed`, `collections_arrays` |
-| `function-read-above` | The value of a function that is read above its line, `const f = below`, `[below]`, `{ f: below }`, is nothing | `miscompiled_function_read_above` |
 | `fields-see-parameters` | The value of a field, `top = speed`, reads the parameter `speed` of the constructor in place of the `speed` outside the class. `constructor(readonly speed: number)` hides it too | `miscompiled_fields_see_parameters` |
 | `list-with-fields` | A list with a named field, `number[] & { tag?: number }`: `for … of` goes through that field too, and `forEach`, `map`, `filter` and their like stop with an error at it | `miscompiled_list_with_fields` |
 | `list-grows` | `forEach`, `map`, `filter`, `some`, `every`, `find` and their like go on to what their function puts at the end of the list | `miscompiled_list_grows` |
@@ -93,9 +92,9 @@ With an error in the game:
 | `spread-of-pairs` | What `pairs` gives, when it is not written straight into the `for` or the `[...]`: `const each = pairs(map)`, then `[...each]` or `for (… of each)`, and the same with `(pairs(map))` in parentheses and `on ? pairs(a) : pairs(b)` | `spread_pairs_left` |
 | `optional-join` | `list?.join()` where the list holds neither text nor numbers | `miscompiled_optional_join`, `fuzz_values` |
 | `declared-below` | What is used above its `declare function` | `miscompiled_declared_below` |
-| `called-above` | A function called above its line | `miscompiled_early`, `async_functions`, `exports_function`, `more`, `tuple_checks` |
 | `search-from` | `indexOf` and `includes` from a negative place, one beyond all numbers of a list such as `1e21`, or `NaN` | |
 | `nan-key` | `NaN` as a key: `map.set(0 / 0, 7)`, `set.add` | `miscompiled_nan_key` |
 | `made-list-size` | `size()` of an interface that is made from a list's type and declares it anew, `interface List extends Omit<number[], "push"> { size(): number }` | `miscompiled_size_of_made_list` |
+| `list-as-smaller-type` | A method of a list, a text, a map or a set, called behind a type that asks for only that method: `<T extends { size(): number }>(value: T) => value.size()`, or `const p: { push(value: number): number } = list`. Luau's tables have no such methods, and nothing there says that it is a list. Until it is repaired, ask for the list itself, `readonly number[]` | `miscompiled_list_as_smaller_type` |
 
 Rare, and later: `tagged-escapes`, `\65` and `\8` in a tagged template (`templates_tagged_escapes`).

@@ -130,6 +130,7 @@ const OWN = [
 	["a method that a static field or block calls through `super` gets the class", "static_super.ts", c => /^classes: .*; base: super (in a static block|static in a field)\b/.test(c.name)],
 	["the defaults and patterns of a generator run at the call", "generator_defaults.ts", (c, x, y) => x.code !== y.code && /\bgenerator; /.test(c.name) && /TS\.generator\(function\(\)\n\s*(if|local) /.test(x.code ?? "")],
 	["a `try` is a `pcall`, and what comes after it stands as it is", "try_leaves.ts", (c, x) => x.code !== undefined && x.code.includes("TS.try(")],
+	["a function is there from the start of its list", "functions_above.ts", c => /^functions: statement, (used before|exported (by a namespace )?and used before|default and used|in a function)[;,]/.test(c.name)],
 ];
 /** Without the numbers that keep names of the compiler apart: `_exp_1` is `_exp`, and `_2` is `_`. */
 const unnumbered = luau => luau?.replace(/\b(_[a-zA-Z]\w*?)_\d+\b/g, "$1").replace(/\b_\d+\b/g, "_");

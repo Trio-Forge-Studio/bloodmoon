@@ -21,23 +21,27 @@ local function given(v)
 	local _exp = v
 	use(_exp, fn())
 end
--- Nothing in a parameter is declared early, not even in a function its default makes.
+-- What a function in a default declares, and one that is used above its line.
 local function defaults(make)
 	if make == nil then
 		make = function()
+			local later
+			local function sum(x)
+				return x + later
+			end
 			use(function()
 				return later
 			end, function()
 				return sum(1)
 			end)
-			local later = 1
-			local function sum(x)
-				return x + later
-			end
+			later = 1
 			return sum
 		end
 	end
 	return make
+end
+local function summed()
+	return defaults()()(1)
 end
 local outside = function()
 	local later
@@ -63,6 +67,7 @@ return {
 	returnedAfter = returnedAfter,
 	given = given,
 	defaults = defaults,
+	summed = summed,
 	byKey = byKey,
 	outside = outside,
 }

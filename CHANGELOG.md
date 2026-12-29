@@ -6,6 +6,8 @@
 
 ### New
 
+- A build warns if a package needs another scope in the game and your Rojo project leaves it out, such as `@rbxts-js` for `@rbxts/react`. Until now, the build
+  said nothing and the game waited in Roblox forever. The warning gives the line to add.
 - `bloodmoon/no-server-only` also reports a data store or a memory store that a script of the player opens, as `DataStoreService.GetDataStore("Saves")`
   does. Roblox only lets the server use them.
 
@@ -88,6 +90,8 @@
   whole one there. The value can be another by then: see `not-its-type` in `docs/differences.md`.
 - `const known = level !== undefined` no longer tells what `level` is where it is a `var`, or declared in a `.d.ts` file without an import or export:
   TypeScript refuses `known ? level + 1 : 0` there, and so does Bloodmoon.
+- **"Excessive complexity comparing types" (TS2859) no longer comes too early.** Comparisons of another kind counted towards the limit too, which
+  TypeScript counts apart. Where the error does come, it is told once at each place, not once for each pair of types.
 
 #### Builds, `--watch` and the command line
 
@@ -107,6 +111,7 @@
 
 ### Faster
 
+- A full build does about 1 % less work in our five test games. What it writes is the same.
 - A test against any class of Roblox, such as `x.IsA(name as keyof Instances)`, takes far less time to check. After it, each of the
   hundreds of classes was compared with most of the others.
 - **A name that does not exist in `IsA` of an `EnumItem` is an error at once everywhere**, in a callback too: `items.filter((x) => x.IsA("Nope"))` over a
