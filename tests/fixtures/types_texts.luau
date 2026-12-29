@@ -46,7 +46,7 @@ local function sliced(text, places)
 end
 local function searched(text, parts, places)
 	for _, of in parts do
-		print(of, string.find(text, of, 1, true) ~= nil, (string.find(text, of, 1, true) or 0) - 1, TS.textLastIndexOf(text, of), TS.startsWith(text, of), TS.endsWith(text, of))
+		print(of, string.find(text, of, 1, true) ~= nil, (string.find(text, of, 1, true) or 0) - 1, TS.textLastIndexOf(text, of), string.sub(text, 1, #of) == of, TS.endsWith(text, of))
 		for _1, i in places do
 			print(of, i, string.find(text, of, math.clamp(i, 0, #text) + 1, true) ~= nil, (string.find(text, of, math.clamp(i, 0, #text) + 1, true) or 0) - 1, TS.textLastIndexOf(text, of, i), TS.startsWith(text, of, i), TS.endsWith(text, of, i))
 		end
