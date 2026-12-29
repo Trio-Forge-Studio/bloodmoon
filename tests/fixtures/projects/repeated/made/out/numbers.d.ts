@@ -23,7 +23,7 @@ export type N4 = {
     b: 0x10;
     c: 'é';
 };
-export declare let n5: 'x\x41' | 0x10;
+export declare const n5: 'x\x41' | 0x10;
 export declare class N6 {
     a: 'x\x41' | 0x10;
     m(): {

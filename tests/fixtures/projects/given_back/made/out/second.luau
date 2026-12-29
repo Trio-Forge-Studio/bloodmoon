@@ -2,7 +2,8 @@
 local TS = _G[script]
 local exports = {}
 local fixed = 4
-exports.counted = 1
+local count = 1
+local steps = 0
 exports.named = "a"
 local Kept
 do
@@ -19,13 +20,12 @@ do
 	function Kept:constructor()
 	end
 	function Kept:step()
-		local _exp = exports
-		_exp.counted += 1
-		return exports.counted
+		steps += 1
+		return steps
 	end
 end
 local function reset()
-	exports.counted = 0
+	steps = 0
 	local _exp = exports
 	_exp.named ..= "b"
 	return { fixed, exports.named }
