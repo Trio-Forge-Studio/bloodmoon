@@ -163,16 +163,23 @@ priv fn add_assigned(a: syntax.Ast, id: u32, mut out: Map<str, bool>) {
     for k in a.children(id) { add_assigned(a, k, mut out) }
 }
 
-/// What the methods with one of `bodies`, places of the file at `i` in order, say there of the type parameters around them.
+/// What the methods with one of `bodies`, places of the file at `i` in order, say there of the type parameters around them, and which
+/// bodies ask for `this`.
 /// TypeScript puts two types of one method in order by those its whole declaration names: see `check.Checker.params_around`.
 priv fn types_in(a: syntax.Ast, i: u64, bodies: Vec<(u32, u32)>) -> Vec<str> {
     let said: Map<u64, Set<str>> = Map.new()
     // The bodies that declare types of their own, which can have the name of one around them.
     let own: Set<u64> = Set.new()
+    // Those that ask for `this`: a method that does not may be given where a function is wanted. See `check.Checker.meets_unlike`.
+    let asking: Set<u64> = Set.new()
     for id in a.files[i].first..=a.files[i].root {
         let name = match a.nodes[id].data {
             .TName { name, .. } => name.clone()
             .TThis => "this"
+            .This | .Super => {
+                if place_among(bodies, a.nodes[id].start) is .Some(at) { let _ = asking.insert(at) }
+                continue
+            }
             .TTypeof { .. } => "typeof"
             .Alias { .. } | .Interface { .. } | .Class { .. } | .Enum { .. } | .TypeParam { .. } => ""
             _ => { continue }
@@ -191,6 +198,7 @@ priv fn types_in(a: syntax.Ast, i: u64, bodies: Vec<(u32, u32)>) -> Vec<str> {
     }
     let out: Vec<str> = []
     for at in 0..bodies.len() {
+        if asking.contains(at) { out.push("$at asks") }
         let .Some(names) = said.lookup(at) else { continue }
         let all = [name.clone() for name in names.items_view()]
         all.sort()

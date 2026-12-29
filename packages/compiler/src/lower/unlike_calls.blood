@@ -1,0 +1,74 @@
+namespace lower
+
+// Refusing a method that is given where the type has a function, and the other way round, by way of a variable or of an instance of a
+// class. `check/relate/unlike_calls.blood` says what counts as one. What is written in place is refused in `methods.blood`.
+
+/// Reports every such value in the file `at`. It costs nothing in a program where no comparison met one.
+pub fn Lower.refuse_unlike(mut l: Lower, a: syntax.Ast, at: u64) {
+    if !l.c.unlike.is_met { return }
+    let here = [expr for expr in l.c.unlike.placed.keys_view() if a.file_of(expr) == at]
+    here.sort()
+    for expr in here {
+        if l.c.unlike.placed.lookup(expr) is .Some(held) { let _ = l.refuse_given(a, expr, held.given, held.wanted) }
+    }
+    let calls = [id for id in l.c.unlike.calls.items_view() if a.file_of(id) == at]
+    calls.sort()
+    for id in calls { l.refuse_args(a, id) }
+}
+
+/// The same for what the call `id` gives.
+priv fn Lower.refuse_args(mut l: Lower, a: syntax.Ast, id: u32) {
+    let args = match a.nodes[id].data {
+        .Call { args, .. } | .New { args, .. } => args.clone()
+        _ => { return }
+    }
+    let .Some(sig) = l.c.node_sig.lookup(id) else { return }
+    let node = l.c.t.sigs[sig].node
+    // What a package does with it is not to be seen. The lists and maps of roblox-ts give it back as they got it.
+    if check.is_declared_only(a, node) && !a.files[a.file_of(node)].path.contains("/compiler-types/") { return }
+    for i in 0..args.len() {
+        if a.nodes[args[i]].data is .Spread(_) { return }
+        let given = l.c.node_ty[args[i]]
+        if l.c.param_at(a, sig, i) is .Some(wanted) && l.refuse_given(a, args[i], given, wanted) { continue }
+        // `T extends { Destroy: () => void }` is the type of the argument by now, and the function goes by what it extends.
+        let .Some(made) = l.c.node_generic.lookup(id) else { continue }
+        let .Some(open) = l.c.param_at(a, made.sig, i) else { continue }
+        if l.c.t.kinds[open] is .Param { .. } && l.c.bound(a, open) is .Some(limit) { let _ = l.refuse_given(a, args[i], given, l.widest(a, limit)) }
+    }
+}
+
+priv fn Lower.refuse_given(mut l: Lower, a: syntax.Ast, expr: u32, given: u32, wanted: u32) -> bool {
+    let .Some(found) = l.c.unlike_in(a, given, wanted) else { return false }
+    // An object that is written there is held against the type by its entries.
+    if l.c.node_want.contains(found.have) { return false }
+    let .Some(func) = check.shown_function(a, found.have) else { return false }
+    let .Func { params, .. } = a.nodes[func].data else { return false }
+    let .Some(name) = l.c.key_name(a, a.children(found.have)[0]) else { return false }
+    let names: Vec<str> = []
+    for p in params {
+        if a.nodes[p].data is .Param { name: held, .. } && !check.is_this_param(a, p) { names.push(if a.nodes[held].data is .Ident(text) { text.clone() } else { "value" }) }
+    }
+    let listed = std.text.join(names, ", ")
+    let at = a.skip_down(expr)
+    let value = if a.nodes[at].data is .Ident(_) | .This { a.text(at) } else { "value" }
+    let sig = l.c.shown_sig(a, l.c.signature(a, func), false)
+    l.report(expr, if check.is_method_node(a, found.have) {
+        "Bloodmoon does not support a method where the type has a function: `$name` would be called without its object. Write `{ $name: ($listed) => $value.$name($listed) }`, or a method in the type, `$name$sig`"
+    } else {
+        "Bloodmoon does not support a function where the type has a method: `$name` would get its object as the first argument. Write it as a method, `$name($listed) { … }`, or a function in the type, `$name: ${arrowed(sig)}`"
+    })
+    true
+}
+
+/// `(x: number): string` as the type of a function, `(x: number) => string`.
+priv fn arrowed(sig: str) -> str {
+    let depth: i64 = 0
+    let bytes = std.bytes.of_str(sig)
+    for at in 0..bytes.len() {
+        if bytes[at] == 40 { depth += 1 }
+        if bytes[at] != 41 { continue }
+        depth -= 1
+        if depth == 0 && sig[at + 1..].starts_with(": ") { return "${sig[0..at + 1]} =>${sig[at + 2..]}" }
+    }
+    sig.clone()
+}

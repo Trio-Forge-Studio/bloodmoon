@@ -184,6 +184,25 @@ priv fn Checker.related_in(mut c: Checker, a: syntax.Ast, move walk: Walk, from:
     out != NO
 }
 
+/// Whether `from`, which fits `to`, does so too when a method may not stand for a function: see `unlike_calls.blood`. What that finds
+/// is not what other comparisons may remember.
+pub fn Checker.fits_strictly(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    let done = std.mem.replace(mut c.r.done, Map.new())
+    let doubts = std.mem.replace(mut c.r.doubts, Map.new())
+    let cut = std.mem.replace(mut c.r.cut, Set.new())
+    let walk = c.r.begin(.Assign)
+    let outer = std.mem.replace(mut c.r.now, move walk)
+    c.unlike.is_strict = true
+    let out = c.relate(a, .Assign, from, to, BOTH_SIDES, 0)
+    c.unlike.is_strict = false
+    let over = c.r.now.over
+    c.r.now = move outer
+    c.r.done = move done
+    c.r.doubts = move doubts
+    c.r.cut = move cut
+    out != NO || over
+}
+
 /// Whether comparing the two was given up.
 pub fn Checker.is_endless(c: Checker, rel: Rel, from: u32, to: u32) -> bool { c.r.endless.len() > 0 && c.r.endless.contains((rel_number(rel), from, to)) }
 
@@ -458,6 +477,7 @@ pub fn Checker.relate_members(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y
         if c.t.is_union(y) && (c.t.is_crossed_from(x, y) || c.t.is_joined_from(y, x)) { return YES }
         let sources = items.clone()
         if rel == Rel.Compare { return c.some_from(a, rel, sources, y, state) }
+        if c.some_alike(a, rel, sources, y, state) is .Some(out) { return out }
         return c.each_from(a, rel, sources, y, state)
     }
     if c.t.is_union(y) {
