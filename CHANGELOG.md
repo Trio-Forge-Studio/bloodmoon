@@ -8,6 +8,12 @@
 
 ### Changed
 
+- **`bloodmoon test` runs a test file on the side it belongs to**: as the server in `ServerScriptService` and `ServerStorage`, as a player in
+  `StarterPlayer`, `StarterGui` and `ReplicatedFirst`. All ran as both at once. A passing test of the player's code can fail now, for example when that
+  code uses a data store or reads `ServerStorage`. That is right: it passed here and failed in the game. A test of a player also has
+  `Players.LocalPlayer` now. Remotes still work in both directions, and tests in `ReplicatedStorage` run as before. To choose the side yourself, write
+  `// @test-side client`, `server` or `both` in the first line. [What each side has](https://bloodmoon-rbx.dev/docs/integrations/tests/#server-or-player).
+
 ### Fixed
 
 #### Loops and `switch`
