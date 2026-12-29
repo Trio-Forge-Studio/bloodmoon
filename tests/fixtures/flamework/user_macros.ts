@@ -25,14 +25,14 @@ class After extends Asking {
 		super("after");
 	}
 }
+/** @metadata macro */
+function Named<T>(id?: Modding.Generic<T, "id">) {
+	return (target: object) => print(target, id);
+}
 /** A class with a macro for a decorator is one itself. */
 @Named<string>()
 class Listed {
 	constructor(public id?: Modding.Generic<Base, "id">) {}
-}
-/** @metadata macro */
-function Named<T>(id?: Modding.Generic<T, "id">) {
-	return (target: object) => print(target, id);
 }
 
 class Tools {

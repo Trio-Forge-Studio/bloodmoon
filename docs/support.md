@@ -107,7 +107,7 @@ What a pattern takes from a variable has the type its property is known to have 
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
 
-Types follow control flow through TypeScript's own flow graph (`packages/compiler/src/check/graph.blood`, `packages/compiler/src/check/flow.blood`):
+Types follow control flow through TypeScript's own flow graph (`packages/compiler/src/check/flow/graph.blood`, `packages/compiler/src/check/flow/flow.blood`):
 loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
 optional chains, conditions kept in a `const` (of an imported name they say nothing, as in TypeScript),
 type predicates, also those a function is without saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
@@ -169,6 +169,10 @@ Straight from `bloodmoon`: `is<T>(value)`, and the types `u8`, `u16`, `u32`, `i8
 - `bloodmoon/maths`: `roundTo`, `moveTowards` and `damp`, whole. The last two can only be called, as the compiler takes another function for
   another type, and a value of type `any` is an error there.
 - `bloodmoon/maths/spline/catmull-rom`, `…/bezier` and `…/rounded`, and the curves they give, whole.
+
+On `main`, and held back from every release until a real save has been through a DataStore ([library.md](library.md) says how):
+
+- `toBuffer<T>(value)`, `fromBuffer<T>(data)` and `isBufferOf<T>(data)` of `bloodmoon`.
 
 ## Known differences
 
@@ -347,6 +351,10 @@ bloodmoon --cores 1            # use one core: less memory, but longer for a lar
 bloodmoon --traces             # also write what leads errors in the game back to TypeScript
 bloodmoon --version            # its own version, and that of the roblox-ts it matches
 ```
+
+A build warns when a package that the code imports, or one that it needs itself, asks for another scope in its Luau, and no `$path` of the Rojo
+project covers that scope: `@rbxts/react` without `@rbxts-js`. In Roblox it would wait for that folder forever. Nothing is said of a project that is built as a package:
+who uses it has the Rojo project.
 
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,

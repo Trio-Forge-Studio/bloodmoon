@@ -1,5 +1,5 @@
 // Random numbers that come again with their seed, for the scripts that edit programs at random:
-// `rebuild.mjs`, `edits.mjs`, `cores.mjs` and `broken.mjs`.
+// `rebuild.mjs`, `edits.mjs`, `cores.mjs` and `broken.mjs`, and for `dealt.mjs`.
 
 /** `below(n)` is the next number below `n`, `pick(list)` one of a list, and `restart(seed)` begins anew. */
 export function random(seed) {

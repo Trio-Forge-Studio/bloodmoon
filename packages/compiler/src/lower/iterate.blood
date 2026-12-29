@@ -53,6 +53,8 @@ pub fn Lower.all_come_from(l: Lower, ty: u32, source: Source) -> bool {
 /// Reports a value that roblox-ts cannot iterate, and answers `Unknown` for it.
 pub fn Lower.source_of(mut l: Lower, a: syntax.Ast, node: u32) -> Source {
     let ty = l.bound(l.type_of(a, node))
+    // What the rows of a `LuaTuple` are decides whether it is one of those.
+    l.c.read_given_rows(a, ty)
     if l.known_source(ty) is .Some(source) {
         if source != Source.Iterable { return source }
         l.refuse(node, rbxts.NO_ITERABLE_ITERATION)
@@ -160,6 +162,8 @@ priv fn Lower.tuple_ids(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<lu
     let given = l.c.ret_of(a, sigs[0])
     let .Some(held) = l.c.t.row_of(given) else { return .None }
     let .Tuple { items, form } = l.c.t.kinds[held] else { return .None }
+    // Luau has room for 200 variables in a function.
+    if items.len() > 100 { return .None }
     let ids: Vec<luau.Expr> = []
     for i in 0..items.len() {
         if l.c.t.elem(form, i) is .Rest | .Variadic { return .None }
@@ -167,6 +171,33 @@ priv fn Lower.tuple_ids(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<lu
         ids.push(l.temp(if luau.is_name(label) { label } else { "element" }))
     }
     .Some(move ids)
+}
+
+/// The same for what a call gives, when it can be called in one way only. A `for` hands on all that `pairs` gives,
+/// which its `next` needs. Any other function is better called by us: a `for` gives it arguments.
+priv fn Lower.ids_of_call(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<luau.Expr>> {
+    if !is_bare_call(a, expr) { return .None }
+    if l.c.calls_of(a, l.bound(l.type_of(a, expr))).len() != 1 { return .None }
+    l.tuple_ids(a, expr)
+}
+
+/// The same for a loop that puts them into one table: into a variable of its own, or into one of before.
+priv fn Lower.whole_ids(mut l: Lower, a: syntax.Ast, init: u32, expr: u32) -> Option<Vec<luau.Expr>> {
+    if a.nodes[init].data is .Var { .. } { l.tuple_ids(a, expr) } else { l.ids_of_call(a, expr) }
+}
+
+/// Whether `expr` is a call, also behind a cast. Parentheses stay in Luau, and keep only the first of its values.
+priv fn is_bare_call(a: syntax.Ast, expr: u32) -> bool {
+    let at = expr
+    loop {
+        match a.nodes[at].data {
+            .Call { .. } => { return true }
+            .NonNull(inner) => { at = inner }
+            .As { expr: inner, .. } => { at = inner }
+            .Satisfies { expr: inner, .. } => { at = inner }
+            _ => { return false }
+        }
+    }
 }
 
 /// Goes over a function that gives several values at a time, until the first of them is `nil`.
@@ -227,7 +258,7 @@ pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: 
         .Tuples => {
             if l.inline_head(a, mut first, init) is .Some(ids) {
                 names = ids.clone()
-            } else if a.nodes[init].data is .Var { .. } && l.tuple_ids(a, expr) is .Some(ids) {
+            } else if l.whole_ids(a, init, expr) is .Some(ids) {
                 names = ids.clone()
                 l.loop_value(a, mut first, init, .Array(names.clone()))
             } else {
@@ -339,9 +370,14 @@ pub fn Lower.turns(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u
             Turns { item: .Array(names.clone()), names: move names, of: .Some(move from) }
         }
         .Tuples => {
-            let next = l.keep(mut out, move from, "iterFunc")
-            let whole = l.temp("results")
-            Turns { item: whole.clone(), first: gather(next, whole) }
+            // Only a `for` hands on what else `pairs` gives, which its `next` needs.
+            if l.ids_of_call(a, node) is .Some(found) {
+                Turns { item: .Array(found.clone()), names: found.clone(), of: .Some(move from) }
+            } else {
+                let next = l.keep(mut out, move from, "iterFunc")
+                let whole = l.temp("results")
+                Turns { item: whole.clone(), first: gather(next, whole) }
+            }
         }
         .Func => {
             let item = l.temp("result")
@@ -367,8 +403,8 @@ pub fn Lower.turns(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u
     }
 }
 
-/// The loop that adds what `from`, of the kind `source`, gives to the end of `list`.
-pub fn Lower.spread_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u32, source: Source, move from: luau.Expr, list: luau.Expr, length: luau.Expr) -> Option<luau.Stmt> {
+/// The loop that adds what `from`, the value of `node` and of the kind `source`, gives to the end of `list`.
+pub fn Lower.spread_loop(mut l: Lower, a: syntax.Ast, node: u32, mut out: Vec<luau.Stmt>, source: Source, move from: luau.Expr, list: luau.Expr, length: luau.Expr) -> Option<luau.Stmt> {
     if source is .Array | .Iterable | .Unknown { return .None }
     let turns = l.turns(a, mut out, node, source, move from)
     let item = luau.take(mut turns.item)
@@ -414,7 +450,7 @@ pub fn Lower.array(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
             l.add_array(mut out, move from, target, length, since, i + 1 < items.len())
             continue
         }
-        let copies = l.spread_loop(a, mut out, expr, source, move from, target, length)
+        let copies = l.spread_loop(a, expr, mut out, source, move from, target, length)
         if since > 0 { out.push(set(length, "+=", luau.number(since))) }
         since = 0
         if copies is .Some(code) { out.push(code.clone()) }
@@ -431,6 +467,6 @@ pub fn Lower.spread_arg(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, no
     if source == Source.Array || source == Source.Unknown { return luau.call(luau.name("unpack"), [move from]) }
     let list = l.keep(mut out, .Array([]), "array")
     let length = l.keep(mut out, luau.number(0), "length")
-    if l.spread_loop(a, mut out, node, source, move from, list, length) is .Some(code) { out.push(code.clone()) }
+    if l.spread_loop(a, node, mut out, source, move from, list, length) is .Some(code) { out.push(code.clone()) }
     luau.call(luau.name("unpack"), [move list])
 }

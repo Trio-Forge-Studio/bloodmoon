@@ -118,7 +118,7 @@ show("once", () => twice(false));
 show("nested", () => {
 	try {
 		try {
-			fails();
+			if (num() > 0) fails();
 		} catch {
 			return () => 12;
 		}

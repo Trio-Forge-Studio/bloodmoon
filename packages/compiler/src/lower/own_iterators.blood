@@ -265,22 +265,19 @@ priv fn Lower.closing_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
     turn.push(set(inside, "=", .True))
     let value = l.step_value(a, mut turn, init, move result)
     l.loop_value(a, mut turn, init, move value)
-    l.closing.insert(loop_)
-    l.tries.push(TryUses {})
-    turn.append_move(l.nested(a, body))
-    let top = l.tries.len() - 1
-    let returns = l.tries[top].returns
-    l.tries.truncate(top)
-    l.closing.remove(loop_)
     let breaks = jumps(a, body, true)
+    l.open_loop(a, loop_, body, breaks)
+    turn.append_move(l.nested(a, body))
+    let known = l.close_loop(loop_)
+    let returns = known.returns
     let whole: Vec<luau.Stmt> = [.While { cond: .True, body: move turn }]
     if breaks { whole.push(.Return([.True])) }
 
     let success = l.temp("success")
     let exit = l.temp(if breaks || returns { "exit" } else { "problem" })
-    let given = l.temp("returns")
+    let given = l.temp("value")
     let names: Vec<luau.Expr> = [success.clone(), exit.clone()]
-    if returns { names.push(given.clone()) }
+    if known.gives { names.push(given.clone()) }
     let run: luau.Expr = .Func { params: [], varargs: false, body: move whole }
     if sure {
         out.push(.Local { names: move names, values: [luau.call(luau.name("pcall"), [move run])] })
@@ -290,9 +287,9 @@ priv fn Lower.closing_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
         out.push(.Local { names: names.clone(), values: [] })
         let plain: Vec<luau.Stmt> = [set(success, "=", .True)]
         let bare = luau.call(goes.clone(), [])
-        if returns {
+        if known.gives {
             plain.push(.AssignAll { targets: [exit.clone(), given.clone()], values: [move bare] })
-        } else if breaks {
+        } else if returns || breaks {
             plain.push(set(exit, "=", move bare))
         } else {
             plain.push(.Call(move bare))
@@ -318,8 +315,9 @@ priv fn Lower.closing_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
         left.push(when(luau.binary(held.clone(), "~=", .Nil), [.Call(luau.call(move held, move args))]))
     }
     if returns {
-        let back = l.pass_return(a, loop_, exit, given)
-        left.push(if breaks { when(move given, [move back]) } else { move back })
+        let back = l.pass_return(a, loop_, known, given)
+        // With a `break` beside it, what the function returned says which of the two it was.
+        left.push(if breaks { when(luau.binary(exit.clone(), "==", luau.string("return")), [move back]) } else { move back })
     }
     out.push(when(move exit, move left))
 }

@@ -162,15 +162,10 @@ return function()
 		local _result = iterators[_length]
 		iterators[_length] = nil
 		-- ▲ Array.pop ▲
-		local _iterFunc = _result
-		while true do
-			local _v = { _iterFunc() }
-			if _v[1] == nil then
-				break
-			end
+		for _element, _element_1 in _result do
 			local _original = index
 			index += 1
-			rows[_original + 1] = _v
+			rows[_original + 1] = { _element, _element_1 }
 		end
 		expect(#iterators).to.equal(0)
 		expect(index).to.equal(2)
@@ -415,7 +410,7 @@ return function()
 		local failures = { failure }
 		local remaining = {}
 		local function read(enabled)
-			local _exitType, _returns = TS.try(function()
+			local _success, _left, _value = pcall(function()
 				if enabled then
 					-- ▼ Array.pop ▼
 					local _length = #values
@@ -427,7 +422,7 @@ return function()
 					local _result_1 = values[_length_1]
 					values[_length_1] = nil
 					-- ▲ Array.pop ▲
-					return TS.TRY_RETURN, table.pack(_result, _result_1)
+					return true, table.pack(_result, _result_1)
 				end
 				-- ▼ Array.pop ▼
 				local _length = #failures
@@ -435,19 +430,23 @@ return function()
 				failures[_length] = nil
 				-- ▲ Array.pop ▲
 				error(_result)
-			end, function(error)
-				expect(error).to.equal(failure)
-				-- ▼ Array.pop ▼
-				local _length = #values
-				local _result = values[_length]
-				values[_length] = nil
-				-- ▲ Array.pop ▲
-				return TS.TRY_RETURN, table.pack(0, _result)
-			end, function()
-				table.insert(remaining, #values)
 			end)
-			if _exitType then
-				return unpack(_returns, 1, _returns.n)
+			if not _success then
+				_success, _left, _value = pcall(function(error)
+					expect(error).to.equal(failure)
+					-- ▼ Array.pop ▼
+					local _length = #values
+					local _result = values[_length]
+					values[_length] = nil
+					-- ▲ Array.pop ▲
+					return true, table.pack(0, _result)
+				end, _left)
+			end
+			table.insert(remaining, #values)
+			if not _success then
+				error(_left, 0)
+			elseif _left then
+				return unpack(_value, 1, _value.n)
 			end
 		end
 		local first = { read(true) }

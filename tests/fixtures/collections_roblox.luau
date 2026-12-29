@@ -26,14 +26,9 @@ for _, child in game:GetService("Workspace"):GetChildren() do
 end
 local _array = {}
 local _length = #_array
-local _iterFunc = pairs(map)
-while true do
-	local _results = { _iterFunc() }
-	if _results[1] == nil then
-		break
-	end
+for _element, _element_1 in pairs(map) do
 	_length += 1
-	_array[_length] = _results
+	_array[_length] = { _element, _element_1 }
 end
 local _array_1 = {}
 local _length_1 = #_array_1

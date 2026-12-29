@@ -1,0 +1,78 @@
+namespace check
+
+/// Whether every member of `ty` is a `LuaTuple`: several values rather than a table.
+pub fn Checker.is_lua_tuple(c: Checker, ty: u32) -> bool {
+    let parts = c.t.parts(ty)
+    for part in parts {
+        if c.t.row_of(part) is .None { return false }
+    }
+    parts.len() > 0
+}
+
+/// Whether some member of `ty` is a `LuaTuple`.
+pub fn Checker.has_lua_tuple(c: Checker, ty: u32) -> bool {
+    for part in c.t.parts(ty) {
+        if c.t.row_of(part) is .Some(_) { return true }
+    }
+    false
+}
+
+/// Reads what the interfaces and classes in `ty` are built on, which `is_lua_tuple` and `has_lua_tuple` go by. `complete` has done so
+/// for what expressions have. What only a declaration names is read by nobody when that is one of a package, or in a file that
+/// another checker has.
+pub fn Checker.read_rows(mut c: Checker, a: syntax.Ast, ty: u32) {
+    if c.t.kinds[ty] is .Ref { .. } {
+        c.know_bases(a, ty)
+        return
+    }
+    // Nothing else can stand for an interface.
+    if !(c.t.kinds[ty] is .Union(_) | .Inter(_) | .Param { .. } | .Access { .. } | .Cond { .. }) { return }
+    let whole = c.base_bound(a, ty) ?? ty
+    for part in c.t.parts(whole) {
+        if c.t.kinds[part] is .Inter(items) {
+            for i in items.clone() { c.know_bases(a, i) }
+        } else {
+            c.know_bases(a, part)
+        }
+    }
+}
+
+/// The same for what going over `ty` gives.
+pub fn Checker.read_given_rows(mut c: Checker, a: syntax.Ast, ty: u32) {
+    let seen: Set<u32> = Set.new()
+    for part in c.t.parts(ty) { c.read_given(a, part, mut seen) }
+}
+
+priv fn Checker.read_given(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: Set<u32>) {
+    match c.t.kinds[ty].clone() {
+        .Inter(items) => for i in items { c.read_given(a, i, mut seen) }
+        .Ref { args, .. } if args.len() > 0 => if c.is_lib_type(ty, ["IterableFunction"]) { c.read_rows(a, args[0]) }
+        .Ref { sym, .. } => if seen.insert(ty) {
+            c.know_bases(a, ty)
+            for base in c.bases.lookup(sym) ?? [] { c.read_given(a, base, mut seen) }
+        }
+        _ => {}
+    }
+}
+
+/// The `T` of `LuaTuple<T>`, or of the one that an interface extends, alone or with more to it.
+pub fn Types.row_of(t: Types, ty: u32) -> Option<u32> {
+    if t.kinds[ty] is .Ref { sym, .. } { return t.rows.lookup(sym) }
+    if t.branded(ty) is .Some(row) { return .Some(row) }
+    let .Inter(items) = t.kinds[ty] else { return .None }
+    for i in items {
+        if t.kinds[i] is .Ref { sym, .. } && t.rows.lookup(sym) is .Some(row) { return .Some(row) }
+    }
+    .None
+}
+
+/// The `T` of `LuaTuple<T>`.
+pub fn Types.branded(t: Types, ty: u32) -> Option<u32> {
+    let .Inter(items) = t.kinds[ty] else { return .None }
+    let marked = false
+    let rest: Option<u32> = .None
+    for i in items {
+        if t.brands.contains(i) || t.kinds[i] is .Object(shape) && t.shapes[shape].props.len() == 1 && t.shapes[shape].props[0].name == "_nominal_LuaTuple" { marked = true } else { rest = .Some(i) }
+    }
+    if marked { rest } else { .None }
+}

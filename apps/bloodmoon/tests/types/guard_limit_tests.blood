@@ -26,3 +26,32 @@ test "a class that does not exist asks no more than each class once" {
 test "a function with an enum that does not exist asks nothing of its items" {
     assert provide { std.sys.Host } { pairs_for("export function f(x: EnumItem) { return x.IsA(\"Nope\"); }\n")? } < 10000
 }
+
+/// What is wrong with `text`, each with its code and the beginning of what is said, found within the time one of them may take.
+priv fn errors_in_time(text: str) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { NotInstalled, syntax.Syntax } {
+    let a = syntax.parse_file(installed()?, "a.ts", text)?
+    let began = std.sys.Clock.now()
+    let c = check.check(a)
+    assert std.sys.Clock.now() - began < LONGEST
+    ["${d.code} ${d.text}" for d in c.diags]
+}
+
+// Here the function is asked whether it is a guard: what all enums share is held against itself. The errors begin as in TypeScript 7.1.2.
+test "an enum that does not exist is an error at once where the function is asked for its guard" {
+    let argument = "2345 Argument of type '\"Nope\"' is not assignable to parameter of type '\"AccessModifierType\" | \"AccessoryType\" | "
+    let shown = provide { std.sys.Host } { errors_in_time("function f(x: EnumItem) { return x.IsA(\"Nope\"); }\nexport const one: 0 = f;\n")? }
+    assert shown.len() == 2
+    assert shown[0].starts_with(argument)
+    assert shown[1].starts_with("2322 Type '(x: EnumItem) => x is EnumItem & (((this: Enum, name: string) => AccessModifierType | undefined) | ((this: Enum, value: number) => AccessModifierType | undefined) | ... 1333 more ... | ")
+    let kept = provide { std.sys.Host } { errors_in_time("export const left = (list: EnumItem[]) => list.filter((x) => x.IsA(\"Nope\"));\n")? }
+    assert kept.len() == 1
+    assert kept[0].starts_with(argument)
+}
+
+// As the build of the packages takes it, where its functions called `f` are one with many signatures.
+test "the cases of guards nobody wrote end as one program too" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("tests/fixtures/refused/guards_asked.ts")? }
+    assert text.contains("export function h(x: EnumItem)")
+    let said = provide { std.sys.Host } { errors_in_time(text.replace("export function h(x: EnumItem)", "export function f(x: EnumItem)").replace("one: 0 = h;", "one: 0 = f;"))? }
+    assert said.len() > 0
+}
