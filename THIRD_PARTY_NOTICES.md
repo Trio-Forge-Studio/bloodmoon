@@ -44,6 +44,7 @@ project's license and copyright notice follows in full.
 | [Blood](https://github.com/anomalyco/blood) | 0.0.22 | MIT | Its standard library and its packages `watch`, `walk`, `lz4`, `msgpack`, `regex`, `toml` and `yaml`, compiled into every Bloodmoon program |
 | [Żmij](https://github.com/vitaut/zmij) | as in Blood | MIT | How Blood's standard library writes numbers |
 | [Dragonbox](https://github.com/jk-jeon/dragonbox) | as in Blood | Apache 2.0 with LLVM Exceptions | Parts of the same |
+| [Roblox Creator Documentation](https://github.com/Roblox/creator-docs) | in the first lines of each file | CC BY 4.0 | `packages/types/roblox/`: Roblox's engine reference, turned into TypeScript, with its descriptions cut short and its types made more exact. (c) Roblox Corporation, which has no part in Bloodmoon and does not endorse it. License: https://creativecommons.org/licenses/by/4.0/ |
 | [Luau](https://github.com/luau-lang/luau) | 0.751 | MIT, twice | `apps/bloodmoon-luau/luau`, unchanged: the program that runs the specs of `bloodmoon test`. Its table of characters that look alike comes from Unicode, under the Unicode License below |
 | [Unicode Character Database](https://www.unicode.org/ucd/) | 15.1.0 | Unicode License V3 | Which characters can stand in a name: `packages/syntax/src/unicode.blood`, made from `DerivedCoreProperties.txt`, and which take how many columns: `packages/format/src/characters.blood`, made by way of the packages `emoji-regex`, `get-east-asian-width`, `narrow-emojis` and `is-es5-identifier-name` |
 
