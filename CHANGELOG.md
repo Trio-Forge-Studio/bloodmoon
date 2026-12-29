@@ -17,6 +17,8 @@
     Luau `n` is then the object. Neither TypeScript nor the build tells you.
 - `bloodmoon/no-miscompiled` also reports `list[0]` where `list` is an `ArrayLike`, and `list[i]` in a loop that begins at 0: in Luau the first element is
   `list[1]`. A `ReadonlyArray` is right. It is quiet about `list[1]` and `list[i + 1]`, where you may count from 1 already.
+- **`bloodmoon test` runs the test classes of `@rbxts/lunit`**, of version 3 and 4. You need no runner: a file exports its class with `export =`.
+  `@Retry` and `@Repeat` do not work yet. [How to write one](https://bloodmoon-rbx.dev/docs/integrations/tests/#lunit).
 
 ### Changed
 
@@ -114,7 +116,11 @@
 - When code that an earlier test started throws during another one, the message names the test that started it.
 - `bloodmoon test src/server/save.spec.ts` finds the file by the path that the report shows. It said that there are no spec files, as only the
   path in the output counted.
-- `bloodmoon test -t NAME` warns when no test has that name. It ended as if all was well.
+- `bloodmoon test -t NAME` warns when no test has that name. It ended as if all was well. It also no longer lists every file without such a test.
+- **Packages that use `require("./module")` or `require("@self/module")` load**, such as `@rbxts/ripple`. Every test that imported one failed with
+  "Attempted to call require with invalid argument(s)".
+- An `exclude` in your `tsconfig.json` counts without an `include` too. Files that you had left out were compiled for the tests, and could stop them.
+- `game.FindFirstChild("CoreGui")` finds it, setting `FontSize` sets `TextSize`, and `TextBox.IsFocused()` is `false`.
 
 #### The linter and the editor
 

@@ -293,6 +293,10 @@ tests["nobody touches the mouse until the test says so"] = function()
 	raises(function()
 		input:GetDeviceRotation()
 	end, "UserInputService:GetDeviceRotation does not exist in bloodmoon test")
+	local box = w.env.Instance.new("TextBox")
+	box:ReleaseFocus()
+	help.same(box:IsFocused(), false)
+	help.raises(function() box:CaptureFocus() end, "TextBox:CaptureFocus does not exist in bloodmoon test")
 end
 
 tests["an item of an enum answers to its old name"] = function()
@@ -623,6 +627,28 @@ tests["a PrimaryPart from outside the model lasts until the next step"] = functi
 		env.task.wait()
 		same(model.PrimaryPart, nil)
 	end)
+end
+
+tests["FontSize and TextSize are one value"] = function()
+	local w = world(true)
+	local sizes = w.env.Enum.FontSize
+	for _, class in { "TextLabel", "TextButton", "TextBox" } do
+		local label, seen = w.env.Instance.new(class), {}
+		label.Changed:Connect(function(name)
+			table.insert(seen, name)
+		end)
+		same(label.FontSize, sizes.Size8)
+		label.FontSize = sizes.Size48
+		same(label.TextSize, 48)
+		label.TextSize = 12
+		same(label.FontSize, sizes.Size12)
+		label.TextSize = 12
+		same(#seen, 4)
+		label.TextSize = 13
+		raises(function()
+			return label.FontSize
+		end, `{class}.FontSize for a TextSize of 13`)
+	end
 end
 
 tests["Font and FontFace are one value"] = function()
