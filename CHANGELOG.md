@@ -27,8 +27,8 @@
   `this`. It got nothing, and stopped with `attempt to index nil` where it uses `this`, as with roblox-ts.
 - **A function in the default of a parameter finds the parameters after it, also those of a pattern or a `...rest`**, as in
   `function hit(read = () => damage, { damage } = { damage: 7 })`. There `read()` gave `undefined`, without an error and as with roblox-ts.
-- `(f().n)++` calls `f` once. With the target in parentheses, behind a `!` or a cast, and the value used, `f` was called twice, as with
-  roblox-ts, for `++` and for `--`.
+- A function that gives an interface built on `LuaTuple` returns all its values, also when that interface comes from a package or is
+  only named as the type that the function gives. `[...f]` of a function that goes over such rows keeps all of each row.
 
 #### `try`, promises and generators
 
