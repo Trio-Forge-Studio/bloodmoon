@@ -39,6 +39,7 @@ const vector = `local vector = {
 }`;
 const datatypes = `local task = require("@lune/task")\nlocal roblox = require("@lune/roblox")\nlocal ${DATATYPES.join(", ")} = ${DATATYPES.map(d => `roblox.${d}`).join(", ")}\n${vector}\n`;
 // Lune's instances have no events. So a NAME.tsx, which has elements, runs with the Roblox of `bloodmoon test` and gets its `fire`.
+// And it gets `living`, which makes a state object, `piece`, which runs a function in a piece of a screen, and `reported`, the count of errors.
 const world = folder => `local world = require("${path.relative(folder, path.join(import.meta.dirname, "../testing/luau/roblox")).replaceAll("\\", "/")}")({
 	is_server = false,
 	is_client = true,
@@ -47,6 +48,11 @@ const world = folder => `local world = require("${path.relative(folder, path.joi
 })
 local ${[...DATATYPES, "Font"].join(", ")} = ${[...DATATYPES, "Font"].map(d => `world.env.${d}`).join(", ")}
 local fire = world.fire
+local core, faults = modules["/state"], 0
+core.report = function() faults += 1 end
+local function living(value) return core.object(value, { k = "object", f = {} }) end
+local function piece(make) return (core.scope(make, nil, true)) end
+local function reported() return faults end
 `;
 const listed = dir => fs.readdirSync(dir, { recursive: true }).map(f => f.replaceAll("\\", "/")).sort();
 const short = name => `module_${name.replaceAll("/", "_")}`;

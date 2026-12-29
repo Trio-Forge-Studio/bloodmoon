@@ -1,4 +1,6 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
+local jsx_runtime = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "bloodmoon", "ui", "jsx-runtime")
 -- The strings that stand for values of Roblox in elements of `bloodmoon/ui`, and its six words for how something looks.
 local function one()
 	local _frame = Instance.new("Frame")
@@ -49,9 +51,30 @@ end
 local _frame_2 = Instance.new("Frame")
 _frame_2.BackgroundColor3 = Color3.new(1, 1, 1)
 _frame_2.BorderSizePixel = 0
-_frame_2.Size = UDim2.new(say(50) / 100, 0, 0, say(8))
-_frame_2.Position = UDim2.new(1, -say(3), -(say(4) / 100), 0)
-_frame_2.LayoutOrder = say(5)
+local _size
+jsx_runtime.follow(function()
+	local _value = UDim2.new(say(50) / 100, 0, 0, say(8))
+	if _value ~= _size then
+		_frame_2.Size = _value
+		_size = _value
+	end
+end)
+local _position
+jsx_runtime.follow(function()
+	local _value = UDim2.new(1, -say(3), -(say(4) / 100), 0)
+	if _value ~= _position then
+		_frame_2.Position = _value
+		_position = _value
+	end
+end)
+local _layoutorder
+jsx_runtime.follow(function()
+	local _value = say(5)
+	if _value ~= _layoutorder then
+		_frame_2.LayoutOrder = _value
+		_layoutorder = _value
+	end
+end)
 local bar = as(_frame_2)
 assert(bar.Size == UDim2.new(0.5, 0, 0, 8) and bar.Position == UDim2.new(1, -3, -0.04, 0))
 assert(table.concat(seen, " ") == "50 8 3 4 5")
@@ -152,13 +175,16 @@ do
 	_frame_4.BackgroundColor3 = Color3.new(1, 1, 1)
 	_frame_4.BorderSizePixel = 0
 	_frame_4.Name = "row"
-	do
-		local _uilistlayout = Instance.new("UIListLayout")
-		_uilistlayout.SortOrder = Enum.SortOrder.LayoutOrder
-		_uilistlayout.FillDirection = Enum.FillDirection.Horizontal
-		_uilistlayout.Padding = UDim.new(0, say(8))
-		_uilistlayout.Parent = _frame_4
-	end
+	jsx_runtime.part(function()
+		do
+			local _uilistlayout = Instance.new("UIListLayout")
+			_uilistlayout.SortOrder = Enum.SortOrder.LayoutOrder
+			_uilistlayout.FillDirection = Enum.FillDirection.Horizontal
+			_uilistlayout.Padding = UDim.new(0, say(8))
+			_uilistlayout.Parent = _frame_4
+			return _uilistlayout
+		end
+	end)
 	do
 		local _padding = UDim.new(0, 4)
 		local _padding_1 = UDim.new(0.1, 0)
@@ -290,17 +316,20 @@ local spaced = function(on, wide)
 			_uipadding.Parent = _frame_4
 		end
 	end
-	if wide then
-		do
-			local _cell = UDim2.fromOffset(80, 80)
-			local _gap = say(6)
-			local _uigridlayout = Instance.new("UIGridLayout")
-			_uigridlayout.SortOrder = Enum.SortOrder.LayoutOrder
-			_uigridlayout.CellSize = _cell
-			_uigridlayout.CellPadding = UDim2.fromOffset(_gap, _gap)
-			_uigridlayout.Parent = _frame_4
+	jsx_runtime.part(function()
+		if wide then
+			do
+				local _cell = UDim2.fromOffset(80, 80)
+				local _gap = say(6)
+				local _uigridlayout = Instance.new("UIGridLayout")
+				_uigridlayout.SortOrder = Enum.SortOrder.LayoutOrder
+				_uigridlayout.CellSize = _cell
+				_uigridlayout.CellPadding = UDim2.fromOffset(_gap, _gap)
+				_uigridlayout.Parent = _frame_4
+				return _uigridlayout
+			end
 		end
-	end
+	end)
 	return as(_frame_4)
 end
 table.clear(seen)

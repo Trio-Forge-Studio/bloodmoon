@@ -66,3 +66,18 @@ local function run(body: () -> (any, any))
 		end,
 	}
 end
+
+-- Waits until `wake` ends it, and gives what it was woken with, `failure, value`, as a program does.
+local function suspend(): (any, any)
+	state.asleep = state.asleep or setmetatable({}, { __mode = "k" })
+	state.asleep[coroutine.running()] = true
+	return coroutine.yield()
+end
+
+-- Ends the wait of `thread`. Does nothing unless that thread waits in `suspend`.
+local function wake(thread: thread, value: any, failure: any)
+	if state.asleep and state.asleep[thread] and coroutine.status(thread) == "suspended" then
+		state.asleep[thread] = nil
+		task.spawn(thread, failure, value)
+	end
+end

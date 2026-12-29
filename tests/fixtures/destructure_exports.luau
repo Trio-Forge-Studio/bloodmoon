@@ -6,13 +6,13 @@ exports.x = 0
 local k = 2
 exports.x = from.x
 if exports.x == nil then
-	exports.x = exports.x
+	exports.x = k
 end
 exports.j = 3
 local y = 0
 y = from.y
 if y == nil then
-	y = j
+	y = exports.j
 end
 local z = 1
 z = from.z
