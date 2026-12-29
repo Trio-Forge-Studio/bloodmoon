@@ -158,8 +158,7 @@ tests["a spec that does not load does not hide the others"] = function()
 			expect(run:IsServer() and run:IsClient() and not run:IsRunning()).to.equal(true)
 		end)
 	end]]
-	files["node_modules/@rbxts/lunit/out/init.lua"] = "return {}"
-	files["out/h.spec.luau"] = "return { a = require(game.ReplicatedStorage.packages['@rbxts'].lunit.out) }"
+	files["out/h.spec.luau"] = "return { default = { new = print, ['lunit:method:test'] = {} } }"
 	files["out/g.spec.luau"] = "return require(game.ReplicatedStorage.packages['@rbxts']['jest-utils'])"
 	local specs = {}
 	for i, name in { "a", "b", "c", "d", "e", "gone", "g", "h", "f" } do
@@ -175,7 +174,7 @@ tests["a spec that does not load does not hide the others"] = function()
 			e = "Your test suite must contain at least one test.",
 			gone = "no place for this file",
 			g = "a spec can only import @rbxts/jest-globals",
-			h = "@rbxts/lunit is not supported. A spec can use @rbxts/jest-globals or TestEZ.",
+			h = "Write `export = NAME;`",
 		}
 	do
 		if not string.find(message(done[name]), text, 1, true) then
@@ -185,6 +184,82 @@ tests["a spec that does not load does not hide the others"] = function()
 	assert(string.find(done.a.file.failures[1].trace, "ReplicatedStorage.TS.broken:2", 1, true), "the trace is not that of the cause")
 	help.same(done.f.tests[1].status, "passed")
 	help.same(done.f.tests[1].output[1].text, "hello")
+end
+
+-- What the decorators of `@rbxts/lunit` leave on a class, in version 4 and in version 3.
+local LUNIT = {
+	four = [[
+		local function method(name, options)
+			C["lunit:method:test"] = C["lunit:method:test"] or {}
+			options.isTest, options.lifecycles = options.hook == nil, { options.hook }
+			C["lunit:method:test"][name] = { name = name, options = options }
+		end
+		C["lunit:class"] = { displayName = "sums", tags = { "Roblox" } }
+	]],
+	three = [[
+		local function method(name, options)
+			C["lmunit:testList"] = C["lmunit:testList"] or {}
+			C["lmunit:annotations"] = C["lmunit:annotations"] or {}
+			if options.hook then
+				C["lmunit:annotations"][options.hook] = { C[name] }
+			else
+				options.isATest = true
+				C["lmunit:testList"][name] = { name = name, options = options }
+			end
+		end
+		C["lmunit:classMetadata"] = { displayName = "sums" }
+	]],
+}
+local CLASS = [[
+local log = {}
+local C = setmetatable({}, { __tostring = function() return "C" end })
+C.__index = C
+function C.new() return setmetatable({ count = 0 }, C) end
+function C:start() self.count += 1; table.insert(log, "start") end
+function C:stop() table.insert(log, "stop") end
+function C:zebra() assert(self.count == 1); return 5 end
+function C:apple() error("no apple") end
+function C:adds(a, b, sum, more) assert(a + b == sum and more == nil, "wrong sum") end
+function C:throws() error("as it should") end
+function C:off() error("ran") end
+function C:last() print(table.concat(log, " ")) end
+]]
+local MARKS = [[
+method("start", { hook = "BeforeEach" })
+method("stop", { hook = "AfterEach" })
+method("last", { order = 10000 })
+method("off", { disabled = { value = true } })
+method("throws", { negated = true })
+method("adds", { cases = { { 1, 2, 3 }, { 2, 2, 5 } } })
+method("apple", { displayName = "has an apple" })
+method("zebra", {})
+return C]]
+
+tests["a class of lunit gives its tests, in the order they are written in"] = function()
+	for version, how in LUNIT do
+		local done = run({ ["out/a.spec.luau"] = CLASS .. how .. MARKS }, { "out/a.spec.luau" }).a
+		help.same(message(done), "none")
+		local lines = {}
+		for _, test in done.tests do
+			table.insert(lines, `{table.concat(test.path, " > ")}: {test.status}`)
+		end
+		help.same(
+			table.concat(lines, "\n"),
+			table.concat({
+				"sums > zebra: passed",
+				"sums > has an apple: failed",
+				"sums > adds (1, 2, 3): passed",
+				"sums > adds (2, 2, 5): failed",
+				"sums > throws: passed",
+				"sums > off: skipped",
+				"sums > last: passed",
+			}, "\n")
+		)
+		assert(string.find(done.tests[2].failures[1].message, "no apple", 1, true), version)
+		-- The method stands there, and not where `lunit.luau` declares it.
+		assert(string.find(done.tests[2].at or done.tests[2].trace, "ReplicatedStorage.TS.a.spec:8", 1, true), version)
+		help.same(done.tests[7].output[1].text, "start stop start stop start stop start stop start stop start")
+	end
 end
 
 tests["a package gets the runtime library from _G, and mocks its promises"] = function()

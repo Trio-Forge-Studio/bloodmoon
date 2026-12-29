@@ -8,6 +8,7 @@ local make_coroutine = require("./coroutines")
 local make_mock = require("./mock").make
 local make_modules = require("./modules").make
 local make_show = require("./show").make
+local lunit = require("./lunit")
 local make_timers = require("./timers").make
 
 export type Job = {
@@ -215,13 +216,17 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 		if type(value) == "function" then
 			-- TestEZ: a spec gives a function that declares its tests, `export = () => { ... }`.
 			value()
+		elseif lunit.is_class(value) then
+			lunit.declare(value, core)
 		elseif not uses_jest and core.count() == 0 then
-			for _, file in names do
-				if string.find(file, "/@rbxts/lunit/", 1, true) then
-					error("@rbxts/lunit is not supported. A spec can use @rbxts/jest-globals or TestEZ.", 0)
-				end
+			if type(value) == "table" and lunit.is_class(value.default) then
+				error("lunit does not find a class behind `export default`. Write `export = NAME;`", 0)
 			end
-			error("there are no tests in this file: it neither imports @rbxts/jest-globals, nor exports a function as TestEZ wants", 0)
+			error(
+				"there are no tests in this file: it neither imports @rbxts/jest-globals, nor exports a function as TestEZ wants "
+					.. "or a class with tests of @rbxts/lunit",
+				0
+			)
 		end
 		if uses_jest and core.count() == 0 then
 			error("Your test suite must contain at least one test.", 0)
