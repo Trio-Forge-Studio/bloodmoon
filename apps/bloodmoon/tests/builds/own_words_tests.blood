@@ -1,0 +1,31 @@
+namespace bloodmoon
+
+test "another file reads an export by its name, whatever it is called where it is made" {
+    let from = "export let end = 1;\nexport const string = 2;\nexport function next() {\n\tend += string;\n}\nconst $$x = 3;\nexport { $$x, string as other };\nexport default class nil {}\n"
+    let to = "import nil, { end, string, next, $$x as then, other } from \"./a\";\nimport * as type from \"./a\";\nnext();\nprint(end, string, then, other, type.end, new nil());\nexport { end as or } from \"./a\";\nexport { then };\n"
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let files = [
+            ("package.json", "{ \"name\": \"game\" }"),
+            ("tsconfig.json", "{ \"compilerOptions\": { $OPTIONS } }"),
+            ("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }"),
+            ("node_modules/@rbxts/types/index.d.ts", ""),
+            ("node_modules/@rbxts/compiler-types/index.d.ts", ""),
+            ("src/a.ts", from),
+            ("src/b.ts", to)
+        ]
+        for f in files {
+            std.sys.Fs.make_dir_all(rojo.parent("/work/names/${f.0}"))?
+            std.sys.write_text("/work/names/${f.0}", f.1)?
+        }
+        let said = project.build_again(["-p", "/work/names"], "/work", .Plain, .Some("me"), .Some(shared.clone()))
+        assert said.is_ok
+        let a = std.sys.Fs.read_text("/work/names/out/a.luau")?
+        let b = std.sys.Fs.read_text("/work/names/out/b.luau")?
+        assert a.contains("exports[\"end\"] = 1\n") && a.contains("local string_1 = 2\n") && a.contains("local function next_1()\n")
+        assert a.contains("exports.next = next_1\n") && a.contains("exports.string = string_1\n") && a.contains("exports.other = string_1\n")
+        assert a.contains("exports[\"$$x\"] = _x_1\n") && a.contains("exports.default = nil_1\n")
+        assert b.contains("local nil_1 = _a.default\n") && b.contains("local then_1 = _a[\"$$x\"]\n")
+        assert b.contains("print(_a[\"end\"], string_1, then_1, other, type_1[\"end\"], nil_1.new())\n") && b.contains("exports[\"then\"] = then_1\n") && b.contains("exports[\"or\"] = ")
+    }
+}

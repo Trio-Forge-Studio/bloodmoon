@@ -61,14 +61,14 @@ class A37 implements Loose { either = () => {}; bound(this: void) {} }
 class A38 extends Plan { step() {} done = () => {}; }
 class A39 extends Plan { step = () => {}; done = () => {}; }
 class A40 { nil = 1; end() {} }
-class nil {}
-class self {}
-class end {}
-class _G {}
-const A41 = class nil {};
+class nil {} // missed: it goes by another name in Luau
+class self {} // missed: it goes by another name in Luau
+class end {} // missed: it goes by another name in Luau
+class _G {} // missed: it goes by another name in Luau
+const A41 = class nil {}; // missed: it goes by another name in Luau
 const A42 = class { new() {} };
-class A43 { constructor(nil: number) {} }
-class A44 { constructor(private end: number) {} }
+class A43 { constructor(nil: number) {} } // missed: it goes by another name in Luau
+class A44 { constructor(private end: number) {} } // missed: it goes by another name in Luau
 class A45 { #x = 1; }
 class A46 { #x() {} }
 class A47 { static #x = 1; }
@@ -81,7 +81,7 @@ class A53 extends (flag ? Base : Base) {}
 class A54 { constructor() { return; } }
 class A55 { constructor() { return new A55(); } }
 class A56 { static { print(1); } }
-class A57 { static { const nil = 1; } }
+class A57 { static { const nil = 1; } } // missed: it goes by another name in Luau
 class A58 { [key: string]: number; }
 class A59 { toString() { return "a"; } }
 class A60 { toString = () => "a"; }

@@ -12,6 +12,10 @@ sets, iterable functions, generators, what has an iterator of its own and `$rang
 constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with function and class
 components, and `export`ed declarations.
 
+A variable, a function, a class, an enum and a namespace can have any name that TypeScript takes. One that Luau has no such name for, as `end`, `$x`
+or `é`, or that the compiled Luau uses itself, as `string` or `next`, is called `end_1` or the like in the Luau. What `declare` says is there
+keeps its name, so `declare const $x` can't be used. A method or a static of a class can't be called `new` or as a metamethod, such as `__index`.
+
 Classes, as declarations and expressions: constructors, parameter properties, fields, methods,
 statics and static blocks, `extends`, `super`, `abstract`, generics, the `this` type,
 decorators, `instanceof` and `in`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must

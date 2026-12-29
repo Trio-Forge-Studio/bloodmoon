@@ -269,6 +269,8 @@ const compare = f => {
 	const found = ok ? [] : problems(text);
 	if (right.refused) {
 		const wanted = right.text;
+		// A variable of such a name goes by another one, which tests/fixtures/any_name.ts shows.
+		if (ok && wanted.trim().split("\n").every(l => /^-?\d+:-?\d+: (Invalid Luau identifier!|Cannot use identifier reserved for compiler internal usage\.)/.test(l))) return { f, is: "our own", why: "any_name.ts" };
 		if (ok) return { f, is: "accepted", why: wanted.trim().split("\n")[0].replace(/^[-\d]+:[-\d]+: /, ""), detail: wanted };
 		// The refusal must be roblox-ts's own: on its lines, of its kind, and not a missing feature.
 		const said = wanted.trim().split("\n").map(l => l.match(/^(-?\d+):-?\d+: (?:TS(\d+): )?/));

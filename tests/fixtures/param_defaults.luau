@@ -87,11 +87,11 @@ local function nothing()
 end
 local function loops()
 	local total = 0
-	for next = 0, 1 do
-		total += next
+	for next_1 = 0, 1 do
+		total += next_1
 	end
-	for table = 2, 1, -1 do
-		total += table
+	for table_1 = 2, 1, -1 do
+		total += table_1
 	end
 	return total
 end

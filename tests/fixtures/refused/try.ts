@@ -12,9 +12,9 @@ declare function use(x: unknown): void;
 { try { use(1); } catch ({ a: { b } }: any) {} }
 { try { use(1); } catch ({ message = "a" }: any) { use(1); } }
 { try { use(1); } catch ({ ...rest }: any) { use(1); } }
-{ try { use(1); } catch (end) {} } // differs: roblox-ts crashes on it
+{ try { use(1); } catch (end) {} } // missed: roblox-ts crashes, and here it goes by another name
 { try { use(1); } catch (error) {} }
 { try { use(1); } catch (TS) {} }
-{ try { use(1); } catch ({ message: self }: any) {} }
+{ try { use(1); } catch ({ message: self }: any) {} } // differs: `self` goes by another name in Luau
 { try { use(1); } catch (e) { throw e; } }
 { try { var x = 1; } catch {} }

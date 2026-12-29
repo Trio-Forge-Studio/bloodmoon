@@ -42,14 +42,14 @@ declare function id<T>(x: T): T;
 { for (const k in o) print(k); }
 { const x = null; }
 { const x: any = 1; print(x); }
-{ const end = 1; }
-{ const self = 1; }
-{ const nil = 1; }
-{ const $x = 1; }
-{ function local() {} }
-{ const f = (then: number) => then; }
-{ const { a: repeat } = { a: 1 }; }
-{ const game = 1; }
+{ const end = 1; } // missed: it goes by another name in Luau
+{ const self = 1; } // missed: it goes by another name in Luau
+{ const nil = 1; } // missed: it goes by another name in Luau
+{ const $x = 1; } // missed: it goes by another name in Luau
+{ function local() {} } // missed: it goes by another name in Luau
+{ const f = (then: number) => then; } // missed: it goes by another name in Luau
+{ const { a: repeat } = { a: 1 }; } // missed: it goes by another name in Luau
+{ const game = 1; } // missed: it goes by another name in Luau
 { const x = { end: 1 }; print(x.end); }
 { const x = [n, ...[1, 2]]; }
 { const [x, ...y] = [1, 2]; }
@@ -80,7 +80,7 @@ declare function id<T>(x: T): T;
 { const x: { m(this: void): number } = { m: () => 1 }; }
 { const a: Array<any> = []; a[0].b; }
 { const { a: { m } } = { a: o }; }
-{ const unpack = 1; }
+{ const unpack = 1; } // missed: it goes by another name in Luau
 { const x = { self: 1, nil: 2, game: 3 }; print(x.self); }
 { for (var i = 0; i < 3; i += n) print(i); }
 { for (var i = 0; i < 3; i++) print(i); }

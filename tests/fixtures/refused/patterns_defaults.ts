@@ -5,7 +5,7 @@ declare const str: string;
 declare function get<T>(): T;
 declare const o: { x: number; y: number };
 // ---
-let x = 0; const and = 2; ({ x = and } = ax);
+let x = 0; const and = 2; ({ x = and } = ax); // missed: it goes by another name in Luau
 let x: number; ({ x = 1 } = nu);
 let x: number; ({ x: x = 1 } = nu);
 let x: number; [x = 1] = [null] as (number | null)[];
