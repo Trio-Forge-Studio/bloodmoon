@@ -6,7 +6,7 @@ interface Generic<T, M> {
 declare function guard<T>(meta?: Generic<T, "guard">): void;
 type Many<T> = T & { _flamework_macro_many: T };
 /** Numbers the members of a union, as a serializer does. @metadata macro */
-declare function numbered<T>(meta?: Many<(T extends T ? [T["kind" & keyof T], keyof T] : never)[]>): void;
+declare function numbered<T>(meta?: Many<(T extends T ? [Generic<T, "guard">, T["kind" & keyof T]] : never)[]>): void;
 
 interface Walk {
 	kind: "walk";
