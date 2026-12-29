@@ -1,0 +1,77 @@
+namespace project
+
+/// The name of the package that the file at `path` belongs to, `@rbxts/react`, when it is directly in `modules`.
+priv fn package_in(modules: str, path: str) -> Option<str> {
+    if !path.starts_with("$modules/@") { return .None }
+    let parts = rojo.relative(modules, path).split("/")
+    if parts.len() < 2 { .None } else { .Some("${parts[0]}/${parts[1]}") }
+}
+
+/// Whether a Luau file in `dir` has `word` in it. With "", whether there is one.
+priv fn has_luau(dir: str, word: str) -> bool needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return false }
+    for e in entries {
+        let path = "$dir/${e.name}"
+        if e.name == "node_modules" { continue }
+        if e.name.ends_with(".luau") || e.name.ends_with(".lua") {
+            if word == "" { return true }
+            let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
+            if text.contains(word) { return true }
+        } else if e.kind == std.sys.FileKind.Dir && has_luau(path, word) {
+            return true
+        }
+    }
+    false
+}
+
+/// What `about`, a `package.json`, says the package needs.
+priv fn needs_of(about: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if about.get_view("dependencies") is .Some(all) && all is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            if keys[i].starts_with("@") && keys[i].contains("/") { out.push(keys[i].clone()) }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// A warning for each scope that a package of the game asks for in its Luau, and that the Rojo project at `config` leaves out.
+///
+/// The import itself is right, so nothing else says it: in Roblox the package waits for the folder of that scope for ever.
+/// Only a package that is in `node_modules/` itself counts, as no line of the project could name the scope of another.
+pub fn Router.lost_scopes(r: Router, config: str) -> Vec<str> needs { std.sys.Fs } {
+    let turns: Vec<str> = []
+    for key in r.shown.keys_view() {
+        // The declarations of all packages are in the program, also of those that no file of the project imports.
+        if key[0..key.find("\n") ?? 0].contains("/node_modules/") { continue }
+        if r.shown.lookup(key) is .Some(path) && package_in(r.modules, path) is .Some(name) { turns.push(name) }
+    }
+    turns.sort()
+    let seen: Set<str> = Set.new()
+    let told: Set<str> = Set.new()
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < turns.len() {
+        let name = turns[at].clone()
+        at += 1
+        if seen.contains(name) { continue }
+        seen.insert(name.clone())
+        let dir = rojo.join(r.modules, name)
+        for other in needs_of(package_json(dir)) {
+            let to = rojo.join(r.modules, other)
+            if seen.contains(other) || rojo.is_dir(rojo.join(dir, "node_modules/$other")) || !rojo.is_dir(to) { continue }
+            if r.resolver.place(to) is .Some(_) || r.resolver.place(real_path(to)) is .Some(_) {
+                turns.push(other.clone())
+                continue
+            }
+            let scope = other.split("/")[0].clone()
+            if told.contains(scope) || !has_luau(to, "") || !has_luau(dir, scope) { continue }
+            told.insert(scope.clone())
+            let folder = rojo.relative(rojo.parent(config), rojo.join(r.modules, scope))
+            let own = name.split("/")[0].clone()
+            out.push("warning bloodmoon: $name needs $scope in the game, and ${rojo.base_name(config)} leaves it out: Roblox would wait for it forever. Add this beside \"$own\": \"$scope\": { \"$$path\": \"$folder\" }")
+        }
+    }
+    out
+}

@@ -30,7 +30,9 @@ either.
 ## A release
 
 1. A pull request with the version in `apps/bloodmoon/package.blood`, `apps/bloodmoon/src/main.blood` and `packages/library/src/cut.blood`, and what is new under
-   `## VERSION` in `CHANGELOG.md`. Run `node packages/docs/copy.mjs` for it, so that `bloodmoon docs` shows the site's pages as they are then.
+   `## VERSION` in `CHANGELOG.md`: `node release/changes.mjs VERSION` writes it there from the files of `release/changes/`, and deletes them. Read it,
+   and add by hand what people have to know first. No pull request with such a file may be merged between this one and the release: `release.yml` stops
+   when it finds one. Run `node packages/docs/copy.mjs` for it, so that `bloodmoon docs` shows the site's pages as they are then.
 2. Has it got slower since the last release? When it is on `main`: `gh workflow run packages.yml --ref main`, which publishes
    nothing, and when that run is done, on a Linux machine with little else to do:
    `node benchmark/since.mjs --run RUN`. It builds three games with that program and with the one on npm, in turns, on one core, and takes
