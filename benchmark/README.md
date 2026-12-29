@@ -106,6 +106,9 @@ project on TypeScript 6.0.3 in the order of types of 7.1.2, byte for byte. Each 
 program. It times nothing. It exits 0 when all is the same, and otherwise names each file that
 differs, with the first line that does.
 
+It also generates the medium game, whose files the small one lacks, and names each import between
+them that leads to no file. That builds nothing and takes well under a second.
+
 It keeps what it needs in one folder per machine, shared by every checkout:
 `%LOCALAPPDATA%\bloodmoon-benchmark` on Windows, `~/.cache/bloodmoon-benchmark` elsewhere, or
 `$BLOODMOON_BENCH_CACHE`.
