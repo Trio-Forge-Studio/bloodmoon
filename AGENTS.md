@@ -134,7 +134,7 @@ the places that forget it.
   is no small library to add a global to. In a test, `installed()?` is their tree, and
   `syntax.Ast.new()` is enough when no global is needed: `compile(installed()?, "a.ts", text)`.
   `compile_apart` compiles many small files with one reading of the library. A test may take
-  30 seconds at most. (`stand_in()`, `compile(path, text)` and `check.libraries()` are gone; drop
+  30 seconds at most, on GitHub's Windows 60. (`stand_in()`, `compile(path, text)` and `check.libraries()` are gone; drop
   changes to `check/lib*.blood` when you rebase.)
 - By hand, a fixture needs `./bloodmoon.exe --project tests/reference/roblox-ts tests/fixtures/NAME.ts`.
 
