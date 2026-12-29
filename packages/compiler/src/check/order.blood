@@ -1,0 +1,127 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+/// The type of `typeof x`: any of the words it gives.
+pub fn Checker.typeof_words(mut c: Checker) -> u32 {
+    let words: Vec<u32> = []
+    for word in ["string", "number", "bigint", "boolean", "symbol", "undefined", "object", "function"] { words.push(c.t.str_lit(word, false)) }
+    c.t.union(words)
+}
+
+/// The type of the function or method first declared at `decl`, still without its signatures.
+/// TypeScript makes it before the types they are written with.
+pub fn Checker.func_place(mut c: Checker, decl: u32) -> u32 {
+    if c.ops.func_places.lookup(decl) is .Some(ty) { return ty }
+    let ty = c.t.object(Shape {})
+    c.ops.func_places.insert(decl, ty)
+    ty
+}
+
+/// Gives the type that `func_place` made its signatures.
+pub fn Checker.func_filled(mut c: Checker, ty: u32, move calls: Vec<u32>) -> u32 {
+    if c.t.kinds[ty] is .Object(shape) { c.t.shapes[shape].calls = move calls }
+    ty
+}
+
+/// Makes the type `sym` declares, if nothing did yet. The members of a union are read in the
+/// order their types were made, which in TypeScript is when each is first met, and declaring
+/// one meets it.
+pub fn Checker.meet(mut c: Checker, a: syntax.Ast, sym: u32) {
+    if sym == NO_SYM { return }
+    let decl = c.b.syms[sym].decls[0]
+    if a.nodes[decl].data is .Alias { ty, .. } && !(a.nodes[ty].data is .TObject(_)) { return }
+    if !c.ops.met.insert(sym) { return }
+    let name = c.b.syms[sym].name.clone()
+    // A generic type is made before its own type parameters.
+    let at = c.t.reserve(sym, name)
+    let args = c.formal(a, sym)
+    let plain = args.len() == 0
+    c.t.settle_reference(at, sym, name, move args)
+    if plain { let _ = c.uses_this(a, sym) }
+}
+
+/// Whether the class or interface `sym` has a type for its `this`: TypeScript's
+/// `isThislessInterface`, which meets what an interface extends to tell.
+pub fn Checker.uses_this(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    if c.ops.thisful.lookup(sym) is .Some(known) { return known }
+    // What leads back here goes on with this.
+    c.ops.thisful.insert(sym, false)
+    let answer = c.formal(a, sym).len() > 0 || c.finds_this(a, sym)
+    c.ops.thisful.insert(sym, answer)
+    answer
+}
+
+priv fn Checker.finds_this(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    let decls = c.b.syms[sym].decls.clone()
+    if decls.any({ d => a.nodes[d].data is .Class { .. } }) { return true }
+    for d in decls {
+        let .Interface { bases, members, .. } = a.nodes[d].data else { continue }
+        if members.any({ m => a.text(m).contains("this") && writes_this(a, m) }) { return true }
+        for base in a.list(bases) {
+            let up = c.b.of[base]
+            if up == NO_SYM || !c.b.syms[up].decls.any({ x => a.nodes[x].data is .Interface { .. } }) { return true }
+            c.meet(a, up)
+            if c.uses_this(a, up) { return true }
+        }
+    }
+    false
+}
+
+/// Whether the type `this` is written under `id`: `this is T` writes it too.
+priv fn writes_this(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TThis => true
+        .TPred { name, .. } | .TAsserts { name, .. } if name == "this" => true
+        _ => a.children(id).any { x => writes_this(a, x) }
+    }
+}
+
+/// Makes the types written in the declaration of an alias or an interface, those of members
+/// too. Bloodmoon reads members when something needs them, but TypeScript checks a declaration
+/// where it stands, from the inside out. A literal, an array and an operator only come with what holds
+/// them: a tuple makes the number of its elements before a literal in it.
+pub fn Checker.meet_written(mut c: Checker, a: syntax.Ast, id: u32) {
+    for child in a.children(id) { c.meet_written(a, child) }
+    if a.nodes[id].data is .TName { .. } | .TQualified { .. } | .TImport { .. } | .TTuple(_) | .TUnion(_) | .TInter(_) | .TObject(_) | .TIndex { .. } | .TFunc(_) | .TNew { .. } {
+        let _ = c.type_node(a, id)
+    }
+    c.check_in_place(a, id)
+}
+
+/// Whether nothing in the value `id` of a cast asks for the type it is cast to. TypeScript makes the types
+/// that are written there then as for a declaration, not from the outside in.
+pub fn is_looked_up(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Paren(inner) | .NonNull(inner) => is_looked_up(a, inner)
+        .Ident(_) | .Member { .. } => true
+        _ => false
+    }
+}
+
+/// As `meet_written`, for what an interface extends. What is no type there is an error of its own.
+pub fn Checker.meet_base(mut c: Checker, a: syntax.Ast, id: u32) {
+    if a.nodes[id].data is .TName { .. } | .TQualified { .. } && c.b.of[id] != NO_SYM { c.meet_written(a, id) }
+}
+
+/// As `meet_written`, for the type a variable, a field or a parameter is declared with.
+pub fn Checker.meet_declared(mut c: Checker, a: syntax.Ast, ty: Option<u32>) {
+    if ty is .Some(t) { c.meet_written(a, t) }
+}
+
+/// As `meet_written`, for what a function says of its parameters and result.
+pub fn Checker.meet_params(mut c: Checker, a: syntax.Ast, func: u32) {
+    let .Func { type_params, params, ret, .. } = a.nodes[func].data else { return }
+    let written: Vec<u32> = []
+    for p in params {
+        if a.nodes[p].data is .Param { ty: .Some(ty), .. } { written.push(ty) }
+    }
+    if ret is .Some(r) { written.push(r) }
+    for p in a.list(type_params) {
+        let .TypeParam { bound, fallback, .. } = a.nodes[p].data else { continue }
+        let own = c.type_param(a, p)
+        if bound is .Some(b) { c.meet_written(a, b) }
+        if fallback is .Some(f) { c.meet_written(a, f) }
+        let _ = c.bound(a, own)
+    }
+    for ty in written { c.meet_written(a, ty) }
+}

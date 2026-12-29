@@ -1,15 +1,15 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/lockup-stacked-dark.png">
-    <img src="brand/lockup-stacked.png" alt="Bloodmoon" width="280">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup-stacked-dark.png">
+    <img src="docs/brand/lockup-stacked.png" alt="Bloodmoon" width="280">
   </picture>
 </p>
 
 Write TypeScript. Ship Roblox games. Bloodmoon is one fast program that builds, lints, formats, tests and packs your game.
 
 > [!WARNING]
-> Bloodmoon is a prototype and is not ready for production. If your game is live, keep roblox-ts in your project, and compare
-> what the two write before you publish.
+> Bloodmoon is a prototype and is not ready for production. If your game is live, keep the compiler that you
+> build it with today, and try Bloodmoon on a copy.
 
 ```sh
 npm install --save-dev bloodmoon
@@ -34,15 +34,15 @@ No project yet? Start with [Your first game](https://bloodmoon-rbx.dev/docs/firs
 For Visual Studio Code, there is [an extension](https://bloodmoon-rbx.dev/docs/integrations/editors/): problems, formatting and the Luau of a
 file while you type. The [documentation](https://bloodmoon-rbx.dev/docs/) has every command, option and lint rule.
 
-## Compatible with roblox-ts
+## What works
 
-- **The same Luau.** Bloodmoon writes what `roblox-ts@next` writes, byte for byte, and reports the same errors.
-- **Nothing to change.** Your code, `tsconfig.json`, packages and Rojo project stay as they are.
-- **Flamework 1 built in**, and so are `rbxts-transform-debug` and `rbxts-transform-env`.
+- **Packages, Rojo projects, and tests with Jest or TestEZ.**
+- **Projects made for roblox-ts**, without changes. See [Migrate a game](https://bloodmoon-rbx.dev/docs/from-roblox-ts/).
+- **Flamework 1**, until one large version that will no longer support it. `rbxts-transform-debug` and `rbxts-transform-env` are built in too.
 - **No guessing.** If Bloodmoon cannot build something yet, it reports an error at that place.
 
-To switch, see [Migrate a game](https://bloodmoon-rbx.dev/docs/from-roblox-ts/). The [speed page](https://bloodmoon-rbx.dev/docs/speed/)
-compares the build times.
+See [what you can rely on](https://bloodmoon-rbx.dev/docs/compatibility/). The [speed page](https://bloodmoon-rbx.dev/docs/speed/) has the build
+times.
 
 ## An example
 
@@ -103,11 +103,11 @@ To build it from source, you need [Blood](https://github.com/anomalyco/blood), a
 git clone https://github.com/Trio-Forge-Studio/bloodmoon
 cd bloodmoon
 blood pkg fetch
-blood build -o bloodmoon.exe   # on Windows; elsewhere -o bloodmoon
+blood build bloodmoon.main -o bloodmoon.exe   # on Windows; elsewhere -o bloodmoon
 ```
 
 Blood can also build for a Linux with musl instead of glibc, which has not been tried with Bloodmoon. musl has no `mallopt`:
-take `heap.blood` out, with its call in `main.blood` and its name in `package.blood`.
+in `apps/bloodmoon`, take `src/heap.blood` out, with its call in `src/main.blood` and its name in `package.blood`.
 
 ## Not supported yet
 
@@ -115,10 +115,19 @@ take `heap.blood` out, with its call in `main.blood` and its name in `package.bl
 - Flamework in projects that refer to each other.
 - Some TypeScript options. Bloodmoon names each one it does not follow.
 - Importing from a module declared without a body, `declare module "x";`.
-- Some errors have another message or place than in roblox-ts.
 
 The full lists: [what works](docs/support.md), [Flamework](docs/flamework.md) and
 [the other transformers](docs/transformers.md).
+
+## In this repository
+
+| Folder | What |
+|---|---|
+| [apps](apps) | The program `bloodmoon`, the website, and the extension for VS Code |
+| [packages](packages) | What the program is made of: compiler, linter, formatter, test runner, language server and more |
+| [tests](tests) | Programs with their expected Luau, and what checks them |
+| [benchmark](benchmark) | The game that the build times are measured with, and the results |
+| [docs](docs) | How it works inside |
 
 ## Contributing
 
@@ -136,12 +145,12 @@ Bloodmoon is not a fork, but much of it is translated from these projects:
   `@roblox-ts/rojo-resolver` and `@roblox-ts/path-translator`, MIT, © 2022 roblox-ts.
 - [roblox-lua-promise](https://github.com/evaera/roblox-lua-promise), MIT, © 2019 Eryn L. K.:
   the runtime's `Promise.luau`.
-- [Flamework](https://github.com/rbxts-flamework/transformer), MIT, © 2021 Flamework: `flamework/`.
+- [Flamework](https://github.com/rbxts-flamework/transformer), MIT, © 2021 Flamework: `packages/compiler/src/flamework/`.
 - [rbxts-transform-debug](https://github.com/roblox-aurora/rbxts-transform-debug), MIT, © 2020
-  Jonathan: `debug/`, with its Git part from
+  Jonathan: `packages/compiler/src/debug/`, with its Git part from
   [git-repo-info](https://github.com/rwjblue/git-repo-info), MIT, © 2022 rwjblue.
 - [rbxts-transform-env](https://github.com/roblox-aurora/rbxts-transform-env), MIT, © 2020
-  Jonathan: `env/`, with how it reads `.env` from [dotenv](https://github.com/motdotla/dotenv),
+  Jonathan: `packages/compiler/src/env/`, with how it reads `.env` from [dotenv](https://github.com/motdotla/dotenv),
   BSD-2-Clause, © 2015 Scott Motte.
 - [Hashids](https://github.com/niieani/hashids.js), MIT, © 2012-2021 Bazyli Brzóska and Ivan
   Akimov, which Flamework uses for short identifiers.

@@ -1,0 +1,27 @@
+namespace check
+
+/// `count` types told apart by `kind`, each with `more` in it, and a union of them named `name`.
+fn tagged(name: str, count: u64, more: str) -> str {
+    let parts = ["{ kind: \"k$i\"; own$i: number$more }" for i in 0..count]
+    "type $name = ${std.text.join(parts, " | ")};\n"
+}
+
+/// How many pairs are compared where `times` functions use one guard, which holds for one type of each kind.
+/// `more` is one more member of the union.
+fn pairs_of(count: u64, times: u64, more: str) -> u64 fails { syntax.Syntax } {
+    let text = "${tagged("Any", count, "")}${tagged("Some", count, "; more: 1")}declare function is(x: unknown): x is Some;\n"
+    for i in 0..times { text.push("export function f$i(x: Any$more) { if (is(x)) { x; } else { x; } }\n") }
+    pairs_in(check(syntax.parse_file(syntax.Ast.new(), "t.ts", text)?))
+}
+
+test "a union with a literal in each member has only the one with the same literal compared" {
+    assert pairs_of(80, 1, "")? < 3 * pairs_of(40, 1, "")?
+    // One that has no such literal may go with any of them.
+    assert pairs_of(80, 1, " | { other: 1 }")? > 3 * pairs_of(40, 1, " | { other: 1 }")?
+}
+
+test "what a guard leaves of a union is worked out once" {
+    let once = pairs_of(40, 1, "")?
+    assert once > 0
+    assert pairs_of(40, 20, "")? == once
+}

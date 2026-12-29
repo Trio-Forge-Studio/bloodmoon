@@ -1,0 +1,532 @@
+namespace editor
+
+// `bloodmoon lsp`: a language server for any editor, over what comes in and goes out. One thread reads and keeps the
+// documents, one answers what takes a moment, and one looks at types once nobody types for a while. It writes no file.
+
+const LSP_USAGE: str = "usage: bloodmoon lsp\n\nA language server, for an editor to start: it speaks the Language Server Protocol over\nstandard input and output. While you type it shows the problems of bloodmoon lint and what a\nbuild refuses, offers fixes, and formats documents as bloodmoon fmt does. The code action\nsource.fixAll.bloodmoon makes all fixes of bloodmoon lint --fix in a document.\n\nOptions the editor can send as it begins (initializationOptions):\n  lint        false for only what a build refuses\n  format      false for no formatting\n  typeErrors  true for a notice bloodmoon/typeErrors, with the uri of a document and the count\n              of the type errors a build would stop at, whenever that count changes\n\nThe notice bloodmoon/showLuau with the uri of an open document asks for its Luau, and without one\nno longer. The answers are notices bloodmoon/luau, one after each change: uri, version, and text,\nlines (from which line of the Luau on it comes from which line of TypeScript, both from 1, or 0)\nand isChanged (a transformer writes something else in a build), or missing, which says why there\nis none.\n"
+
+/// How long nobody types before the types are looked at.
+const PAUSE: u64 = 150000000
+
+/// After this long without a change, what the disk said is asked again: nobody tells of an installed package.
+const TRUSTED: i64 = 10000000000
+
+/// After this long without a change the projects are let go.
+const IDLE: u64 = 300000000000
+
+/// What takes a moment.
+enum Job {
+    /// The document has a new text.
+    Look(str)
+    Format { id: str, uri: str }
+    Offer { id: str, uri: str, from: Spot, to: Spot }
+}
+
+/// What goes out, a message at a time.
+struct Mouth { is_over: bool = false }
+
+/// Runs until the editor goes, and gives the exit code.
+pub fn command(args: Vec<str>, version: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.os.Libc } {
+    if args.contains("--help") || args.contains("-h") {
+        std.sys.Stdio.write_out(LSP_USAGE) catch { std.sys.IoError { .. } => { return 2 } }
+        return 0
+    }
+    // Some editors say how they speak.
+    if args.any({ a => a != "--stdio" }) {
+        std.sys.Stdio.eprintln(LSP_USAGE)
+        return 2
+    }
+    let state = std.sync.Shared.new_mutex<Desk>(Desk {})
+    let mouth = std.sync.Mutex.new(Mouth {})
+    let jobs = std.sync.Channel.new<Job>(0)
+    let bell = std.sync.Channel.new<bool>(0)
+    scope {
+        let ear = fork {
+            let code = provide { Desked(state.share()) } { listen(state, mouth, jobs, bell, version) }
+            // The editor has gone, and nobody waits for what the others are at.
+            std.os.exit(code)
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(bell)
+        }
+        let hand = fork { provide { Desked(state.share()) } { answer_jobs(state, mouth, jobs) } }
+        // Here, as only one thread may ask for the environment.
+        provide { Desked(state.share()) } { look_deep(state, mouth, bell) }
+        std.tasks.Task.join_ok(move ear)
+        std.tasks.Task.join_ok(move hand)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move bell)
+    let _ = std.sync.Mutex.into_inner(move mouth)
+    std.sync.Shared.release_mutex(move state)
+    0
+}
+
+priv fn say(mouth: std.sync.Mutex<Mouth>, text: str) needs { std.sys.Stdio } { mouth.with { mut m => m.say(text) } }
+
+/// Sends what is wrong in the document `uri`, if it still has the version `version` when the turn has come, or is still
+/// closed without one. An editor that got the older of two last would keep it.
+priv fn say_of(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, uri: str, version: Option<i64>, text: str) needs { std.sys.Stdio } {
+    mouth.with { mut m => {
+        let now = state.with_mutex { mut d => d.version_of(uri) }
+        if now == version { m.say(text) }
+    } }
+}
+
+priv fn Mouth.say(mut m: Mouth, text: str) needs { std.sys.Stdio } {
+    if m.is_over { return }
+    std.sys.Stdio.write_out(framed(text)) catch { std.sys.IoError { .. } => { m.is_over = true } }
+}
+
+/// Notes what is wrong with settings or a project, but only once.
+priv fn tell(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, why: str) needs { std.sys.Stdio } {
+    let text = why.trim_end().clone()
+    if text == "" { return }
+    let is_known = state.with_mutex { mut d => !d.said.insert(text.clone()) }
+    if is_known { return }
+    say(mouth, notice("window/logMessage", "{\"type\":2,\"message\":${quoted(text)}}"))
+}
+
+/// Shows the user, once, what is wrong with settings.
+priv fn warn(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, text: str) needs { std.sys.Stdio } {
+    let is_known = state.with_mutex { mut d => !d.said.insert(text.clone()) }
+    if is_known { return }
+    // Also where it can still be read once the message is closed.
+    for method in ["window/showMessage", "window/logMessage"] { say(mouth, notice(method, "{\"type\":2,\"message\":${quoted(text)}}")) }
+}
+
+// ---- What comes in ----
+
+priv fn listen(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, jobs: std.sync.Channel<Job>, bell: std.sync.Channel<bool>, version: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let wire = Wire {}
+    let is_ending = false
+    while wire.next() is .Some(message) {
+        let method = text_at(message, ["method"])
+        let params = inner(message, ["params"]) ?? std.json.Value.Null
+        let id = if inner(message, ["id"]) is .Some(v) { v.encode() } else { "" }
+        let uri = text_at(params, ["textDocument", "uri"])
+        match method {
+            "" => {}
+            "initialize" => {
+                begin(state, params)
+                let formats = state.with_mutex { mut d => d.formats }
+                say(mouth, answer(id, abilities(version, formats)))
+            }
+            "shutdown" => {
+                is_ending = true
+                say(mouth, answer(id, "null"))
+            }
+            "exit" => { return if is_ending { 0 } else { 1 } }
+            "textDocument/didOpen" => {
+                let edition = whole_at(params, ["textDocument", "version"])
+                if path_of(uri) is .Some(path) && project.source_ext(path) != "" {
+                    open(state, uri, path, text_at(params, ["textDocument", "text"]), edition)
+                    let _ = jobs.send(.Look(uri.clone()))
+                    let _ = bell.send(true)
+                }
+            }
+            "textDocument/didChange" => {
+                let edition = whole_at(params, ["textDocument", "version"])
+                if inner(params, ["contentChanges"]) is .Some(all) && all.len() > 0 && all.at_view(all.len() - 1) is .Some(last) {
+                    if write(state, uri, text_at(last.to_owned(), ["text"]), edition) {
+                        let _ = jobs.send(.Look(uri.clone()))
+                        let _ = bell.send(true)
+                    }
+                }
+            }
+            "textDocument/didClose" => {
+                if close(state, uri) {
+                    say_of(state, mouth, uri, .None, notice("textDocument/publishDiagnostics", "{\"uri\":${quoted(uri)},\"diagnostics\":[]}"))
+                    let rest = state.with_mutex { mut d => d.settings_rest() }
+                    for one in rest { say(mouth, one) }
+                    let _ = bell.send(true)
+                }
+            }
+            "workspace/didChangeWatchedFiles" => {
+                if inner(params, ["changes"]) is .Some(all) && hear(state, all) {
+                    let open = state.with_mutex { mut d => [p.uri.clone() for p in d.papers] }
+                    for one in open { let _ = jobs.send(.Look(one.clone())) }
+                    let _ = bell.send(true)
+                }
+            }
+            "workspace/didChangeWorkspaceFolders" => {
+                let gone = addresses(inner(params, ["event", "removed"]))
+                let come = addresses(inner(params, ["event", "added"]))
+                state.with_mutex { mut d => {
+                    d.folders.retain { f => !gone.contains(f) }
+                    d.folders.append_cloned(come)
+                } }
+            }
+            "bloodmoon/showLuau" => {
+                let wanted = text_at(params, ["uri"])
+                state.with_mutex { mut d => {
+                    d.luau_of = wanted.clone()
+                    if d.named(wanted) is .Some(i) { d.papers[i].is_stale = true }
+                } }
+                let _ = bell.send(true)
+            }
+            "textDocument/formatting" => { let _ = jobs.send(.Format { id, uri }) }
+            "textDocument/codeAction" => {
+                let from = spot_at(params, "start")
+                let to = spot_at(params, "end")
+                let kinds = kinds_asked(params)
+                if kinds.any({ k => is_asked(k, "quickfix") }) {
+                    let _ = jobs.send(.Offer { id, uri, from, to })
+                } else if kinds.any({ k => is_asked(k, FIX_ALL) }) {
+                    // It needs the types, which only the other thread has.
+                    state.with_mutex { mut d => d.wanted.push((id.clone(), uri.clone())) }
+                    let _ = bell.send(true)
+                } else {
+                    say(mouth, answer(id, "[]"))
+                }
+            }
+            _ => { if id != "" { say(mouth, refusal(id, "-32601", "bloodmoon lsp has no $method")) } }
+        }
+    }
+    1
+}
+
+priv fn whole_at(v: std.json.Value, path: Vec<str>) -> i64 {
+    let .Some(found) = inner(v, path) else { return 0 }
+    found.as_i64() ?? 0
+}
+
+/// The kinds of actions that an editor asks for: "" is any, but what changes the whole document has to be asked for by name.
+priv fn kinds_asked(params: std.json.Value) -> Vec<str> {
+    let .Some(only) = inner(params, ["context", "only"]) else { return [""] }
+    let out: Vec<str> = []
+    for i in 0..only.len() { if only.at_view(i) is .Some(one) { out.push(text_at(one.to_owned(), [])) } }
+    if out.len() == 0 { [""] } else { out }
+}
+
+priv fn spot_at(params: std.json.Value, end: str) -> Spot {
+    let line = whole_at(params, ["range", end.clone(), "line"])
+    let unit = whole_at(params, ["range", end.clone(), "character"])
+    Spot { line: std.num.max(line, 0).to_u64(), unit: std.num.max(unit, 0).to_u64() }
+}
+
+/// The paths of the folders in a list of the editor.
+priv fn addresses(list: Option<std.json.Value>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let .Some(all) = list else { return out }
+    for i in 0..all.len() { if all.at_view(i) is .Some(one) && path_of(text_at(one.to_owned(), ["uri"])) is .Some(path) { out.push(path) } }
+    out
+}
+
+priv fn begin(state: std.sync.Shared<std.sync.Mutex<Desk>>, params: std.json.Value) needs { std.sys.Fs } {
+    let folders = addresses(inner(params, ["workspaceFolders"]))
+    if folders.len() == 0 && path_of(text_at(params, ["rootUri"])) is .Some(path) { folders.push(path) }
+    let lints = inner(params, ["initializationOptions", "lint"]) != .Some(.Bool { value: false })
+    let counts = inner(params, ["initializationOptions", "typeErrors"]) == .Some(.Bool { value: true })
+    let formats = inner(params, ["initializationOptions", "format"]) != .Some(.Bool { value: false })
+    let names_versions = inner(params, ["capabilities", "workspace", "workspaceEdit", "documentChanges"]) == .Some(.Bool { value: true })
+    state.with_mutex { mut d => {
+        d.folders = folders.clone()
+        d.lints = lints
+        d.counts = counts
+        d.formats = formats
+        d.names_versions = names_versions
+    } }
+}
+
+priv fn abilities(version: str, formats: bool) -> str {
+    "{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1},\"documentFormattingProvider\":$formats,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",${quoted(FIX_ALL)}]},\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true}}},\"serverInfo\":{\"name\":\"bloodmoon\",\"version\":${quoted(version[..version.find(" ") ?? version.len()].clone())}}}"
+}
+
+priv fn open(state: std.sync.Shared<std.sync.Mutex<Desk>>, uri: str, path: str, text: str, version: i64) {
+    let key = rojo.key(path)
+    state.with_mutex { mut d => {
+        d.papers.retain { p => p.key != key }
+        d.turns += 1
+        d.papers.push(Paper { uri: uri.clone(), key: key.clone(), path: path.clone(), text: text.clone(), version, turn: d.turns })
+        d.touch(key)
+    } }
+}
+
+/// Gives the document a new text. Whether it is one that is open.
+priv fn write(state: std.sync.Shared<std.sync.Mutex<Desk>>, uri: str, text: str, version: i64) -> bool {
+    state.with_mutex { mut d => {
+        let .Some(i) = d.named(uri) else { return false }
+        d.turns += 1
+        d.papers[i].text = text.clone()
+        d.papers[i].version = version
+        d.papers[i].turn = d.turns
+        let key = d.papers[i].key.clone()
+        d.touch(key)
+        true
+    } }
+}
+
+priv fn close(state: std.sync.Shared<std.sync.Mutex<Desk>>, uri: str) -> bool {
+    state.with_mutex { mut d => {
+        let .Some(i) = d.named(uri) else { return false }
+        let path = d.papers[i].path.clone()
+        // What was typed and not saved counts no more.
+        d.forget_text(path)
+        d.papers.retain { p => p.uri != uri }
+        true
+    } }
+}
+
+/// Takes in which files changed on the disk. Whether that can change an answer.
+priv fn hear(state: std.sync.Shared<std.sync.Mutex<Desk>>, all: std.json.Value) -> bool needs { std.sys.Fs } {
+    let is_news = false
+    for i in 0..all.len() {
+        let .Some(one) = all.at_view(i) else { continue }
+        let uri = text_at(one.to_owned(), ["uri"])
+        let kind = whole_at(one.to_owned(), ["type"])
+        // One that is gone has no real path.
+        let path = path_of(uri) ?? ""
+        let is_source = project.source_ext(path) != ""
+        state.with_mutex { mut d => {
+            if kind == 2 && is_source {
+                // The editor's own save of what it shows.
+                if d.at(rojo.key(path)) is .Some(_) {
+                    let _ = d.texts.remove(path)
+                    return
+                }
+                d.forget_text(path)
+            } else {
+                d.forget()
+                // It may be the settings, and what is still wrong with them is worth another word.
+                d.said = Set.new()
+            }
+            is_news = true
+        } }
+    }
+    is_news
+}
+
+// ---- What takes a moment ----
+
+priv fn answer_jobs(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, jobs: std.sync.Channel<Job>) needs { std.sys.Fs, std.sys.Stdio } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => { return } }
+        match job {
+            .Look(uri) => look(state, mouth, uri)
+            .Format { id, uri } => {
+                let edits = reformatted(state, mouth, uri)
+                say(mouth, answer(id, edits))
+            }
+            .Offer { id, uri, from, to } => {
+                let paper = state.with_mutex { mut d => d.paper(uri) }
+                let said = "[]"
+                if paper is .Some(p) && p.shown_text == p.text {
+                    let lines = Lines.of(p.text)
+                    said = offers(p, lines.byte_of(p.text, from), lines.byte_of(p.text, to), state.with_mutex { mut d => d.names_versions })
+                }
+                say(mouth, answer(id, said))
+            }
+        }
+    }
+}
+
+/// The project file of an open document, looked for once.
+priv fn home_for(state: std.sync.Shared<std.sync.Mutex<Desk>>, p: Paper) -> str needs { std.sys.Fs } {
+    if p.home is .Some(known) { return known.clone() }
+    let age = state.with_mutex { mut d => d.age }
+    let found = home_of(p.path)
+    let home = if found is .Some(one) { one.0.clone() } else { "" }
+    state.with_mutex { mut d => {
+        if found is .Some(one) { d.ways.insert(home.clone(), one.1.clone()) }
+        if d.age == age && d.at(p.key) is .Some(i) { d.papers[i].home = .Some(home.clone()) }
+    } }
+    home
+}
+
+/// What the rules without types find in `p`, a document of the project file `home`. Nothing while it does not parse.
+priv fn alone(state: std.sync.Shared<std.sync.Mutex<Desk>>, p: Paper, home: str) -> Option<Vec<lint.Finding>> needs { std.sys.Fs } fails { settings.Bad } {
+    let lints = state.with_mutex { mut d => d.lints }
+    if !lints { return .Some([]) }
+    let (_, config) = config_for(home)?
+    let known = state.with_mutex { mut d => d.ways.lookup(home) }
+    // Forgotten in between: then the document is looked at again.
+    let .Some(ways) = known else { return .None }
+    config.take_project(ways.type_roots, ways.aliases)
+    seen_alone(p.path, p.text, ways, config)
+}
+
+/// Shows what the rules without types find, with what the others found before, as far as that still stands.
+priv fn look(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, uri: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let paper = state.with_mutex { mut d => d.paper(uri) }
+    let .Some(p) = paper else { return }
+    let home = home_for(state, p)
+    let found: Vec<lint.Finding> = []
+    if home != "" {
+        let why: Option<str> = .None
+        let now = try { alone(state, p, home)? } catch { settings.Bad { text } => {
+            warn(state, mouth, text)
+            why = .Some(text.clone())
+            Option<Vec<lint.Finding>>.Some([])
+        } }
+        let news = state.with_mutex { mut d => d.settings_are(home, why) }
+        for one in news { say(mouth, one) }
+        found = if now is .Some(some) { joined(some, moved(p.late, p.late_text, p.text)) } else { moved(p.shown, p.shown_text, p.text) }
+    }
+    show(state, mouth, p, found)
+}
+
+/// Shows `found` in the document, unless it has another text by now.
+priv fn show(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, p: Paper, found: Vec<lint.Finding>) needs { std.sys.Stdio } {
+    let is_new = state.with_mutex { mut d => {
+        let .Some(i) = d.named(p.uri) else { return false }
+        if d.papers[i].version != p.version { return false }
+        // Nothing is said twice.
+        let is_same = d.papers[i].shown.len() == 0 && found.len() == 0
+        d.papers[i].shown = found.clone()
+        d.papers[i].shown_text = p.text.clone()
+        !is_same
+    } }
+    if !is_new { return }
+    say_of(state, mouth, p.uri, .Some(p.version), shown(p.uri, p.version, p.text, found))
+}
+
+/// The edits that format a document, as JSON.
+priv fn reformatted(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, uri: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let paper = state.with_mutex { mut d => d.paper(uri) }
+    let .Some(p) = paper else { return "null" }
+    let folder = rojo.parent(p.path)
+    let home = home_for(state, p)
+    if home != "" { folder = rojo.parent(home) }
+    // `bloodmoon fmt` is run where the whole is, and reads what to leave out there.
+    let widest: Option<str> = .None
+    let folders = state.with_mutex { mut d => d.folders.clone() }
+    for f in folders { if rojo.is_under(p.path, f) && f.len() > (widest ?? "").len() { widest = .Some(f.clone()) } }
+    if widest is .Some(f) { folder = f.clone() }
+    try {
+        let ignored = format.Ignored.read(folder, [rojo.join(folder, ".gitignore"), rojo.join(folder, ".prettierignore")])?
+        if ignored.has(p.path, false) { return "null" }
+        let options = format.Settings.at(folder)
+        let asked = options.options_for(p.path)?
+        for text in options.warnings { tell(state, mouth, text) }
+        let now = format.format_text(p.path, p.text, asked)?
+        let .Some(c) = change_of(p.text, now) else { return "[]" }
+        "[{\"range\":${Lines.of(p.text).range(p.text, c.start, c.end)},\"newText\":${quoted(c.text)}}]"
+    } catch {
+        format.BadSettings { text } => {
+            warn(state, mouth, text)
+            "null"
+        }
+        format.Trouble { line, column, text } => {
+            say(mouth, notice("window/logMessage", "{\"type\":2,\"message\":${quoted("${p.path}:$line:$column: not formatted: $text")}}"))
+            "null"
+        }
+    }
+}
+
+// ---- What takes longer ----
+
+priv fn look_deep(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, bell: std.sync.Channel<bool>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let projects: Vec<project.Around> = []
+    let last = std.sys.Clock.wall().ns
+    loop {
+        match bell.recv_timeout(IDLE) {
+            .Ok(_) => {}
+            .Err(.Timeout) => {
+                projects = []
+                continue
+            }
+            .Err(_) => { return }
+        }
+        // The key that ends a rest. What it needs is asked anew while the user goes on.
+        let now = std.sys.Clock.wall().ns
+        if now - last > TRUSTED { state.with_mutex { mut d => d.forget() } }
+        // Whoever saves waits for the fixes, so these come before the pause.
+        fix_wanted(state, mouth, mut projects)
+        while bell.recv_timeout(PAUSE) is .Ok(_) { fix_wanted(state, mouth, mut projects) }
+        while bell.len() == 0 {
+            let lints = state.with_mutex { mut d => d.lints }
+            let next = state.with_mutex { mut d => {
+                let best: Option<u64> = .None
+                for i in 0..d.papers.len() {
+                    if d.papers[i].is_stale && (best is .None || d.papers[i].turn > d.papers[best ?? 0].turn) { best = .Some(i) }
+                }
+                let .Some(i) = best else { return Option<Paper>.None }
+                d.papers[i].is_stale = false
+                .Some(d.papers[i].clone())
+            } }
+            let .Some(p) = next else { break }
+            let home = home_for(state, p)
+            let shows = state.with_mutex { mut d => d.luau_of == p.uri }
+            if home == "" {
+                if shows { say_of(state, mouth, p.uri, .Some(p.version), told_luau(p.uri, p.version, Made { lacks: "No project has this file." })) }
+                continue
+            }
+            let at = place_of(mut projects, home)
+            let seen = seen_whole(mut projects[at], p.path, lints, shows) catch {
+                project.Refused { text, files, problems, .. } => {
+                    tell(state, mouth, refused_text(text, files, problems))
+                    if shows { say_of(state, mouth, p.uri, .Some(p.version), told_luau(p.uri, p.version, Made { lacks: "The project cannot be read." })) }
+                    continue
+                }
+            }
+            for text in seen.notes { tell(state, mouth, text) }
+            for text in seen.warnings { warn(state, mouth, text) }
+            settle(state, mouth, p, seen)
+            if seen.made is .Some(made) { say_of(state, mouth, p.uri, .Some(p.version), told_luau(p.uri, p.version, made)) }
+        }
+        // A project that nothing is open of takes no memory.
+        let homes = state.with_mutex { mut d => [(p.home ?? "").clone() for p in d.papers] }
+        projects.retain { w => homes.contains(w.place) }
+        last = std.sys.Clock.wall().ns
+    }
+}
+
+/// Where the project of the project file `home` is among `projects`, which it joins if need be.
+priv fn place_of(mut projects: Vec<project.Around>, home: str) -> u64 {
+    let at = projects.find_index({ w => w.place == home }) ?? projects.len()
+    if at == projects.len() { projects.push(project.Around.kept(home)) }
+    at
+}
+
+/// Why a project cannot be read.
+priv fn refused_text(text: str, files: Vec<syntax.SourceFile>, problems: Vec<syntax.Problem>) -> str { if problems.len() == 0 { text.clone() } else { report.write(files, problems, .Plain) } }
+
+/// Answers whoever waits for the fixes of a whole document.
+priv fn fix_wanted(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, mut projects: Vec<project.Around>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let all = state.with_mutex { mut d => std.mem.take(mut d.wanted) }
+    for one in all { say(mouth, answer(one.0, all_fixed(state, mouth, mut projects, one.1))) }
+}
+
+/// The action that fixes all of the document `uri`, in a list, which is empty when there is nothing to fix.
+priv fn all_fixed(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, mut projects: Vec<project.Around>, uri: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let (paper, lints, names_versions) = state.with_mutex { mut d => (d.paper(uri), d.lints, d.names_versions) }
+    let .Some(p) = paper else { return "[]" }
+    if !lints { return "[]" }
+    // All of it was looked at since the last change.
+    if !p.is_stale && p.late_text == p.text && p.shown_text == p.text && !p.shown.any({ f => f.fix is .Some(_) }) { return "[]" }
+    let home = home_for(state, p)
+    if home == "" { return "[]" }
+    let at = place_of(mut projects, home)
+    let done = repair(mut projects[at], p.path, p.text) catch {
+        project.Refused { text, files, problems, .. } => {
+            tell(state, mouth, refused_text(text, files, problems))
+            return "[]"
+        }
+    }
+    for text in done.warnings { warn(state, mouth, text) }
+    tell(state, mouth, done.why)
+    let .Some(now) = done.text else { return "[]" }
+    "[${fix_all(p, now, names_versions)}]"
+}
+
+/// Shows what was seen of `p` with types, and keeps what shows only with them.
+priv fn settle(state: std.sync.Shared<std.sync.Mutex<Desk>>, mouth: std.sync.Mutex<Mouth>, p: Paper, seen: Seen) needs { std.sys.Fs, std.sys.Stdio } {
+    let found: Vec<lint.Finding> = seen.found ?? []
+    let late: Vec<lint.Finding> = []
+    if seen.found is .Some(_) {
+        let some = try { alone(state, p, home_for(state, p))? ?? [] } catch { settings.Bad { .. } => [] }
+        late = without(found, some)
+    }
+    let (is_current, is_counted) = state.with_mutex { mut d => {
+        let .Some(i) = d.named(p.uri) else { return (false, false) }
+        d.papers[i].reached = seen.reached.clone()
+        if seen.found is .None { return (false, false) }
+        d.papers[i].late = late.clone()
+        d.papers[i].late_text = p.text.clone()
+        let is_news = d.counts && d.papers[i].type_errors != seen.type_errors
+        d.papers[i].type_errors = seen.type_errors
+        (d.papers[i].version == p.version, is_news)
+    } }
+    if is_counted { say(mouth, notice("bloodmoon/typeErrors", "{\"uri\":${quoted(p.uri)},\"count\":${seen.type_errors}}")) }
+    if is_current { show(state, mouth, p, found) }
+}

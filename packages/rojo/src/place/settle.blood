@@ -1,0 +1,300 @@
+namespace place
+
+// What a script can set and no file has. A project may say it all the same, so a file gets the property that Roblox
+// keeps it in: the `CFrame` for a `Position`, the `TimeOfDay` for a `ClockTime`. What a file has no place for is told.
+
+/// What becomes of a property in a file.
+priv enum Fate {
+    Kept
+    /// The property `to` has it, changed by `by`.
+    Goes { to: str, by: str }
+    /// No file has it.
+    Lost
+}
+
+/// Gives `root` and all below it the properties that a file has, instead of those that only a script can set. Of two that mean the
+/// same one the later counts, as when a script sets them in turn. Gives a line to tell for each property that no file can hold.
+pub fn settle(mut root: Node, mut data: Database) -> Vec<str> {
+    let s = Settler {}
+    s.settle_all(mut root, mut data)
+    s.told()
+}
+
+/// It keeps what it finds out of each property, as a place has thousands of the same ones.
+priv struct Settler {
+    /// The first one is `Kept`.
+    fates: Vec<Fate> = [.Kept]
+    /// By class and name, where in `fates` it is.
+    at: Map<str, Map<str, u64>> = Map.new()
+    lost: Vec<Lost> = []
+}
+
+/// A property of a class that files do not keep, and the name of the first instance that had it.
+priv struct Lost { class: str, property: str, first: str, count: u64 }
+
+priv fn Settler.settle_all(mut s: Settler, mut n: Node, mut data: Database) {
+    let is_plain = for p in n.properties {
+        if s.fate(n.class, p.name, mut data) != 0 { break false }
+    } else { true }
+    if !is_plain {
+        let all = std.mem.replace(mut n.properties, [])
+        // The second axis follows the first, whichever was said first.
+        let second = all.find_index({ p => p.name == "SecondaryAxis" }) ?? all.len()
+        let first = all.find_index({ p => p.name == "Axis" || p.name == "PrimaryAxis" }) ?? 0
+        if second < first { all.swap(second, first) }
+        for p in all {
+            let i = s.fate(n.class, p.name, mut data)
+            let fate = s.fates[i].clone()
+            if fate is .Goes { to, by } {
+                let new = turned(by, p.value, n.property(to))
+                if new is .Some(v) {
+                    n.set(to, v.clone())
+                    continue
+                }
+                fate = .Lost
+            }
+            // All projects that began long ago have this one, and it cannot be anything else.
+            let is_usual = p.name == "FilteringEnabled" && p.value is .Bool(true)
+            if fate is .Lost && !is_usual { s.lose(n, p.name) }
+            n.set(p.name, p.value.clone())
+        }
+    }
+    for child in mut n.children { s.settle_all(mut child, mut data) }
+}
+
+priv fn Settler.told(s: Settler) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in s.lost {
+        let others = if l.count == 1 { "" } else if l.count == 2 { " and of 1 other" } else { " and of ${l.count - 1} others" }
+        let instead = instead_of(l.property)
+        let advice = if is_idle(l.property) { "It does nothing in Roblox any more" } else if instead == "" { "A script can set it when the game runs" } else { "Use $instead" }
+        out.push("Roblox's files do not keep the ${l.property} of the ${l.class} ${l.first}$others, so Studio may not see it. $advice")
+    }
+    out
+}
+
+priv fn Settler.lose(mut s: Settler, n: Node, name: str) {
+    for l in mut s.lost {
+        if l.property == name && l.class == n.class {
+            l.count += 1
+            return
+        }
+    }
+    s.lost.push(Lost { class: n.class.clone(), property: name.clone(), first: n.name.clone(), count: 1 })
+}
+
+priv fn Settler.fate(mut s: Settler, class: str, name: str, mut data: Database) -> u64 {
+    if s.at.get_view(class) is .Some(all) && all.lookup(name) is .Some(i) { return i }
+    let fate = fate_of(class, name, mut data)
+    let i: u64 = 0
+    if !(fate is .Kept) {
+        i = s.fates.len()
+        s.fates.push(move fate)
+    }
+    let all = s.at.remove(class) ?? Map.new()
+    all.insert(name.clone(), i)
+    s.at.insert(class.clone(), move all)
+    i
+}
+
+priv fn fate_of(class: str, name: str, mut data: Database) -> Fate {
+    // The database says that files have it. No file that Studio wrote does.
+    if class == "Lighting" && name == "ClockTime" { return .Goes { to: "TimeOfDay", by: "clock" } }
+    let .Some(found) = data.described(class, name) else { return .Kept }
+    if found.stored is .Moved { by, to } {
+        if to.len() != 1 { return .Kept }
+        // `ColorMap` became `ColorMapContent`, which a decal keeps as its `TextureContent`.
+        if is_stored(class, to[0], mut data) { return .Goes { to: to[0].clone(), by: by.clone() } }
+        return if name == "ColorMap" && is_stored(class, "TextureContent", mut data) { .Goes { to: "TextureContent", by: by.clone() } } else { .Lost }
+    }
+    if !(found.stored is .Never) { return .Kept }
+    let (to, by) = home_of(class, name, found.kind, mut data)
+    if to != "" && is_stored(class, to, mut data) { return .Goes { to, by } }
+    .Lost
+}
+
+priv fn is_stored(class: str, name: str, mut data: Database) -> bool { data.known(class, name) is .Some(k) && k.written != "" }
+
+/// Whether it does nothing any more.
+priv fn is_idle(name: str) -> bool {
+    match name {
+        "FilteringEnabled" | "InterpolationThrottling" | "ShadowColor" | "AutoColorCharacters" | "Shiny" | "Specular" | "Elasticity" | "Friction" | "Localize" => true
+        _ => false
+    }
+}
+
+/// The property that Roblox changes when a script sets this one, and how. ("", "") when that is none, or cannot be said.
+priv fn home_of(class: str, name: str, kind: Kind, mut data: Database) -> (str, str) {
+    // The colors of old, such as `TextColor`: those of today end in a 3.
+    if kind is .Value(of) && of == "BrickColor" { return ("${name}3", "BrickColorToColor3") }
+    match name {
+        "Position" => ("CFrame", "place")
+        "Orientation" => ("CFrame", "turn")
+        "Rotation" => if data.described(class, "Anchored") is .Some(_) { ("CFrame", "turn XYZ") } else { ("", "") }
+        "Axis" | "PrimaryAxis" => ("CFrame", "first axis")
+        "SecondaryAxis" => ("CFrame", "second axis")
+        "GripPos" => ("Grip", "place")
+        "AttachmentPos" => ("AttachmentPoint", "place")
+        "WorldPivot" => ("WorldPivotData", "pivot")
+        "Enabled" => ("Disabled", "not")
+        "AssemblyLinearVelocity" => ("Velocity", "")
+        "AssemblyAngularVelocity" => ("RotVelocity", "")
+        "Health" => ("Health_XML", "")
+        "maxHealth" => ("MaxHealth", "")
+        "MaxFrictionTorque" => ("MaxFrictionTorqueXml", "")
+        "FluidFidelity" => ("FluidFidelityInternal", "")
+        "InputSink" => ("Sink", "")
+        "Style" => ("style", "")
+        "Value" | "ConstrainedValue" => ("value", "")
+        "ColorMapContent" => ("TextureContent", "")
+        "FontSize" => ("TextSize", "size")
+        "TextWrap" => ("TextWrapped", "")
+        "Pitch" => ("PlaybackSpeed", "")
+        "MinDistance" => ("RollOffMinDistance", "")
+        "Color" => ("SparkleColor", "")
+        "DevelopmentLanguage" => ("SourceLocaleId", "")
+        _ => ("", "")
+    }
+}
+
+/// What an author can write instead of a property that files do not keep, or "".
+priv fn instead_of(name: str) -> str {
+    match name {
+        "Transparency" => "BackgroundTransparency and TextTransparency"
+        "Rotation" => "Orientation"
+        "WorldPosition" | "WorldOrientation" | "WorldCFrame" | "WorldAxis" | "WorldSecondaryAxis" => "Position and Orientation, which are relative to the part"
+        "GripForward" | "GripRight" | "GripUp" => "Grip"
+        "AttachmentForward" | "AttachmentRight" | "AttachmentUp" => "AttachmentPoint"
+        "DiagonalFieldOfView" | "MaxAxisFieldOfView" => "FieldOfView"
+        "VelocitySpread" => "SpreadAngle"
+        "AssetId" => "Asset"
+        _ => ""
+    }
+}
+
+/// The value for the property that has `v` in a file, which was `old` so far. `.None` when `v` is of a wrong kind or means nothing.
+priv fn turned(by: str, v: Value, old: Option<view Value>) -> Option<Value> {
+    match by {
+        "" => .Some(v.clone())
+        "not" => if v is .Bool(b) { .Some(.Bool(!b)) } else { .None }
+        "pivot" => if v is .CFrame(c) { .Some(.OptionalCFrame(.Some(c))) } else { .None }
+        "size" => if v is .Enum(n) && n < SIZES.len() { .Some(.Float32(SIZES[n.to_u64()])) } else { .None }
+        "clock" => if v is .Float32(hours) { .Some(.String(time_of(hours.to_f64()))) } else { .None }
+        "BrickColorToColor3" => {
+            let .BrickColor(n) = v else { return .None }
+            let c = brick_color(n) ?? return .None
+            .Some(.Color3(Vector3 { x: c.r.to_f32() / 255.0, y: c.g.to_f32() / 255.0, z: c.b.to_f32() / 255.0 }))
+        }
+        "place" | "turn" | "turn XYZ" | "first axis" | "second axis" => {
+            let .Vector3(to) = v else { return .None }
+            let c = if old is .Some(.CFrame(known)) { known } else { oriented(Vector3 { x: 0.0, y: 0.0, z: 0.0 }) }
+            .Some(.CFrame(moved(by, to, c) ?? return .None))
+        }
+        _ => migrated(by, v)
+    }
+}
+
+/// The pixels of each item of the enum `FontSize`.
+priv const SIZES: [f32; 15] = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 18.0, 24.0, 36.0, 48.0, 28.0, 32.0, 42.0, 60.0, 96.0]
+
+/// A time in hours as files have it, such as 06:30:00. A day has 24, whatever number was given.
+priv fn time_of(hours: f64) -> str {
+    let rest = hours % 24.0
+    if rest < 0.0 { rest += 24.0 }
+    // A NaN is midnight.
+    let seconds = if rest >= 0.0 { (rest * 3600.0 + 0.5).to_u64() % 86400 } else { 0 }
+    "${two(seconds / 3600)}:${two(seconds / 60 % 60)}:${two(seconds % 60)}"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// `c` with another place, rotation or axis.
+priv fn moved(by: str, to: Vector3, c: CFrame) -> Option<CFrame> {
+    match by {
+        "place" => .Some(CFrame { at: to, ..c })
+        "turn" => .Some(CFrame { at: c.at, ..oriented(to) })
+        "turn XYZ" => .Some(CFrame { at: c.at, ..rotated(to) })
+        _ => {
+            // Each axis is a column. The second one is kept at a right angle to the first.
+            let is_first = by == "first axis"
+            let a = unit(if is_first { to } else { Vector3 { x: c.x.x, y: c.y.x, z: c.z.x } }) ?? return .None
+            let near = if is_first { Vector3 { x: c.x.y, y: c.y.y, z: c.z.y } } else { to }
+            let along = near.x * a.x + near.y * a.y + near.z * a.z
+            let b = unit(Vector3 { x: near.x - along * a.x, y: near.y - along * a.y, z: near.z - along * a.z }) ?? {
+                if !is_first { return .None }
+                // The first axis took the place of the second, which goes where the first one was. A `SecondaryAxis` may still come.
+                unit(Vector3 { x: c.x.x, y: c.y.x, z: c.z.x }) ?? return .None
+            }
+            let z = across(a, b)
+            .Some(CFrame {
+                at: c.at
+                x: Vector3 { x: a.x, y: b.x, z: z.x }
+                y: Vector3 { x: a.y, y: b.y, z: z.y }
+                z: Vector3 { x: a.z, y: b.z, z: z.z }
+            })
+        }
+    }
+}
+
+/// `v` with the length 1. `.None` when it has next to none.
+priv fn unit(v: Vector3) -> Option<Vector3> {
+    let long = std.f32.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+    if long > 0.0001 { .Some(Vector3 { x: v.x / long, y: v.y / long, z: v.z / long }) } else { .None }
+}
+
+/// The rotation of a `Rotation` in degrees, at the origin: around Z first, then Y, then X, as the axes stand.
+priv fn rotated(degrees: Vector3) -> CFrame {
+    let (sx, cx) = sine_and_cosine(degrees.x.to_f64())
+    let (sy, cy) = sine_and_cosine(degrees.y.to_f64())
+    let (sz, cz) = sine_and_cosine(degrees.z.to_f64())
+    CFrame {
+        at: Vector3 { x: 0.0, y: 0.0, z: 0.0 }
+        x: row(cy * cz, 0.0 - cy * sz, sy)
+        y: row(cx * sz + sx * sy * cz, cx * cz - sx * sy * sz, 0.0 - sx * cy)
+        z: row(sx * sz - cx * sy * cz, sx * cz + cx * sy * sz, cx * cy)
+    }
+}
+
+/// The rotation of an `Orientation` in degrees, at the origin: around Y first, then X, then Z.
+priv fn oriented(degrees: Vector3) -> CFrame {
+    let (sx, cx) = sine_and_cosine(degrees.x.to_f64())
+    let (sy, cy) = sine_and_cosine(degrees.y.to_f64())
+    let (sz, cz) = sine_and_cosine(degrees.z.to_f64())
+    CFrame {
+        at: Vector3 { x: 0.0, y: 0.0, z: 0.0 }
+        x: row(cy * cz + sy * sx * sz, sy * sx * cz - cy * sz, sy * cx)
+        y: row(cx * sz, cx * cz, 0.0 - sx)
+        z: row(cy * sx * sz - sy * cz, sy * sz + cy * sx * cz, cy * cx)
+    }
+}
+
+/// A row without a zero below zero.
+priv fn row(x: f64, y: f64, z: f64) -> Vector3 { Vector3 { x: (x + 0.0).to_f32(), y: (y + 0.0).to_f32(), z: (z + 0.0).to_f32() } }
+
+/// The sine and the cosine of an angle in degrees. Those of a right angle are whole.
+priv fn sine_and_cosine(degrees: f64) -> (f64, f64) {
+    let all = degrees % 360.0
+    let turns: u64 = 0
+    if all < 0.0 { all += 360.0 }
+    // What is left is between -45 and 45 degrees, where both series end soon.
+    while all > 45.0 {
+        all -= 90.0
+        turns += 1
+    }
+    let x = all * 0.017453292519943295
+    let sine = x
+    let cosine: f64 = 1.0
+    let term = x
+    for k in 2..18 {
+        // The term with the power `k` of the series of e, whose signs go two by two.
+        term = term * x / k.to_f64()
+        let signed = if k % 4 < 2 { term } else { 0.0 - term }
+        if k % 2 == 0 { cosine += signed } else { sine += signed }
+    }
+    match turns % 4 {
+        0 => (sine, cosine)
+        1 => (cosine, 0.0 - sine)
+        2 => (0.0 - sine, 0.0 - cosine)
+        _ => (0.0 - cosine, sine)
+    }
+}

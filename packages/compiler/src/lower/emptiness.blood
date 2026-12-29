@@ -1,0 +1,59 @@
+namespace lower
+
+/// What the `map.size()` at `id`, of a `Map` or a `Set`, is asked for when it is only whether anything is
+/// there. `next(map)` tells that without counting, and the macro then gives the answer to the whole question
+/// around it, not a number: `.Some(true)` when that is whether it is empty, as in `map.size() === 0`.
+pub fn Lower.asks_empty(mut l: Lower, a: syntax.Ast, id: u32) -> Option<bool> {
+    let .Some(empty) = against_nothing(a, id) else { return .None }
+    // `map?.size()` may also be `undefined`, which is neither.
+    if l.maybe(l.c.node_ty[id], .Undefined) { return .None }
+    let .Call { callee, .. } = a.nodes[id].data else { return .None }
+    let .One(found) = l.choice(a, a.skip_down(callee)) else { return .None }
+    if found.name != "size" || !(found.owner == "ReadonlyMap" || found.owner == "ReadonlySet") { return .None }
+    .Some(empty)
+}
+
+/// Whether the count that the call `id` gives is only asked for whether it is 0, by a comparison or as a
+/// condition: `.Some(true)` when what is asked is that it is, and `.Some(false)` when it is that it is not.
+pub fn against_nothing(a: syntax.Ast, id: u32) -> Option<bool> {
+    let .Call { args, .. } = a.nodes[id].data else { return .None }
+    if args.len() > 0 { return .None }
+    let child = a.skip_up(id)
+    let up = a.parent(child)
+    match a.nodes[up].data {
+        .Binary { op, left, right } => {
+            let first = left == child
+            let .Num(text) = a.nodes[a.skip_down(if first { right } else { left })].data else { return .None }
+            compared(op, text, first)
+        }
+        // The test of a `do` takes its `!` off and turns the loop around.
+        .Unary { op: .Not, .. } => .Some(!(a.nodes[a.parent(up)].data is .Do { cond, .. } && cond == up))
+        .If { cond, .. } | .While { cond, .. } | .Do { cond, .. } | .Cond { cond, .. } => if cond == child { .Some(false) } else { .None }
+        .For { cond, .. } => if cond == Option<u32>.Some(child) { .Some(false) } else { .None }
+        _ => .None
+    }
+}
+
+/// Whether `size op number` says that nothing is there, `.Some(true)`, or that something is. `first` when the
+/// size stands on the left.
+priv fn compared(op: syntax.Op, number: str, first: bool) -> Option<bool> {
+    if number == "0" {
+        return match op {
+            .Eq => .Some(true)
+            .Ne => .Some(false)
+            .Gt => if first { .Some(false) } else { .None }
+            .Lt => if first { .None } else { .Some(false) }
+            .Le => if first { .Some(true) } else { .None }
+            .Ge => if first { .None } else { .Some(true) }
+            _ => .None
+        }
+    }
+    if number != "1" { return .None }
+    match op {
+        .Ge => if first { .Some(false) } else { .None }
+        .Le => if first { .None } else { .Some(false) }
+        .Lt => if first { .Some(true) } else { .None }
+        .Gt => if first { .None } else { .Some(true) }
+        _ => .None
+    }
+}

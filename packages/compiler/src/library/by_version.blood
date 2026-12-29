@@ -1,0 +1,39 @@
+// Translated from TypeScript's moduleNameResolver.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace library
+
+// Declarations that a package keeps elsewhere for our TypeScript, for `types` and `/// <reference types="..." />`. What a
+// mapping has no declarations for is looked for as if there was none, as 7.1.2 does.
+
+/// The declarations that the mapping in `about`, the `package.json` of the folder `dir`, has for the package itself, whose
+/// entry is `entry`.
+priv fn main_by_version(dir: str, about: str, entry: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    let named = rojo.normalize(std.path.join(dir, entry ?? "index"))
+    let root = rojo.normalize(dir)
+    if !rojo.is_under(named, root) { return .None }
+    by_mapping(root, about, rojo.relative(root, named))
+}
+
+/// The declarations `name` means in the folder `modules`: those of a package, or of a file or folder of one.
+priv fn in_package(modules: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let whole = std.path.join(modules, name)
+    let parts = name.split("/")
+    let own: u64 = if name.starts_with("@") { 2 } else { 1 }
+    if parts.len() > own {
+        if is_file(std.path.join(whole, "package.json")) && file_or_dir(whole) is .Some(found) { return .Some(found) }
+        let package = if own == 2 { "${parts[0]}/${parts[1]}" } else { parts[0].clone() }
+        let root = std.path.join(modules, package)
+        if read(std.path.join(root, "package.json")) is .Some(about) && by_mapping(root, about, name[package.len() + 1..].clone()) is .Some(found) { return .Some(found) }
+    }
+    file_or_dir(whole)
+}
+
+/// The declarations that the mapping in `about`, the `package.json` of the folder `root`, has for `name`.
+priv fn by_mapping(root: str, about: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    if !about.contains("typesVersions") { return .None }
+    let given = std.json.Value.parse(about) catch { std.json.Bad { .. } => { return .None } }
+    let .Some(paths) = version_paths(given, .Types) else { return .None }
+    for t in mapped(paths, name, .Types) ?? [] {
+        if entry_file(rojo.normalize(std.path.join(root, t))) is .Some(found) { return .Some(found) }
+    }
+    .None
+}

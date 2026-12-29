@@ -1,0 +1,32 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Places that are written under one of several keys, and booleans joined bit by bit.
+
+/// Reports `&`, `|` and `^` between two booleans.
+pub fn Checker.joins_booleans(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, x: u32, y: u32) -> bool {
+    let instead = match op {
+        .BitAnd => "&&"
+        .BitOr => "||"
+        .BitXor => "!=="
+        _ => { return false }
+    }
+    if c.t.is_any(x) || c.t.is_any(y) || c.is_never(x) || c.is_never(y) || !c.assignable(a, x, BOOL) || !c.assignable(a, y, BOOL) { return false }
+    c.report(id, 2447, "The '${a.operator_text(id)}' operator is not allowed for boolean types. Consider using '$instead' instead.")
+    true
+}
+
+/// What `target` takes, which reads as `held`: `o[k]` takes what suits every key `k` can be.
+pub fn Checker.written_slot(mut c: Checker, a: syntax.Ast, target: u32, held: u32) -> u32 {
+    let .Index { object, index, .. } = a.nodes[target].data else { return held }
+    let keys = c.sorted_parts(a, c.node_ty[index])
+    if keys.len() < 2 { return held }
+    let base = c.non_null(c.node_ty[object])
+    let types: Vec<u32> = []
+    for k in keys {
+        let .Some(named) = c.key_from(k) else { return held }
+        let .Some(p) = c.prop(a, base, named.0) else { return held }
+        types.push(c.taken_by(a, base, p.name) ?? c.own_type(p))
+    }
+    c.intersect(a, types)
+}

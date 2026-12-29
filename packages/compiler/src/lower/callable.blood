@@ -1,0 +1,63 @@
+namespace lower
+
+// Most values are strings, numbers and the like, which nothing calls. What is asked of the signatures
+// of a type is answered for these from the type alone: the checker's answer is always no signature,
+// and it makes types and lists on the way.
+
+/// Whether a type of this kind has no signatures, to call or to construct: `Checker.sigs_of` gives none.
+priv fn is_inert(kind: check.Kind) -> bool {
+    kind is .Str | .StrLit { .. } | .Num | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } | .Undefined | .Null | .Void | .Never
+        | .Any | .Unknown | .BigInt | .BigLit { .. } | .Symbol | .UniqueSym { .. } | .Tpl { .. } | .Tuple { .. } | .NonPrimitive
+}
+
+priv fn is_absent(kind: check.Kind) -> bool { kind is .Undefined | .Null | .Void }
+
+/// Whether no member of `ty` has signatures.
+pub fn Lower.is_plain(l: Lower, ty: u32) -> bool {
+    let .Union(items) = l.c.t.kinds[ty] else { return is_inert(l.c.t.kinds[ty]) }
+    for i in items {
+        if !is_inert(l.c.t.kinds[i]) { return false }
+    }
+    true
+}
+
+/// The members of `ty` that may have signatures to call. Of several, the first in TypeScript 7's order decides and is told, so only
+/// those are put in order.
+pub fn Lower.called_parts(mut l: Lower, a: syntax.Ast, ty: u32) -> Vec<u32> {
+    let .Union(items) = l.c.t.kinds[ty] else { return l.c.t.parts(ty) }
+    let some = [i for i in items if !is_inert(l.c.t.kinds[i])]
+    if some.len() < 2 { return some }
+    let count: u64 = 0
+    for i in some {
+        if l.c.t.kinds[i] is .Inter(_) || l.c.calls_of(a, i).len() > 0 { count += 1 }
+    }
+    if count < 2 { some } else { l.c.sorted_parts(a, ty) }
+}
+
+/// Whether [[Lower.shared_sigs]] gives nothing for `ty`, because of a member without signatures.
+pub fn Lower.shares_none(l: Lower, ty: u32) -> bool {
+    let .Union(items) = l.c.t.kinds[ty] else { return is_inert(l.c.t.kinds[ty]) }
+    for i in items {
+        if is_inert(l.c.t.kinds[i]) && !is_absent(l.c.t.kinds[i]) { return true }
+    }
+    false
+}
+
+/// The members of `ty` that are not `null` or `undefined`: those of `Checker.non_null`, without
+/// making a type of them.
+pub fn Lower.present_parts(mut l: Lower, ty: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    match l.c.t.kinds[ty] {
+        .Union(items) => {
+            for i in items {
+                // `T & null` is left out too, and `T & "a"` can become `T` when others go.
+                if l.c.t.kinds[i] is .Inter(_) { return l.c.t.parts(l.c.non_null(ty)) }
+                if !is_absent(l.c.t.kinds[i]) { out.push(i) }
+            }
+        }
+        .Inter(_) => { return l.c.t.parts(l.c.non_null(ty)) }
+        .Undefined | .Null | .Void | .Never => {}
+        _ => out.push(ty)
+    }
+    out
+}

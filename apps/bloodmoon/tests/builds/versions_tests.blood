@@ -1,0 +1,79 @@
+namespace bloodmoon
+
+test "a package that gets or loses its typesVersions between two builds is imported from the other place" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let lamp = "$HOME/node_modules/@rbxts/lamp"
+        lay()?
+        write_at("$HOME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\", \"node_modules\": { \"@rbxts\": { \"$$path\": \"node_modules/@rbxts\" } } }, \"TS\": { \"$$path\": \"out\" } } } }")?
+        write_at("$HOME/src/b.ts", "import { lit } from \"@rbxts/lamp\";\nimport { deep } from \"@rbxts/lamp/deep\";\nprint(lit, deep);\n")?
+        // The types are the same in both places, so that nothing but the path tells.
+        for place in ["", "ts/"] {
+            write_at("$lamp/${place}index.d.ts", "export declare const lit: number;\n")?
+            write_at("$lamp/${place}deep.d.ts", "export declare const deep: number;\n")?
+        }
+        let plain = "\"name\": \"@rbxts/lamp\", \"version\": \"1.0.0\", \"main\": \"init.lua\", \"types\": \"index.d.ts\""
+        let mapped = "{ $plain, \"typesVersions\": { \">=5\": { \"*\": [\"ts/*\"] } } }"
+        let later = "{ $plain, \"typesVersions\": { \">=1000\": { \"*\": [\"ts/*\"] } } }"
+        write_at("$lamp/package.json", "{ $plain }")?
+        let cmd = project.command(["-p", HOME.clone()], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true, is_kept: true }
+        let _ = project.build_with(cmd, mut held)?
+        for step in [(mapped.clone(), true), (later, false), (mapped, true), ("{ $plain }", false)] {
+            write_at("$lamp/package.json", step.0)?
+            std.sys.Clock.Test.advance(std.time.millis(5000))
+            let _ = project.build_with(cmd, mut held)?
+            let kept = std.sys.Fs.read_text("$HOME/out/b.luau")?
+            assert kept.contains("\"lamp\", \"ts\")") == step.1 && kept.contains("\"lamp\", \"ts\", \"deep\")") == step.1
+            assert kept.contains("\"lamp\")") != step.1 && kept.contains("\"lamp\", \"deep\")") != step.1
+            // Another process, which only has what the last one wrote down.
+            assert again(shared).is_ok
+            assert std.sys.Fs.read_text("$HOME/out/b.luau")? == kept
+        }
+    }
+}
+
+test "after a package with typesVersions, a later build finds the files of another project where the first one did" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let lamp = "import { lit } from \"@rbxts/lamp\";\nimport { deep } from \"@rbxts/lamp/deep\";\n"
+    let low = "import { c } from \"../low/src/c\";\nimport * as d from \"@low/deep\";\n"
+    for imports in ["$lamp$low", "$low$lamp"] {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+            lay()?
+            write_at("$HOME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\", \"node_modules\": { \"@rbxts\": { \"$$path\": \"node_modules/@rbxts\" } } }, \"TS\": { \"$$path\": \"out\" }, \"low\": { \"$$path\": \"low/out\" } } } }")?
+            write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"baseUrl\": \".\", \"paths\": { \"@low/*\": [\"low/src/*\"] } }, \"references\": [{ \"path\": \"low\" }], \"include\": [\"src\"] }")?
+            write_at("$HOME/low/tsconfig.json", "{ \"compilerOptions\": { ${OPTIONS.replace("node_modules/@rbxts", "../node_modules/@rbxts")}, \"composite\": true, \"declaration\": true } }")?
+            write_at("$HOME/low/src/c.ts", "import { lit } from \"@rbxts/lamp\";\nimport { deep } from \"./deep\";\nexport const c = lit + deep;\n")?
+            write_at("$HOME/low/src/deep.ts", "export const deep = 1;\n")?
+            // Only TypeScript 7.1.2 takes the mapping: for roblox-ts, the package is imported from its own folder.
+            write_at("$HOME/node_modules/@rbxts/lamp/package.json", "{ \"name\": \"@rbxts/lamp\", \"version\": \"1.0.0\", \"main\": \"init.lua\", \"types\": \"index.d.ts\", \"typesVersions\": { \">=7.1\": { \"*\": [\"ts/*\"] } } }")?
+            for place in ["", "ts/"] {
+                write_at("$HOME/node_modules/@rbxts/lamp/${place}index.d.ts", "export declare const lit: number;\n")?
+                write_at("$HOME/node_modules/@rbxts/lamp/${place}deep.d.ts", "export declare const deep: number;\n")?
+            }
+            write_at("$HOME/src/b.ts", "${imports}print(lit, deep, c, d.deep);\n")?
+            // One that only has names of the other project.
+            write_at("$HOME/src/a.ts", "${low}print(c, d.deep);\n")?
+            let cmd = project.command(["-p", HOME.clone()], "/work")?
+            let held = project.Held { given: .Some(shared.clone()), is_partial: true, is_kept: true }
+            let outs = ["out/a.luau", "out/b.luau", "low/out/c.luau", "low/out/c.d.ts"]
+            let _ = project.build_with(cmd, mut held)?
+            for step in [("src/a.ts", "${low}print(d.deep, c);\n"), ("src/b.ts", "${imports}print(d.deep, c, deep, lit);\n"), ("low/src/deep.ts", "export const deep = 2;\nexport const more = 3;\n")] {
+                write_at("$HOME/${step.0}", step.1)?
+                std.sys.Clock.Test.advance(std.time.millis(5000))
+                let _ = project.build_with(cmd, mut held)?
+                let kept = [std.sys.Fs.read_text("$HOME/$f")? for f in outs]
+                assert kept[0].contains("\"low\", \"c\")") && kept[0].contains("\"low\", \"deep\")")
+                assert kept[1].contains("\"low\", \"c\")") && kept[1].contains("\"low\", \"deep\")")
+                assert kept[1].contains("\"lamp\")") && kept[1].contains("\"lamp\", \"deep\")") && !kept[1].contains("\"ts\"")
+                assert kept[2].contains("\"lamp\")")
+                // Another process, which only has what the last one wrote down, and one that has nothing.
+                assert again(shared).is_ok
+                assert [std.sys.Fs.read_text("$HOME/$f")? for f in outs] == kept
+                let new = project.Held { given: .Some(shared.clone()) }
+                let _ = project.build_with(cmd, mut new)?
+                assert [std.sys.Fs.read_text("$HOME/$f")? for f in outs] == kept
+            }
+        }
+    }
+}

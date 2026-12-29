@@ -1,0 +1,252 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What has no type and is given none by what is around it. Function expressions and the
+// parameters of class members are seen to where they are checked.
+
+/// Reports what the function `id` leaves without a type.
+pub fn Bound.untyped_function(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Func { kind, name, params, ret, body, .. } = a.nodes[id].data else { return }
+    let up = a.parent(id)
+    let is_type = a.nodes[up].data is .TFunc(_) | .TNew { .. } | .MCall(_) | .MNew(_) | .MMethod { .. } | .MAccessor { .. }
+    if is_type || kind is .Decl {
+        let at: u64 = 0
+        for p in params {
+            let .Param { name: named, ty, init, rest, .. } = a.nodes[p].data else { continue }
+            let place = at
+            at += 1
+            if ty is .Some(_) || init is .Some(_) { continue }
+            // A lone type is easily taken for one without a name.
+            if a.nodes[up].data is .TFunc(_) | .MCall(_) | .MMethod { .. } && a.nodes[named].data is .Ident(word) {
+                if is_keyword_type(word) || word == "undefined" || b.find(word, .Type) is .Some(_) {
+                    b.report(p, 7051, "Parameter has a name but no type. Did you mean 'arg$place: $word${if rest { "[]" } else { "" }}'?")
+                    continue
+                }
+            }
+            if is_beside_getter(a, id) { continue }
+            for d in untyped_param(a, p) { b.report(d.node, d.code, d.text.clone()) }
+        }
+    }
+    if ret is .Some(_) || (body is .Some(b) && !a.is_absent(b)) { return }
+    match a.nodes[up].data {
+        .MCall(_) => b.report(up, 7020, "Call signature, which lacks return-type annotation, implicitly has an 'any' return type.")
+        .MNew(_) => b.report(up, 7013, "Construct signature, which lacks return-type annotation, implicitly has an 'any' return type.")
+        .MMethod { key, .. } => b.untyped_return(a, up, key)
+        .CMethod { key, mods, .. } => {
+            let hidden = mods.access == syntax.Access.Private || a.is_private_name(key)
+            if !hidden || !(mods.declared || is_ambient(a, up)) { b.untyped_return(a, key, key) }
+        }
+        _ => {
+            if kind is .Decl && name is .Some(n) { b.untyped_return(a, n, n) }
+            if kind is .Decl && name is .None { b.report(id, 7011, "Function expression, which lacks return-type annotation, implicitly has an 'any' return type.") }
+        }
+    }
+}
+
+priv fn Bound.untyped_return(mut b: Bound, a: syntax.Ast, at: u32, name: u32) {
+    b.report(at, 7010, "'${shown(a, name)}', which lacks return-type annotation, implicitly has an 'any' return type.")
+}
+
+/// Reports what the parameter `p` leaves unsaid. That of a setter is what the getter beside it gives.
+pub fn Checker.report_untyped(mut c: Checker, a: syntax.Ast, p: u32) {
+    if c.has_getter(a, a.parent(p)) { return }
+    for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
+}
+
+/// What a parameter without a type leaves unsaid.
+priv fn untyped_param(a: syntax.Ast, p: u32) -> Vec<Diag> {
+    let .Param { name, rest, .. } = a.nodes[p].data else { return [] }
+    let out: Vec<Diag> = []
+    if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
+        untyped_items(a, name, mut out)
+        // TypeScript points at the whole of `...[]`.
+        if rest {
+            for d in mut out {
+                if d.node == name { d.node = p }
+            }
+        }
+    } else if rest {
+        out.push(Diag { node: p, code: 7019, text: "Rest parameter '${shown(a, name)}' implicitly has an 'any[]' type." })
+    } else {
+        out.push(Diag { node: p, code: 7006, text: "Parameter '${shown(a, name)}' implicitly has an 'any' type." })
+    }
+    out
+}
+
+priv fn untyped_items(a: syntax.Ast, pattern: u32, mut out: Vec<Diag>) {
+    // What holds no more than a `...` takes whatever can be gone over.
+    if is_empty_list(a, pattern) { return }
+    for i in a.children(pattern) {
+        let .PatItem { key, name, init: .None, rest } = a.nodes[i].data else { continue }
+        // What is under a key that has to be worked out is no part of the pattern's type.
+        if key is .Some(k) && a.nodes[k].data is .Computed(e) && !is_plain_key(a, e) { continue }
+        // What is left of an object needs no type.
+        if rest && a.nodes[pattern].data is .ObjPat(_) { continue }
+        if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
+            untyped_items(a, name, mut out)
+        } else {
+            out.push(Diag { node: name, code: 7031, text: "Binding element '${shown(a, name)}' implicitly has an 'any' type." })
+        }
+    }
+}
+
+/// Whether the key `[expr]` is known without looking anything up.
+priv fn is_plain_key(a: syntax.Ast, expr: u32) -> bool {
+    match a.nodes[expr].data {
+        .Str(_) | .TplText(_) | .Num(_) => true
+        .Unary { op: .Minus, expr: of } => a.nodes[of].data is .Num(_)
+        _ => false
+    }
+}
+
+/// Whether an array pattern has nothing but maybe a `...` in it.
+pub fn is_empty_list(a: syntax.Ast, pattern: u32) -> bool {
+    let .ArrPat(items) = a.nodes[pattern].data else { return false }
+    items.len() == 0 || (items.len() == 1 && a.nodes[items[0]].data is .PatItem { rest: true, .. })
+}
+
+priv fn plain_key(a: syntax.Ast, m: u32) -> Option<str> {
+    let .CField { key, .. } | .MField { key, .. } = a.nodes[m].data else { return .None }
+    match a.nodes[key].data {
+        .Ident(name) => .Some(name.clone())
+        .Str(raw) => .Some(cooked(raw))
+        .Num(text) => .Some(syntax.plain_number(text))
+        _ => .None
+    }
+}
+
+/// Whether a field before `id` has its name. The two are one to TypeScript, whose type is told of
+/// at the first.
+pub fn is_repeated(a: syntax.Ast, id: u32) -> bool {
+    let .Some(name) = plain_key(a, id) else { return false }
+    for m in a.children(a.parent(id)) {
+        if m == id { break }
+        // `accessor x` is a property of its own beside a field.
+        if is_static(a, m) == is_static(a, id) && plain_key(a, m) == Option<str>.Some(name.clone()) && !(is_auto_accessor(a, id) && !is_auto_accessor(a, m)) { return true }
+    }
+    false
+}
+
+/// Reports the member `id` of a type when it does not say what it holds.
+pub fn Bound.untyped_field(mut b: Bound, a: syntax.Ast, id: u32) {
+    if a.nodes[id].data is .MField { key, ty: .None, .. } && !is_repeated(a, id) { b.report(id, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.") }
+}
+
+/// Reports a property named `1n`, or `#name` in an object. A method named `1n` is
+/// for roblox-ts to refuse, and so is a pattern.
+pub fn Bound.check_key(mut b: Bound, a: syntax.Ast, key: u32) {
+    if a.is_private_name(key) {
+        let up = a.parent(key)
+        let held = match a.nodes[up].data {
+            .Prop { .. } => !takes_values(a, a.parent(up))
+            .MethodDef { .. } => true
+            _ => false
+        }
+        if held { b.report(key, 18016, "Private identifiers are not allowed outside class bodies.") }
+        return
+    }
+    if !a.is_bigint(key) { return }
+    let held = match a.nodes[a.parent(key)].data {
+        .Prop { .. } => !takes_values(a, a.parent(a.parent(key)))
+        .CField { .. } | .MField { .. } => true
+        _ => false
+    }
+    if held {
+        b.report(key, 1539, "A 'bigint' literal cannot be used as a property name.")
+    }
+}
+
+/// Whether the literal `id` is the whole pattern that an assignment or a loop fills. One
+/// inside another TypeScript reads as a value first, and complains.
+priv fn takes_values(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Paren(_) { at = a.parent(at) }
+    match a.nodes[a.parent(at)].data {
+        .Assign { left, .. } => left == at
+        .ForOf { init, .. } => init == at
+        _ => false
+    }
+}
+
+/// Reports the variable `id` when only its declaration could say what it holds.
+pub fn Bound.untyped_variable(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Decl { name, ty: .None, init: .None } = a.nodes[id].data else { return }
+    let up = a.parent(id)
+    let .Var { kind, .. } = a.nodes[up].data else { return }
+    if a.nodes[a.parent(up)].data is .ForOf { init, .. } && init == up { return }
+    if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
+        let found: Vec<Diag> = []
+        untyped_items(a, name, mut found)
+        for d in found { b.report(d.node, d.code, d.text.clone()) }
+    } else if kind is .Const || is_ambient(a, id) {
+        // Only the first of several says what it is.
+        if b.of[name] != NO_SYM && is_repeated_var(a, id, b.syms[b.of[name]].decls[0]) { return }
+        b.report(name, 7005, "Variable '${shown(a, name)}' implicitly has an 'any' type.")
+    }
+}
+
+/// A name as TypeScript shows it.
+pub fn shown(a: syntax.Ast, name: u32) -> str {
+    if a.nodes[name].data is .This { return "this" }
+    let text = a.text(name)
+    if text == "" { NAMELESS } else { text }
+}
+
+/// Whether a key is `[-0]`.
+priv fn is_minus_zero(a: syntax.Ast, key: u32) -> bool {
+    let .Computed(by) = a.nodes[key].data else { return false }
+    let .Unary { op: .Minus, expr } = a.nodes[by].data else { return false }
+    a.nodes[expr].data is .Num(text) && syntax.plain_number(text) == "0"
+}
+
+/// Reports the entry `now` of an object literal, before which others have its name, unless they are
+/// its getter and its setter. `before` is the last of them.
+pub fn Checker.named_twice(mut c: Checker, a: syntax.Ast, before: u32, now: u32) {
+    let key = a.children(now)[0]
+    // To the rule `[-0]` and `0` are two names, though they are one property.
+    if is_minus_zero(a, key) != is_minus_zero(a, a.children(before)[0]) { return }
+    let first = a.is_getter(before)
+    let second = a.is_getter(now)
+    // TypeScript looks no further than the first of these.
+    let told = c.diags.any { d => d.code is 1118 | 1119 && a.parent(a.parent(d.node)) == a.parent(now) }
+    let was_method = a.nodes[before].data is .MethodDef { .. }
+    let is_method = a.nodes[now].data is .MethodDef { .. }
+    if first is .None && second is .None && was_method == is_method {
+        if told { return }
+        // Of methods too it is a rule of grammar, which TypeScript asks only when a file can be read.
+        return if is_method && a.files[a.file_of(now)].broken {
+        } else if is_method {
+            c.report(key, 2300, "Duplicate identifier '${a.text(key)}'.")
+        } else {
+            c.report(key, 1117, "An object literal cannot have multiple properties with the same name.")
+        }
+    }
+    let again = first == second
+    if first is .Some(_) && second is .Some(_) && !again {
+        // There may be one of its kind before that.
+        for id in a.children(a.parent(now)) {
+            if id == before { break }
+            if a.is_getter(id) == second && a.text(a.children(id)[0]) == a.text(key) { again = true }
+        }
+        if !again { return }
+    }
+    if !told {
+        if first is .Some(_) && second is .Some(_) && again {
+            c.report(key, 1118, "An object literal cannot have multiple get/set accessors with the same name.")
+        } else {
+            c.report(key, 1119, "An object literal cannot have property and accessor with the same name.")
+        }
+    }
+    if second is .Some(_) {
+        for id in a.children(a.parent(now)) {
+            if id == now { break }
+            if a.children(id).len() > 0 && a.text(a.children(id)[0]) == a.text(key) { c.report(a.children(id)[0], 2300, "Duplicate identifier '${a.text(a.children(id)[0])}'.") }
+        }
+        if a.text(a.children(before)[0]) != a.text(key) { c.report(a.children(before)[0], 2300, "Duplicate identifier '${a.text(a.children(before)[0])}'.") }
+        c.report(key, 2300, "Duplicate identifier '${a.text(key)}'.")
+    } else if was_method && first is .None {
+        // The method declares it, whose type then is that of the property.
+        let name = a.children(before)[0]
+        c.report(name, 7022, "'${a.text(name)}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.")
+    }
+}

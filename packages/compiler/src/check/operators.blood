@@ -1,0 +1,578 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `keyof T`, `T[K]`, template literal types and the intrinsic string types.
+
+/// Whether a property access on `ty` must wait for a type parameter.
+pub fn Checker.is_generic_object(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Param { .. } | .Access { .. } | .Cond { .. } => true
+        .Mapped { .. } => c.is_generic_mapped(a, ty)
+        .Tuple { form, .. } => c.t.forms[form].flags.contains(Elem.Variadic)
+        .Union(items) | .Inter(items) => {
+            for i in items {
+                if c.is_generic_object(a, i) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// Whether what `ty` indexes must wait for a type parameter.
+pub fn Checker.is_generic_index(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) => true
+        .Tpl { .. } | .Casing { .. } => !c.t.is_pattern(ty)
+        .Union(items) | .Inter(items) => {
+            for i in items {
+                if c.is_generic_index(a, i) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+pub fn Checker.is_generic(mut c: Checker, a: syntax.Ast, ty: u32) -> bool { c.is_generic_object(a, ty) || c.is_generic_index(a, ty) }
+
+// ---- keyof ----
+
+/// The type of the key of a property.
+pub fn Checker.key_type(mut c: Checker, p: Prop) -> u32 {
+    if p.key == 0 { c.t.str_lit(p.name, false) } else if p.key == NUM { c.t.num_lit(p.name, false) } else { p.key }
+}
+
+/// The properties that `keyof` lists: those everybody sees, and the `prototype` of a class.
+pub fn Checker.key_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
+    let out: Vec<Prop> = []
+    if c.t.kinds[ty] is .ClassOf { sym, .. } && c.prototype_of(a, sym, "prototype") is .Some(p) { out.push(p) }
+    for p in c.prop_names(a, ty) {
+        if is_open(a, p.decl) { out.push(p.clone()) }
+    }
+    out
+}
+
+/// `keyof ty`.
+pub fn Checker.keyof(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    if c.ops.keys.lookup(ty) is .Some(known) { return known }
+    let keys = c.keyof_now(a, ty)
+    // TypeScript remembers what the keys are of when that has a name.
+    if c.t.kinds[keys] is .Union(_) && (c.t.kinds[ty] is .Tuple { .. } || (c.t.kinds[ty] is .Ref { .. } | .Object(_) && c.t.has_name(ty))) { keys = c.t.named_as(keys, KEYOF, [ty], NO_SYM) }
+    if c.ops.open == 0 && c.ops.held.len() == 0 && c.t.kinds[ty] is .Inter(_) | .Mapped { .. } { c.ops.keys.insert(ty, keys) }
+    keys
+}
+
+/// The same, one by one: not under the name `keyof ty`.
+pub fn Checker.keyof_now(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    // While an alias is read, a list waits, and has no members yet.
+    c.fill_early(a, ty)
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Later(_) => ty
+        .Any if ty == WILD => WILD
+        .Any | .Never => ANY_KEY
+        .Unknown => NEVER
+        .Param { .. } | .Access { .. } | .Cond { .. } => c.t.keyof(ty)
+        .Union(_) => if c.may_shrink(a, ty) { c.t.keyof(ty) } else { c.shared_keys(a, ty) }
+        .Inter(items) => {
+            if c.clash_of(a, ty) is .Some(_) { return ANY_KEY }
+            // `T & {}` may be `never` once `T` is known, so this waits.
+            if items.any({ i => c.t.is_hollow(i) }) && items.any({ i => c.t.parts(i).any({ p => c.t.is_waiting(p) }) }) { return c.t.keyof(ty) }
+            let keys: Vec<u32> = []
+            for i in items { keys.push(c.keyof(a, i)) }
+            c.t.union(keys)
+        }
+        .Mapped { .. } => c.mapped_keys(a, ty)
+        _ => {
+            if c.is_generic_object(a, ty) { return c.t.keyof(ty) }
+            let keys: Vec<u32> = []
+            for p in c.key_names(a, ty) { keys.push(c.key_type(p)) }
+            for i in c.indexes_of(a, ty) {
+                if i.of_enum { continue }
+                keys.push(i.key)
+                if i.key == STR { keys.push(NUM) }
+            }
+            c.t.union(keys)
+        }
+    }
+}
+
+// ---- object[index] ----
+
+/// Whether every part of `ty` fits one of string, number and symbol.
+priv fn Checker.is_key_like(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    !is_undefined(ty) && ty != NULL && !c.t.is_any(ty) && c.assignable(a, ty, ANY_KEY)
+}
+
+/// `object[index]`, or nothing when there is no such member.
+pub fn Checker.access(mut c: Checker, a: syntax.Ast, object: u32, index: u32) -> Option<u32> { c.access_by(a, object, index, false) }
+
+/// The same, with `undefined` for what only an index signature gives when it is `unsure`.
+pub fn Checker.access_by(mut c: Checker, a: syntax.Ast, object: u32, index: u32, unsure: bool) -> Option<u32> {
+    if object == WILD || index == WILD { return .Some(WILD) }
+    c.fill_early(a, object)
+    if c.t.kinds[object] is .Later(_) { return .Some(object) }
+    if c.t.kinds[index] is .Later(_) { return .Some(index) }
+    if c.reduced(a, object) == NEVER { return .Some(NEVER) }
+    let fixed = c.t.kinds[object] is .Tuple { .. } && c.is_fixed_index(object, index)
+    if c.is_generic_index(a, index) || (!fixed && c.is_generic_object(a, object)) {
+        return .Some(if c.t.is_any(object) || object == UNKNOWN { object } else { c.t.access_by(object, index, unsure) })
+    }
+    let kind = c.t.kinds[index].clone()
+    if kind is .Union(items) && index != BOOL {
+        let types: Vec<u32> = []
+        for i in items {
+            let .Some(ty) = c.access_one(a, object, i, unsure) else { return .None }
+            types.push(ty)
+        }
+        return .Some(c.t.union(types))
+    }
+    c.access_one(a, object, index, unsure)
+}
+
+priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u32, unsure: bool) -> Option<u32> {
+    if c.t.is_any(object) { return .Some(object) }
+    let named = c.key_from(index)
+    if named is .Some(n) {
+        let hidden = n.0.starts_with("#") && c.has_private(a, object, n.0)
+        if !hidden && c.function_prop(a, object, n.0) is .Some(p) { return .Some(c.read_type(p)) }
+        // An element of a tuple past those with a place of their own.
+        let tuples = c.t.parts(object).all { p => c.t.kinds[p] is .Tuple { .. } }
+        if tuples && object != NEVER {
+            if is_place(n.0) {
+                let types: Vec<u32> = []
+                for p in c.t.parts(object) { types.push(c.tuple_past(a, p)) }
+                if unsure { types.push(UNDEFINED) }
+                return .Some(c.t.union(types))
+            }
+        }
+    }
+    // `T[never]` goes through an index signature of `T`, and an element of a list is one.
+    if index == NEVER {
+        if object == NEVER { return .Some(NEVER) }
+        return .Some(if c.index_for(a, object, index) is .Some(i) { i.ty } else { NEVER })
+    }
+    if c.is_key_like(a, index) {
+        if object == NEVER { return .Some(NEVER) }
+        if c.index_for(a, object, index) is .Some(i) { return .Some(if unsure && !c.is_of_enum(object, index) { c.t.union([i.ty, UNDEFINED]) } else { i.ty }) }
+        // An enum gives a name for any number.
+        if c.enum_index(a, object) is .Some(i) && c.key_applies(a, index, NUM) { return .Some(i.ty) }
+        // Nobody may write it, but the bound of a `keyof T` has symbols in it.
+        if c.t.is_symbol(index) && c.index_for(a, object, STR) is .Some(i) { return .Some(i.ty) }
+        return .None
+    }
+    if c.t.is_any(index) { .Some(index) } else { .None }
+}
+
+/// Whether `object[index]` asks for a symbol where there is only a signature by string, which
+/// is an error where it is written.
+pub fn Checker.bars_symbol(mut c: Checker, a: syntax.Ast, object: u32, index: u32) -> bool {
+    if c.is_generic(a, object) || c.is_generic_index(a, index) || c.t.is_any(object) { return false }
+    for p in c.t.parts(index) {
+        if !c.t.is_symbol(p) { continue }
+        if c.key_from(p) is .Some(named) && c.prop(a, object, named.0) is .Some(_) { continue }
+        if c.index_for(a, object, p) is .None { return true }
+    }
+    false
+}
+
+/// What `object[by]` gives whatever `by` is, where `object` has an index signature by string
+/// and nothing else.
+pub fn Checker.only_by_string(mut c: Checker, a: syntax.Ast, object: u32, by: u32) -> Option<u32> {
+    if is_undefined(by) || by == NULL || !(c.assignable(a, by, STR) || c.assignable(a, by, NUM)) { return .None }
+    let out: Vec<u32> = []
+    for part in c.t.parts(object) {
+        if !(c.t.kinds[part] is .Ref { .. } | .Object(_) | .Mapped { .. } | .Inter(_)) || c.is_generic_object(a, part) { return .None }
+        let all = c.indexes_of(a, part)
+        if all.len() != 1 || all[0].key != STR || c.prop_names(a, part).len() > 0 { return .None }
+        out.push(all[0].ty)
+    }
+    .Some(c.t.union(out))
+}
+
+/// Whether `object` has a member for every key `by` could be.
+pub fn Checker.fits_keys(mut c: Checker, a: syntax.Ast, object: u32, by: u32) -> bool {
+    let renames = c.t.kinds[object] is .Mapped { .. } && c.is_generic_mapped(a, object) && !c.only_leaves_out(a, object)
+    let keys = if renames { c.mapped_names(a, object) } else { c.keyof(a, object) }
+    if c.assignable(a, by, keys) { return true }
+    let from = c.apparent(a, object)
+    // An enum gives a name for any number.
+    let names_any = c.t.kinds[from] is .Space { sym, .. } && c.space_element(a, sym) is .Some(_)
+    if !names_any && !c.indexes_of(a, from).any({ i => i.key == NUM }) { return false }
+    for p in c.t.parts(by) {
+        if !c.assignable(a, p, keys) && !c.key_applies(a, p, NUM) { return false }
+    }
+    true
+}
+
+/// The index signature of `object` that a key of type `key` goes through.
+pub fn Checker.index_for(mut c: Checker, a: syntax.Ast, object: u32, key: u32) -> Option<Index> {
+    let all = c.indexes_of(a, object)
+    let kind = c.t.kinds[key].clone()
+    for i in all {
+        if i.key != STR && c.key_applies(a, key, i.key) { return .Some(i) }
+    }
+    for i in all {
+        // A symbol only goes through a signature by string in an indexed access.
+        if i.key == STR && !(kind is .Symbol | .UniqueSym { .. } | .BigInt | .BigLit { .. }) { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether a key of type `key` goes through an index signature by `by`.
+pub fn Checker.key_applies(mut c: Checker, a: syntax.Ast, key: u32, by: u32) -> bool {
+    if key == by { return true }
+    if by == STR && (c.t.is_stringy(key) || c.t.is_numeric(key)) { return true }
+    if by == NUM && (c.t.is_numeric(key) || (c.t.kinds[key] is .StrLit { value, .. } && is_numeric(value))) { return true }
+    // `${number}`
+    if by == NUM && c.t.kinds[key] is .Tpl { texts, types } && types.len() == 1 && types[0] == NUM && texts[0] == "" && texts[1] == "" { return true }
+    c.assignable(a, key, by) || (by == STR && c.assignable(a, key, NUM))
+}
+
+// ---- Bounds ----
+
+/// What `ty` is at the least: the bound of a type parameter, followed to its end, and
+/// what operators on type parameters come to with those bounds.
+pub fn Checker.base_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    if c.ops.bounds.lookup(ty) is .Some(known) { return known }
+    // How deep it goes is counted anew for each question.
+    let outer = std.mem.replace(mut c.ops.gone_through, [])
+    let out = c.inner_bound(a, ty)
+    c.ops.gone_through = move outer
+    out
+}
+
+priv fn Checker.inner_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    if c.ops.bounds.lookup(ty) is .Some(known) { return known }
+    let depth = c.ops.bounding.len()
+    if c.ops.bounding.find_index({ b => b.0 == ty }) is .Some(start) {
+        // Everything on the way back here is part of the circle.
+        for i in start..depth { c.ops.bounding[i].1 = true }
+        c.ops.looped += 1
+        c.ops.circled += 1
+        return .None
+    }
+    let deep = c.ops.gone_through.len()
+    let who = c.identity(a, ty)
+    // TypeScript stops at 50, and after 10 at what it has seen, but it does not go through what
+    // it has worked out before. So this goes a little further, and never refuses for that.
+    if depth > 60 || deep >= 60 || (deep >= 10 && [w for w in c.ops.gone_through if w == who].len() > 2) {
+        c.ops.looped += 1
+        return .None
+    }
+    c.ops.bounding.push((ty, false))
+    c.ops.gone_through.push(who)
+    let circles = c.ops.circled
+    let out = c.find_bound(a, ty)
+    c.ops.gone_through.truncate(deep)
+    let circular = c.ops.bounding[depth].1
+    if circular { let _ = c.ops.endless.insert(ty) }
+    c.ops.bounding.truncate(depth)
+    if circular && c.t.kinds[ty] is .Param { sym, name, .. } && name != "this" {
+        if c.param_decl(a, sym) is .Some(decl) && !c.is_lib(decl) && c.bound_of(a, decl) is .Some(written) {
+            c.circle(written, 2313, "Type parameter '$name' has a circular constraint.")
+        }
+    }
+    // While a bound is being read, what depends on it is not known yet.
+    if (c.ops.bounding.len() == 0 || c.ops.circled == circles) && c.t.reading == 0 { c.ops.bounds.insert(ty, out) }
+    out
+}
+
+priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Param { name, .. } => {
+            let .Some(b) = c.bound(a, ty) else { return .None }
+            if name == "this" { .Some(b) } else { c.inner_bound(a, b) }
+        }
+        .Union(items) => {
+            let out: Vec<u32> = []
+            for i in items {
+                let .Some(b) = c.inner_bound(a, i) else { return .None }
+                out.push(b)
+            }
+            // One that waits for nothing keeps its name.
+            .Some(if out == items { ty } else { c.t.union(out) })
+        }
+        .Inter(items) => {
+            let out: Vec<u32> = []
+            for i in items {
+                if c.inner_bound(a, i) is .Some(b) { out.push(b) }
+            }
+            if out.len() == 0 { .None } else { .Some(c.t.intersected_again(ty, out)) }
+        }
+        .Keyof(_) => .Some(ANY_KEY)
+        .Tpl { texts, types } => {
+            let out: Vec<u32> = []
+            for i in types {
+                let .Some(b) = c.inner_bound(a, i) else { return .Some(STR) }
+                out.push(b)
+            }
+            .Some(c.template_type(texts, out))
+        }
+        .Casing { how, of } => {
+            let .Some(b) = c.inner_bound(a, of) else { return .Some(STR) }
+            .Some(if b == of { STR } else { c.casing_type(a, how, b) })
+        }
+        .Access { object, index } => {
+            if index == NEVER { return .Some(NEVER) }
+            if c.simpler(a, ty) is .Some(s) { return c.inner_bound(a, s) }
+            if c.known_at(a, ty) is .Some(held) { return c.inner_bound(a, held) }
+            let .Some(from) = c.inner_bound(a, object) else { return .None }
+            let .Some(by) = c.inner_bound(a, index) else { return .None }
+            if from == object && by == index { return .None }
+            let .Some(held) = c.access_by(a, from, by, c.t.unsure.contains(ty)) else { return .None }
+            c.inner_bound(a, held)
+        }
+        .Cond { .. } => {
+            // `Exclude<T, T>` is `never`, not what `T` may be.
+            if c.simple_cond(a, ty) is .Some(s) && s != ty { return c.inner_bound(a, s) }
+            let .Some(b) = c.cond_bound(a, ty) else { return .None }
+            c.inner_bound(a, b)
+        }
+        .Mapped { .. } => {
+            // TypeScript leaves it as it is, so `T extends { [K in keyof T]: X }` is no circle.
+            let before = c.ops.bounding.clone()
+            let least = c.mapped_least(a, ty)
+            c.ops.bounding = move before
+            .Some(least)
+        }
+        .Tuple { .. } if c.has_open_spread(ty) => .Some(c.spread_at_least(a, ty))
+        _ => .Some(ty)
+    }
+}
+
+/// An indexed access worked out further without knowing its type parameters.
+pub fn Checker.simpler(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let .Access { object, index } = c.t.kinds[ty] else { return .None }
+    if c.ops.simpler.lookup(ty) is .Some(known) { return known }
+    // One that leads back to itself stays as it is there, and is no member of what it comes to.
+    if !c.ops.simplifying.insert(ty) { return .None }
+    let before = c.stir()
+    let out = c.find_simpler(a, ty, object, index)
+    let _ = c.ops.simplifying.remove(ty)
+    if out is .Some(whole) && whole != ty && c.t.parts(whole).contains(ty) { out = .Some(c.t.without(whole, ty)) }
+    if c.is_calm(before) && c.t.reading == 0 { c.ops.simpler.insert(ty, out) }
+    out
+}
+
+priv fn Checker.find_simpler(mut c: Checker, a: syntax.Ast, ty: u32, object: u32, index: u32) -> Option<u32> {
+    let unsure = c.t.unsure.contains(ty)
+    if c.t.is_union(index) {
+        let out: Vec<u32> = []
+        for i in c.t.parts(index) { out.push(c.access_by(a, object, i, unsure) ?? UNKNOWN) }
+        return .Some(c.t.union(out))
+    }
+    if !c.is_generic_index(a, index) {
+        let kind = c.t.kinds[object].clone()
+        if kind is .Union(items) {
+            let out: Vec<u32> = []
+            for i in items { out.push(c.access_by(a, i, index, unsure) ?? UNKNOWN) }
+            return .Some(c.t.union(out))
+        }
+        // `(T & {})[string]` stays one.
+        if kind is .Inter(items) && !(c.has_waiting(object) && items.any({ i => c.t.is_hollow(i) })) {
+            let out: Vec<u32> = []
+            for i in items {
+                if c.access_by(a, i, index, unsure) is .Some(held) { out.push(held) }
+            }
+            return if out.len() == 0 { .None } else { .Some(c.t.intersection(out)) }
+        }
+    }
+    if c.t.kinds[object] is .Mapped { .. } && c.is_generic_mapped(a, object) { return c.mapped_at(a, object, index) }
+    if (index == NUM || c.t.kinds[index] is .NumLit { .. }) && c.has_open_spread(object) {
+        // Any of the elements that have no place of their own.
+        let kind = c.t.kinds[object].clone()
+        let .Tuple { items, form } = kind else { return .None }
+        let from = if index == NUM { 0 } else { c.tuple_fixed(items, form) }
+        return .Some(c.t.union(c.tuple_reads(a, items, form)[from..].to_vec()))
+    }
+    .None
+}
+
+/// An indexed access worked out as far as it goes; other types as they are.
+pub fn Checker.simplest(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let now = ty
+    for _ in 0..5 {
+        let .Some(next) = c.simpler(a, now) else { break }
+        if next == now { break }
+        now = next
+    }
+    now
+}
+
+/// The bound of `ty` one step up, as TypeScript's `getConstraintOfType`.
+pub fn Checker.limit_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Param { .. } => c.bound(a, ty)
+        .Access { object, index } => {
+            if index == NEVER { return .Some(NEVER) }
+            if c.simpler(a, ty) is .Some(s) { return .Some(s) }
+            if c.known_at(a, ty) is .Some(held) { return .Some(held) }
+            if c.limit_of(a, index) is .Some(by) && by != index {
+                if c.access_by(a, object, by, c.t.unsure.contains(ty)) is .Some(held) { return .Some(c.simpler(a, held) ?? held) }
+            }
+            if c.limit_of(a, object) is .Some(from) && from != object { return c.access_by(a, from, index, c.t.unsure.contains(ty)) }
+            .None
+        }
+        .Cond { .. } => c.cond_bound(a, ty)
+        .Keyof(_) => .Some(ANY_KEY)
+        _ => {
+            let b = c.base_bound(a, ty)
+            if b == .Some(ty) { .None } else { b }
+        }
+    }
+}
+
+/// The intersection of `ids`. A type parameter whose bound already says as much as what it
+/// meets stays alone.
+pub fn Checker.intersect(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
+    let whole = c.t.intersection(ids)
+    if std.mem.replace(mut c.t.crowded, false) {
+        c.too_wide()
+        return ERROR
+    }
+    if !c.t.is_union(whole) { return c.without_bound(a, whole) }
+    let parts = c.t.parts(whole)
+    if !parts.any({ p => c.t.kinds[p] is .Inter(items) && items.len() == 2 }) { return whole }
+    let left: Vec<u32> = []
+    for p in parts { left.push(c.without_bound(a, p)) }
+    if left == parts { whole } else { c.t.union(left) }
+}
+
+/// An intersection of two where one is a type parameter whose bound says as much as the other.
+priv fn Checker.without_bound(mut c: Checker, a: syntax.Ast, whole: u32) -> u32 {
+    let kind = c.t.kinds[whole].clone()
+    let .Inter(items) = kind else { return whole }
+    if items.len() != 2 { return whole }
+    let first = c.t.kinds[items[0]] is .Param { .. } | .Access { .. }
+    let variable = if first { items[0] } else { items[1] }
+    let other = if first { items[1] } else { items[0] }
+    if !(c.t.kinds[variable] is .Param { .. } | .Access { .. }) || !c.is_plain(other) { return whole }
+    let .Some(bound) = c.base_bound(a, variable) else { return whole }
+    if !c.t.parts(bound).all({ p => c.is_plain(p) }) || c.t.is_any(bound) { return whole }
+    if c.assignable(a, bound, other) { return variable }
+    if c.t.parts(bound).any({ p => c.t.intersection([p, other]) != NEVER }) { return whole }
+    NEVER
+}
+
+/// Whether `ty` is a primitive, `object` or `{}`.
+priv fn Checker.is_plain(c: Checker, ty: u32) -> bool {
+    c.t.is_hollow(ty) || (c.t.kinds[ty] is .Str | .StrLit { .. } | .Num | .NumLit { .. } | .BigInt | .BigLit { .. } | .BoolLit { .. } | .Symbol | .UniqueSym { .. } | .Undefined | .Null | .Void | .NonPrimitive)
+}
+
+// ---- Text ----
+
+/// How long the text of a template can be, and how many holes it can have. One that doubles each
+/// time it asks for itself is at these long before evaluation stops it.
+const MAX_TEXT: u64 = 50000000
+const MAX_HOLES: u64 = 100000
+const TOO_LARGE: u64 = 0xFFFFFFFFFFFFFFFF
+
+/// A template literal type, with what is known already written into its text.
+pub fn Checker.template_type(mut c: Checker, texts: Vec<str>, types: Vec<u32>) -> u32 {
+    for i in 0..types.len() {
+        if types[i] == NEVER { return NEVER }
+        if c.t.kinds[types[i]] is .Later(_) { return types[i] }
+        if !c.t.is_union(types[i]) { continue }
+        if c.cross_too_far(types) { return ERROR }
+        let out: Vec<u32> = []
+        for p in c.t.parts(types[i]) {
+            let each = types.clone()
+            each[i] = p
+            out.push(c.template_type(texts, each))
+        }
+        return c.t.union(out)
+    }
+    let new_texts: Vec<str> = []
+    let new_types: Vec<u32> = []
+    let text = texts[0].clone()
+    let moved: u64 = 0
+    if !c.add_spans(texts, types, mut text, mut new_texts, mut new_types, mut moved) { return if moved == TOO_LARGE { c.too_deep() } else { STR } }
+    text = syntax.with_pairs(text)
+    if new_types.len() == 0 { return c.t.str_lit(text, false) }
+    new_texts.push(move text)
+    if new_texts.all({ t => t == "" }) {
+        if new_types.all({ t => t == STR }) { return STR }
+        if new_types.len() == 1 && c.t.is_pattern(new_types[0]) { return new_types[0] }
+    }
+    c.t.template(move new_texts, move new_types)
+}
+
+/// Joins the parts of a template; answers whether all of them can stand in one. `moved` is how much
+/// text is in `new_texts`, or `TOO_LARGE` when that was why they cannot.
+priv fn Checker.add_spans(mut c: Checker, texts: Vec<str>, types: Vec<u32>, mut text: str, mut new_texts: Vec<str>, mut new_types: Vec<u32>, mut moved: u64) -> bool {
+    for i in 0..types.len() {
+        let kind = c.t.plain(types[i])
+        let shown: Option<str> = match kind {
+            .StrLit { value, .. } => .Some(value.clone())
+            .NumLit { text: digits, .. } | .BigLit { text: digits, .. } => .Some(digits.clone())
+            .BoolLit { value, .. } => .Some("$value")
+            .Undefined => .Some("undefined")
+            .Null => .Some("null")
+            _ => .None
+        }
+        if shown is .Some(s) {
+            text.push(s)
+            text.push(texts[i + 1])
+        } else if kind is .Tpl { texts: inner, types: held } {
+            text.push(inner[0])
+            if !c.add_spans(inner, held, mut text, mut new_texts, mut new_types, mut moved) { return false }
+            text.push(texts[i + 1])
+        } else if kind is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Any | .Str | .Num | .BigInt | .Casing { .. } | .Inter(_) {
+            new_types.push(types[i])
+            new_texts.push(syntax.with_pairs(text))
+            moved += text.len()
+            text = texts[i + 1].clone()
+        } else {
+            return false
+        }
+        if moved + text.len() > MAX_TEXT || new_types.len() > MAX_HOLES {
+            moved = TOO_LARGE
+            return false
+        }
+    }
+    true
+}
+
+/// `Uppercase<of>` and its like.
+pub fn Checker.casing_type(mut c: Checker, a: syntax.Ast, how: Casing, of: u32) -> u32 {
+    let kind = c.t.plain(of)
+    match kind {
+        .Never | .Later(_) => of
+        .Union(items) => {
+            let out: Vec<u32> = []
+            for i in items { out.push(c.casing_type(a, how, i)) }
+            c.t.union(out)
+        }
+        .StrLit { value, .. } => c.t.str_lit(apply_casing(how, value), false)
+        .Tpl { texts, types } => {
+            if how is .Upper | .Lower {
+                for i in 0..texts.len() { texts[i] = apply_casing(how, texts[i]) }
+                for i in 0..types.len() { types[i] = c.casing_type(a, how, types[i]) }
+            } else if texts[0] == "" {
+                types[0] = c.casing_type(a, how, types[0])
+            } else {
+                texts[0] = apply_casing(how, texts[0])
+            }
+            c.template_type(texts, types)
+        }
+        .Casing { how: inner, .. } => if inner == how { of } else { c.t.casing(how, of) }
+        .Num | .BigInt => {
+            let text = c.t.template(["", ""], [of])
+            c.t.casing(how, text)
+        }
+        .Any | .Str => c.t.casing(how, of)
+        _ => {
+            if c.is_generic_index(a, of) { return c.t.casing(how, of) }
+            if !(c.t.kinds[of] is .Inter(_)) || !c.t.is_hole(of) { return of }
+            // `string & {}`, or a text with a brand.
+            let text = c.t.template(["", ""], [of])
+            c.t.casing(how, text)
+        }
+    }
+}

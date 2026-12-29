@@ -1,0 +1,80 @@
+namespace flamework
+
+/// The identifier of a type, as a string literal.
+pub fn Pass.type_id(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } {
+    if w.whole_enum(ty) is .Some(sym) { return literal(w.p.declaration_id(a, w.main_decl(sym))) }
+    if w.written_at(a, ty) is .Some(node) { return literal(w.p.declaration_id(a, node)) }
+    let kind = w.c.plain_kind(a, ty)
+    let decl: u32 = match kind {
+        .Any | .Unknown | .Never | .Undefined | .Null | .Void | .Str | .Num | .NonPrimitive | .BoolLit { .. } => { return literal("$$p:${w.c.shown(a, ty)}") }
+        .StrLit { value, .. } => { return requoted("$$ps:$value") }
+        .NumLit { text, .. } => { return literal("$$pn:${number(text) ?? fail Refused { text: "Bloodmoon does not support the number $text in a Flamework type yet; write it in plain decimal" }}") }
+        .Union(_) if ty == check.BOOL => { return literal("$$p:boolean") }
+        .Ref { sym, .. } => {
+            let first = w.c.b.syms[sym].decls[0]
+            // The name of a type alias is not the name of the object type it stands for.
+            if a.nodes[first].data is .Alias { ty: body, .. } { body } else { w.main_decl(sym) }
+        }
+        .ClassOf { sym, .. } => w.main_decl(sym)
+        .Param { sym, .. } => w.c.b.syms[sym].decls[0]
+        .Object(shape) => {
+            let found: Option<u32> = .None
+            if w.c.t.shapes[shape].calls.len() > 0 {
+                found = .Some(w.c.t.sigs[w.c.t.shapes[shape].calls[0]].node)
+            } else if w.c.t.shapes[shape].news.len() > 0 {
+                found = .Some(w.c.t.sigs[w.c.t.shapes[shape].news[0]].node)
+            } else if w.c.t.shapes[shape].props.len() > 0 {
+                let from = a.parent(w.c.t.shapes[shape].props[0].decl)
+                // With a spread, or what a pattern leaves over, the members are those of other types.
+                if w.c.t.shapes[shape].spread || !(a.nodes[from].data is .Object(_)) {
+                    fail Refused { text: "Bloodmoon does not support the identifier of the type ${w.c.shown(a, ty)} yet" }
+                }
+                found = .Some(from)
+            }
+            found ?? fail Refused { text: "Could not find UID for symbol \"__type\"" }
+        }
+        .Later(why) => fail Refused { text: why.clone() }
+        .EnumLit { owner, member, .. } => w.enum_member(a, owner, w.c.t.member_names[member]) ?? fail Refused { text: "Bloodmoon cannot tell which member of its enum ${w.c.shown(a, ty)} is" }
+        .Space { sym, .. } => w.main_decl(sym)
+        .BigInt | .BigLit { .. } => fail Refused { text: "Bloodmoon does not support ${w.c.shown(a, ty)} in a Flamework type yet" }
+        .Union(_) | .Inter(_) | .Tuple { .. } | .Evolving(_) | .Symbol | .UniqueSym { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Mapped { .. } | .Tpl { .. } | .Casing { .. } => fail Refused { text: "Could not find UID for type \"${w.c.shown(a, ty)}\"" }
+    }
+    literal(w.p.declaration_id(a, decl))
+}
+
+/// The node of a type that is mapped, or an object type written in place: TypeScript's symbol for it
+/// is that of the node, whatever its members come from.
+priv fn Pass.written_at(w: Pass, a: syntax.Ast, ty: u32) -> Option<u32> {
+    match w.c.t.kinds[ty] {
+        .Mapped { node, .. } => .Some(node)
+        .Ref { sym, name: "", .. } => {
+            let node = w.c.b.syms[sym].decls[0]
+            // One that puts off the signatures of a method is that method's.
+            if a.nodes[node].data is .TObject(_) { .Some(node) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// The identifier of what a type node names: an alias keeps its own.
+pub fn Pass.node_id(mut w: Pass, a: syntax.Ast, node: u32) -> str fails { Refused } {
+    let named = match a.nodes[node].data {
+        .TName { .. } => node
+        .TTypeof { expr, .. } => expr
+        _ => { return w.type_id(a, w.c.type_node(a, node))? }
+    }
+    let sym = w.c.b.of[named]
+    if sym == check.NO_SYM { return w.type_id(a, w.c.type_node(a, node))? }
+    literal(w.p.declaration_id(a, w.main_decl(sym)))
+}
+
+/// The declaration that identifies a symbol: its value's, when a type and a value share the
+/// name. Those of a module are in one file, so only global ones can tell the difference.
+pub fn Pass.main_decl(w: Pass, sym: u32) -> u32 {
+    let name = w.c.b.syms[sym].name.clone()
+    if w.c.b.globals.types.lookup(name) == Option<u32>.Some(sym) && w.c.b.globals.values.lookup(name) is .Some(value) && w.c.b.syms[value].decls.len() > 0 { return w.c.b.syms[value].decls[0] }
+    w.c.b.syms[sym].decls[0]
+}
+
+/// A type as TypeScript prints it: as in an error.
+pub fn Pass.type_text(mut w: Pass, a: syntax.Ast, ty: u32) -> str { w.c.shown(a, ty) }

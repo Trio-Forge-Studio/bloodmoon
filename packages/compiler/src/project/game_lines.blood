@@ -1,0 +1,211 @@
+namespace project
+
+// A build with `--traces` also writes a folder for the game, which leads errors there back to TypeScript: `traces/folder.blood` says
+// what is in it, and `docs/traces.md` why. The files are compiled with marks (`lower/marks.blood`), which are taken out before anything
+// is written or compared, so all other output is that of a usual build. A usual build removes the folder like all in the
+// output that no source accounts for.
+
+/// What `--traces` asks for.
+@derive(Copy, Eq)
+pub enum Traces {
+    Off
+    /// The server leads its errors back, and in Studio the client too.
+    Studio
+    /// So does the client of every player.
+    All
+}
+
+pub fn Traces.word(t: Traces) -> str {
+    match t {
+        .Off => "no-traces"
+        .Studio => "traces"
+        .All => "all-traces"
+    }
+}
+
+/// What such a build knows of the lines. Without the option there is nothing in it.
+pub struct GameLines {
+    /// Where the folder goes.
+    at: str = ""
+    /// By source file that was compiled: its lines, as [[traces.Lines.packed]] has them.
+    lines: Map<str, str> = Map.new()
+}
+
+pub fn GameLines.is_on(t: GameLines) -> bool { t.at != "" }
+
+/// Takes the marks out of the Luau of the file at `path`, and keeps what they say.
+pub fn GameLines.take(mut t: GameLines, path: str, marked: str) -> str {
+    let (luau, lines) = traces.taken_out(marked)
+    t.lines.insert(path.clone(), move lines)
+    luau
+}
+
+const SERVICE: str = "ServerScriptService"
+
+/// Refuses the option for several projects at once: which one's folder the lines of all go to is not decided.
+priv fn check_traces(nodes: Vec<Node>) fails { Refused } {
+    let count: u64 = 0
+    let last: u64 = 0
+    for i in 0..nodes.len() {
+        if nodes[i].is_solution { continue }
+        count += 1
+        last = i
+    }
+    if count > 1 && nodes[last].site.options.traces != Traces.Off { fail stop("${nodes[last].site.config.path}: error: Bloodmoon does not support \"--traces\" in projects that refer to each other yet") }
+}
+
+/// Finds out where the folder goes, once `o` has the output of every source.
+priv fn begin_traces(site: Site, r: Router, o: Outputs) -> GameLines needs { std.sys.Fs } fails { Refused } {
+    if site.options.traces == Traces.Off { return GameLines {} }
+    if r.kind == Kind.Package { fail stop("${site.config.path}: error: \"--traces\" is for a game, and this project is built as a package") }
+    let from = site.rojo.clone() ?? site.config.path
+    let .Some((at, place)) = traces_at(site.out, r.resolver) else {
+        fail stop("$from: error: \"--traces\" needs a folder of the output in $SERVICE, such as \"${rojo.relative(site.config.dir, rojo.join(site.out, "server"))}\", and this project puts none there")
+    }
+    let name = std.text.join(place, ".")
+    for key in o.from.keys_view() {
+        let source = o.from.lookup(key) ?? ""
+        if source == "" || !has_name(key, at) || key.ends_with(".d.ts") || key.ends_with(".map") { continue }
+        fail stop("$source: error: \"--traces\" puts a folder of its own at $name, where this file would be too. Give it another name")
+    }
+    let others = [(p.fs.clone(), p.rbx.clone()) for p in r.resolver.partitions]
+    for path in r.resolver.files.keys_view() { others.push((path.clone(), r.resolver.files.lookup(path) ?? [])) }
+    for other in others {
+        if begins_with(other.1, place) { fail stop("$from: error: \"--traces\" puts a folder of its own at $name, where this project already has \"${rojo.relative(site.config.dir, other.0)}\"") }
+    }
+    GameLines { at }
+}
+
+/// The folder for the traces, and where it is in the game: in the first folder of the output that the project file puts into the service.
+priv fn traces_at(out: str, r: rojo.Resolver) -> Option<(str, Vec<str>)> needs { std.sys.Fs } {
+    if !r.is_game { return .None }
+    // The one that the file names last comes first.
+    for n in 1..=r.partitions.len() {
+        let p = r.partitions[r.partitions.len() - n].clone()
+        // A folder for the whole game has one for each service.
+        let dir = if p.rbx.len() == 0 { rojo.join(p.fs, SERVICE) } else { p.fs.clone() }
+        if p.rbx.len() > 0 && p.rbx[0] != SERVICE || rojo.is_file(dir) { continue }
+        if !rojo.is_under(dir, out) {
+            if !rojo.is_under(out, dir) { continue }
+            dir = out.clone()
+        }
+        let at = rojo.join(dir, traces.FOLDER)
+        // Another folder that the project names can be around it.
+        if r.place(at) is .Some(place) && place[0] == SERVICE { return .Some((move at, move place)) }
+    }
+    .None
+}
+
+/// Whether the file `key` is what `at` is, or in it, but for the end of its name.
+priv fn has_name(key: str, at: str) -> bool {
+    let file = if rojo.tells_case() { key.clone() } else { std.text.ascii_lower_str(key) }
+    let name = if rojo.tells_case() { rojo.key(at) } else { std.text.ascii_lower_str(rojo.key(at)) }
+    file.starts_with(name) && file.len() > name.len() && file.byte(name.len()) is '/' | '.'
+}
+
+priv fn begins_with(place: Vec<str>, other: Vec<str>) -> bool {
+    if place.len() < other.len() { return false }
+    for i in 0..other.len() {
+        if place[i] != other[i] { return false }
+    }
+    true
+}
+
+/// Whether the file at `path` still has the source that `old` was made with.
+pub fn Past.has_source_of(now: Past, old: Past, path: str) -> bool {
+    if now.files.get_view(path) is .Some(has) {
+        if old.files.get_view(path) is .Some(was) { has.text == was.text } else { false }
+    } else {
+        now.globals.lookup(path) is .Some(has) && old.globals.lookup(path) == .Some(has)
+    }
+}
+
+/// Writes the folder beside what `made` has. `now` is what the next build will know, and gets the lines as well: a file that is not
+/// compiled again keeps those that the last build found.
+pub fn Held.put_traces(held: Held, site: Site, mut p: Program, r: Router, move told: GameLines, mut now: Option<Past>, mut o: Outputs, mut made: Made) needs { std.sys.Fs } {
+    let known = std.mem.replace(mut now, .None)
+    if move known is .Some(past) {
+        if held.pasts.get_view(site.config.path) is .Some(old) {
+            for i in p.order {
+                let path = p.ast.files[i].path
+                if told.lines.contains(path) || !past.has_source_of(old, path) { continue }
+                if old.lines.lookup(path) is .Some(lines) { told.lines.insert(path.clone(), move lines) }
+            }
+        }
+        past.lines = told.lines.clone()
+        now = .Some(move past)
+    }
+    let files = [(rojo.join(told.at, f.0), f.1.clone()) for f in traces.files(told.scripts(site, p, r, o), site.ext(), site.options.traces == Traces.All)]
+    let built = std.mem.replace(mut p.built, .None)
+    if move built is .Some(b) {
+        for f in files { b.files.insert(f.0.clone(), known_digest(f.1)) }
+        p.built = .Some(move b)
+    }
+    for f in files { o.from.insert(rojo.key(f.0), "") }
+    made.files.append_move(move files)
+}
+
+/// For a build that compiles nothing: whether the folder is as the last one left it, which was `old`. It stays then.
+pub fn GameLines.stays(t: GameLines, old: Built, mut o: Outputs) -> bool needs { std.sys.Fs } {
+    if !t.is_on() { return true }
+    let own = [path.clone() for path in old.files.keys_view() if rojo.is_under(path, t.at)]
+    for path in own {
+        let .Some(text) = text_at(path) else { return false }
+        if old.files.lookup(path) != .Some(known_digest(text)) { return false }
+        o.from.insert(rojo.key(path), "")
+    }
+    own.len() > 0
+}
+
+/// The scripts of the game that are made of `p`. A name that something else may have too has no path.
+priv fn GameLines.scripts(t: GameLines, site: Site, p: Program, r: Router, o: Outputs) -> Vec<traces.Script> needs { std.sys.Fs } {
+    let out: Vec<traces.Script> = []
+    let by: Map<str, u64> = Map.new()
+    let others = Others {}
+    for i in p.order {
+        let path = p.ast.files[i].path
+        let to = r.translator.output(path)
+        let .Some(place) = r.resolver.place(to) else { continue }
+        let s = traces.Script { name: std.text.join(place, ".") }
+        if by.lookup(s.name) is .Some(same) {
+            out[same].path = ""
+            continue
+        }
+        if t.lines.lookup(path) is .Some(lines) && !others.have(r.resolver, to, place) {
+            s.path = rojo.relative(site.config.dir, path)
+            s.lines = move lines
+        }
+        by.insert(s.name.clone(), out.len())
+        out.push(move s)
+    }
+    // Luau that somebody wrote goes to the output as it is.
+    for c in o.copies {
+        if rojo.ext(c.1) != ".luau" && rojo.ext(c.1) != ".lua" { continue }
+        if r.resolver.place(c.1) is .Some(place) && by.lookup(std.text.join(place, ".")) is .Some(same) { out[same].path = "" }
+    }
+    out
+}
+
+/// What is in the folders that a project puts at the same place of the game as the output.
+priv struct Others { names: Map<str, Vec<str>> = Map.new() }
+
+/// Whether another file or folder than `file` may be what is at `place`.
+priv fn Others.have(mut o: Others, r: rojo.Resolver, file: str, place: Vec<str>) -> bool needs { std.sys.Fs } {
+    for path in r.files.keys_view() {
+        if r.files.lookup(path) == .Some(place.clone()) && !file.starts_with(path) && !path.starts_with(file) { return true }
+    }
+    for p in r.partitions {
+        if rojo.is_under(file, p.fs) || p.rbx.len() >= place.len() || !begins_with(place, p.rbx) { continue }
+        let dir = p.fs.clone()
+        for i in p.rbx.len()..place.len() - 1 { dir = rojo.join(dir, place[i]) }
+        if !o.names.contains(dir) {
+            let found = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] }
+            o.names.insert(dir.clone(), [e.name.clone() for e in found])
+        }
+        let name = place[place.len() - 1].clone()
+        for n in o.names.lookup(dir) ?? [] {
+            if n == name || n.starts_with("$name.") && (n.ends_with(".luau") || n.ends_with(".lua")) { return true }
+        }
+    }
+    false
+}
