@@ -1,0 +1,32 @@
+namespace check
+
+/// Whether what the graph notes of `node` comes of a statement, or of one of the things that [[changes_known]] lists.
+priv fn is_listed(a: syntax.Ast, node: u32) -> bool {
+    if a.nodes[node].data is .Decl { .. } | .PatItem { .. } { return true }
+    if a.nodes[node].data is .Call { callee, .. } && a.nodes[callee].data is .Super { return true }
+    let at = node
+    loop {
+        if changes_known(a, at) || a.nodes[a.parent(at)].data is .Eval(_) { return true }
+        if a.nodes[at].data is .Func { .. } | .File(_) { return false }
+        at = a.parent(at)
+    }
+}
+
+test "what changes what is known is a statement or in the list" {
+    provide { std.sys.Host } {
+        let a = syntax.Ast.new()
+        for e in std.sys.Fs.list("tests/fixtures")? {
+            if !e.name.ends_with(".ts") && !e.name.ends_with(".tsx") { continue }
+            a = syntax.parse_file(move a, "tests/fixtures/${e.name}", std.sys.Fs.read_text("tests/fixtures/${e.name}")?)?
+        }
+        a = syntax.parse_as(move a, "/more.ts", "const o: { v?: number } = {};\nconst a = delete o.v, b = (o.v = 1, 2), c = (o.v!)++;\nfor (o.v of [1]) print([o].push(o));\nconst d = { v: [o.v] = [3] };\n", .Module)?
+        let g = draw(a, bind(a))
+        let count: u64 = 0
+        for n in g.nodes {
+            if !(n.kind is .Assign | .Mutation | .Call) { continue }
+            assert is_listed(a, n.node)
+            count += 1
+        }
+        assert count > 1000
+    }
+}
