@@ -1,0 +1,75 @@
+namespace lower
+
+// The serializers of `bloodmoon/serialization`. Each is a table that has the functions of its type, and a call is one of a
+// field: `shoot.write(out, at, value, 2)`, whether the file makes the serializer itself or gets it.
+
+/// The call `id` of `serializer`, as a table.
+pub fn Lower.kit_serializer(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
+    let .Call { type_args, .. } = a.nodes[id].data else { return .None }
+    if type_args.len() != 1 {
+        l.report(id, "Write the type that `serializer` packs, as in `serializer<Shoot>()`")
+        return .None
+    }
+    let who = "`serializer` cannot pack"
+    let of = match try l.shape_of(a, l.c.type_node(a, type_args[0])) {
+        .Ok(at) => at
+        .Err(why) => {
+            l.report(id, why.told(who))
+            return .None
+        }
+    }
+    let wrong = if l.shapes.all[of] is .Optional(_) | .Nothing {
+        Option<NoShape>.Some(NoShape { what: "a value that may be `undefined`: pack the value only when it is there", path: "" })
+    } else { l.shapes.unpackable(of, false) }
+    if wrong is .Some(why) {
+        l.report(id, why.told(who))
+        return .None
+    }
+    // A type that is written out here goes by the name of the constant.
+    let up = a.parent(a.skip_up(id))
+    if l.shapes.names[of] == "" && a.nodes[up].data is .Decl { name, .. } && a.nodes[name].data is .Ident(text) { l.shapes.names[of] = text.clone() }
+    // The declarations of this module import those of `bloodmoon`, so that one is there.
+    let .Some(tools) = l.kit_named("init") else { return .None }
+    let ask = BufferAsk { node: id, module: tools }
+    let layout = l.shapes.layout(of)
+    let fields: Vec<luau.Field> = []
+    // What both ends compare. Two builds that pack in different ways must not understand each other, so the format is in it.
+    fields.push(luau.Field { key: luau.string("code"), value: .Num(hex_of(layout_code("$BUFFER_FORMAT;$layout"))) })
+    // What stands in front of the bytes of `toBuffer`, after the format.
+    fields.push(luau.Field { key: luau.string("header"), value: .Num(hex_of(layout_code(layout))) })
+    let size = l.buffer_size(a, ask, of)
+    let write = l.buffer_writer(a, ask, of)
+    // Luau sees through a table of the same file.
+    if l.shapes.leads_back(of) { l.ahead(size) }
+    l.ahead(write)
+    fields.push(luau.Field { key: luau.string("size"), value: move size })
+    fields.push(luau.Field { key: luau.string("write"), value: move write })
+    fields.push(luau.Field { key: luau.string("read"), value: l.buffer_reader(a, ask, of) })
+    .Table(move fields)
+}
+
+/// The call `id` of the method `name` of a serializer. `base` is that object.
+pub fn Lower.serializer_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, access: u32, move base: luau.Expr, args: Vec<u32>, module: KitModule, name: str) -> luau.Expr {
+    if args.any({ arg => a.nodes[arg].data is .Spread(_) }) {
+        l.report(id, "Bloodmoon has to see each value that `$name` is given")
+        return .None
+    }
+    let .Some(tools) = l.kit_named("init") else { return .None }
+    // Each part of the object is read for these two, so it has to be a variable.
+    let is_whole = name == "toBuffer" || name == "fromBuffer"
+    let from = if is_whole { l.keep_unless_id(mut out, move base, "serializer") } else { move base }
+    let given = l.kit_given(a, mut out, move from, args)
+    if name == "size" { return luau.call(l.kit_function(a, access, module, "size"), move given) }
+    let held = given[0].clone()
+    let all = given.slice(1, given.len())
+    if is_whole {
+        let parts: Vec<str> = if name == "toBuffer" { ["header", "size", "write"] } else { ["header", "read"] }
+        for part in parts { all.push(luau.prop(held.clone(), part)) }
+        return luau.call(l.kit_function(a, access, tools, name), move all)
+    }
+    // How far up the line is that an error names, or how deep the value is.
+    all.push(luau.number(if name == "write" { 2 } else { 1 }))
+    if name == "write" { all.push(luau.number(1)) }
+    let whole = luau.call(luau.prop(move held, name), move all)
+    if name == "read" { l.gathered(a, id, move whole) } else { whole }
+}

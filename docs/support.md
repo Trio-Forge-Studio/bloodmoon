@@ -171,6 +171,8 @@ On `main`, and held back from every release until a real save has been through a
 - `bloodmoon/networking`: `toServer`, `toClient`, `onRefused` and all methods of what they give. A message is made in a `const` at the
   top of a file, or in a field of an object there; elsewhere it is an error. So is a type with something that cannot be sent, such as a function. Not
   supported, and only said on the server while the game runs: messages in a script of an `Actor`.
+- `bloodmoon/serialization`: `serializer<T>()` and all that it gives, for the types that `toBuffer` takes. Its methods can only be called, and
+  without a spread.
 
 ## Known differences
 
