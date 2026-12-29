@@ -1,5 +1,6 @@
 -- A game for a test: a world of our test machine, and the modules of this package loaded in it.
 local make = require("../../testing/luau/roblox")
+local host: any = host or require("./lune_host")
 
 local here = string.match(host.read("script") :: string, "^(.*)/") or "."
 -- The core of `bloodmoon/state`.

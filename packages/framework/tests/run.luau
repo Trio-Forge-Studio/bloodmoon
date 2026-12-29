@@ -1,6 +1,8 @@
--- Runs the tests of the Luau of this package in our own machine, whose world stands for Roblox:
--- `bloodmoon-luau packages/framework/tests/run.luau [FILE]`, where FILE holds a text that the names of the tests must have.
+-- Runs the tests of the Luau of this package, in a world that stands for Roblox. With Lune, as the checks do, from the folder of the
+-- repository: `LUNE_LUAU_JIT=false lune run packages/framework/tests/run.luau [TEXT]`, where TEXT is what the names of the tests must have.
+-- With our own machine: `bloodmoon-luau packages/framework/tests/run.luau [FILE]`, where FILE holds that text.
 -- Every `*_tests.luau` beside this file gives a table of name -> function, which raises when it fails.
+local host: any = host or require("./lune_host")
 local only = string.match(host.read("job") or "", "^%s*(.-)%s*$") :: string
 local here = string.match(host.read("script") :: string, "^(.*)/") or "."
 

@@ -53,6 +53,7 @@ also what its functions are called by: `check.`, `lower.`.
 | `packages/syntax/` | Tokens, comments, the tree and the parser. `messages.blood` is what roblox-ts says when it refuses a program |
 | `packages/compiler/` | From the tree to the files of a build, see below |
 | `packages/library/` | Our own library, `bloodmoon/...`: its Luau and its declarations. `docs/library.md` is its design |
+| `packages/framework/` | Typed programs, `Effect`, and what a game is made of with them: modules of our own library, and their tests in `tests/`. No release has them yet |
 | `packages/rojo/` | What Rojo does. `src/paths`: project files, and where each file ends up in Roblox. `src/place`: places and models, sourcemaps, serving to Studio. `studio`: our plugin. `docs/rojo.md` has the plan and what works |
 | `packages/format/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from the tree of `syntax`; see `docs/format.md` |
 | `packages/lint/` | `bloodmoon lint`; see `docs/lint.md`. `src/rules/` has the code of each rule, and `src/` what they share, the groups, the settings and the command |
@@ -132,6 +133,12 @@ the files that a game gets, which GitHub does for every entry of the queue.
   module keeps while the game runs; a game gets it with a function that has the word `state`. A function is handed on only right before `,`
   or `)`, as in `task.spawn(deliver, value)`, since that is how the cut sees it; `return deliver` and `{ deliver }` it would miss. A parameter
   or a local of the same name is not taken for the function. Tests hold the modules to all of this.
+- A module uses another one with a line such as `local core = require(script.Parent.state)` above all else, and calls `core.set(…)`. `kit.blood` then
+  writes the other module too, with what is called of it (`needs` in `cut.blood`).
+- A module whose functions share more than the cut allows is given whole: it fills a table and ends with `return core`. `modules/state/` is one, the inner
+  part under what follows values that change and ends what was begun; no program can import it, as it has no declarations.
+- Modules may lie in the folder `modules/` of any package, not only in that of `packages/library/`. All of them make one library, and `packages/library/folders.mjs`
+  finds them for the scripts.
 
 - `lower/kit_networking.blood` writes the messages of `bloodmoon/networking`. It gives each the name of its file and constant, and notes it in
   `Done.takes` beside the functions, as `networking/init.shared/net.shoot=1a2b3c4d`, with a code of its types. So the notes of the whole game are
@@ -384,9 +391,9 @@ inside each other: alone, with `--files` in projects whose files pass on what th
 that is built again after small edits, which must give what a build from nothing gives. `flamework.mjs --met` does it
 with services, components and guards. Each find names its seed.
 
-`node tests/scripts/locals.mjs` asks Luau's own compiler where its limit of 200 local variables lies in many shapes of program, and
-whether `packages/compiler/src/luau/places.blood` puts it at the same variable. Run it after a change of either, and after
-`apps/bloodmoon-luau/luau` moved: the limit is counted by the rules of one version.
+`node tests/scripts/locals.mjs` asks Luau's own compiler where its limit of 200 local variables lies in the Luau of many shapes of
+program, and whether `packages/compiler/src/luau/places.blood` puts it at the same variable. The checks run it, with the Luau of
+`apps/bloodmoon-luau/luau`: the limit is counted by the rules of one version.
 
 `node tests/fuzz/both.mjs --seed N` asks something else of generated programs: whether the Luau does what they do as
 JavaScript. It makes each difference small and names its cause as `docs/differences.md` does, and fails for one that has no name there.
