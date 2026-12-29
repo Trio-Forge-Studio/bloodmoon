@@ -14,6 +14,8 @@ priv fn asks_for_homes(a: syntax.Ast, config: Config) -> bool {
 /// Roblox gives to each of them, and what nothing else imports. Tools and characters have scripts of the server, too, which can load a module
 /// that stands beside them, so there the place alone only tells for a `.client.ts`. In an editor not all who import a file are known: it
 /// goes by the place.
+///
+/// Specs are on neither side, and what they import does not count: they are no part of the game, and `bloodmoon test` says itself what a side does not have.
 pub fn Config.settle(mut c: Config, a: syntax.Ast, move homes: Map<str, Vec<str>>) {
     let servers: Vec<u64> = []
     let players: Vec<u64> = []
@@ -21,7 +23,7 @@ pub fn Config.settle(mut c: Config, a: syntax.Ast, move homes: Map<str, Vec<str>
     let scripts: Vec<u64> = []
     let imported: Set<u64> = Set.new()
     for i in 0..a.files.len() {
-        if a.files[i].origin != syntax.Origin.Module { continue }
+        if a.files[i].origin != syntax.Origin.Module || is_spec(a.files[i].path) { continue }
         for to in linked_from(a, i) { if to != i { let _ = imported.insert(to) } }
         let path = a.files[i].path
         let is_script = path.ends_with(".server.ts") || path.ends_with(".server.tsx")
@@ -46,7 +48,8 @@ pub fn Config.settle(mut c: Config, a: syntax.Ast, move homes: Map<str, Vec<str>
         let others = servers.clone()
         others.append_copy(scripts)
         for i in 0..a.files.len() {
-            if a.files[i].origin == syntax.Origin.Module && !imported.contains(i) && !on_client.contains(a.files[i].path) { others.push(i) }
+            let path = a.files[i].path
+            if a.files[i].origin == syntax.Origin.Module && !imported.contains(i) && !on_client.contains(path) && !is_spec(path) { others.push(i) }
         }
         let elsewhere = reached_from(a, others)
         // All that an answered file imports is answered as well, or runs by itself, so the way ends there.
@@ -59,6 +62,9 @@ pub fn Config.settle(mut c: Config, a: syntax.Ast, move homes: Map<str, Vec<str>
     c.on_server = move on_server
     c.on_client = move on_client
 }
+
+/// Whether `bloodmoon test` takes the file at `path` for one with tests.
+pub fn is_spec(path: str) -> bool { [".spec.ts", ".spec.tsx", ".test.ts", ".test.tsx"].any { end => path.ends_with(end) } }
 
 /// Every name on the way to a file of the project: that of the script, and those of the folders around it.
 pub fn Config.names_of_scripts(c: Config) -> Set<str> {

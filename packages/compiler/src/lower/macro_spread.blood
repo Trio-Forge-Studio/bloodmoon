@@ -1,0 +1,78 @@
+namespace lower
+
+// `{ ...value }` and `<A {...value} />` where the value can be a list, a map or a set. Those are plain tables, so
+// their entries would land in the object as its fields, where JavaScript gives it none of them, or the places of a list
+// from 0 on. roblox-ts refuses it when the first member of a union or an intersection that has a name is one of them.
+// Here any member is enough, and so are what bounds a type parameter and what an interface extends.
+
+/// Library types roblox-ts refuses to spread: their members exist only as macros.
+const NO_SPREAD: [str; 9] = ["ReadonlyArray", "Array", "ReadonlyMap", "WeakMap", "Map", "ReadonlySet", "WeakSet", "Set", "String"]
+
+/// Refuses to spread a value of type `ty` into an object at `node` when it can be one of the `NO_SPREAD` types.
+pub fn Lower.refuse_macro_spread(mut l: Lower, a: syntax.Ast, node: u32, ty: u32) {
+    let .Some(at) = l.macro_place(a, ty) else { return }
+    // Where nothing else can come there, roblox-ts's own text says what to write.
+    let is_mixed = false
+    for p in l.bounded_parts(ty) { if l.is_other_object(a, p) { is_mixed = true } }
+    if !is_mixed || l.begins_with_macro(a, ty) { return l.refuse(node, rbxts.NO_MACRO_OBJECT_SPREAD) }
+    let name = NO_SPREAD[at]
+    l.report(node, "This can be a `$name`, which cannot be spread into an object. Test first which of its types the value has, and spread it only where it is no `$name`")
+}
+
+/// Whether the first member of the union `ty` that has a name is one of the `NO_SPREAD` types, which is all that roblox-ts asks.
+priv fn Lower.begins_with_macro(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    for part in l.c.sorted_parts(a, ty) {
+        match l.c.t.kinds[part] {
+            .Ref { .. } => { return l.own_place(part) is .Some(_) }
+            .Object(_) | .Mapped { .. } | .Space { .. } | .ClassOf { .. } | .Param { .. } => { return false }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The place of `ty` in `NO_SPREAD` when it is itself one of those.
+priv fn Lower.own_place(l: Lower, ty: u32) -> Option<u64> {
+    let .Ref { sym, name, .. } = l.c.t.kinds[ty] else { return .None }
+    if sym == check.NO_SYM || !l.c.b.syms[sym].lib { return .None }
+    NO_SPREAD.find_index({ n => n == name })
+}
+
+/// Which of the `NO_SPREAD` types a value of type `ty` can be: itself, as a member of a union or an intersection, by what
+/// bounds a type parameter, or by what an interface extends. Of several the first in that list, as the members of a union
+/// come in the order they were made in.
+priv fn Lower.macro_place(mut l: Lower, a: syntax.Ast, ty: u32) -> Option<u64> {
+    let seen: Set<u32> = Set.new()
+    l.macro_place_by(a, ty, mut seen)
+}
+
+priv fn Lower.macro_place_by(mut l: Lower, a: syntax.Ast, ty: u32, mut seen: Set<u32>) -> Option<u64> {
+    let first: Option<u64> = .None
+    for part in l.bounded_parts(ty) {
+        let more: Vec<u32> = match l.c.t.kinds[part] {
+            .Inter(items) => items.clone()
+            // A class that has such an interface as its own is still made by `new`: its table holds its fields.
+            .Ref { sym, .. } => {
+                if l.own_place(part) is .Some(at) {
+                    first = lower_of(first, at)
+                    continue
+                }
+                if sym == check.NO_SYM || !(l.c.b.syms[sym].kind is .Interface) || !seen.insert(sym) { continue }
+                // Nobody may have read them yet: another group may have checked its file.
+                l.c.gather_bases(a, part)
+                l.c.bases.lookup(sym) ?? []
+            }
+            _ => { continue }
+        }
+        for m in more { if l.macro_place_by(a, m, mut seen) is .Some(at) { first = lower_of(first, at) } }
+    }
+    first
+}
+
+priv fn lower_of(one: Option<u64>, other: u64) -> Option<u64> { .Some(std.num.min(one ?? other, other)) }
+
+/// Whether the member `ty` of a union is something with fields, or can be, and none of the `NO_SPREAD` types.
+priv fn Lower.is_other_object(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    if l.macro_place(a, ty) is .Some(_) { return false }
+    l.is_plain_object(ty) || l.c.t.kinds[ty] is .Inter(_) | .Param { .. }
+}

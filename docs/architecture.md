@@ -344,6 +344,9 @@ A TEXT argument shows the first difference of those whose path has it.
 their exact commits into `tests/reference/roblox-ts/.public/`, about 1.2 GB, and runs both compilers on each. `tests/fixtures/public.txt`
 says which come out the same, and what stops the others, by how many projects. `node tests/scripts/public.mjs NAME`
 shows everything that differs in one.
+`tests/fixtures/ours/public.txt` lists the files whose Luau is our own on purpose, each with the fixture of `tests/fixtures/ours.txt` that shows the
+reason and a hash of the Luau, since none of their code is in this repository. They count as "changed on purpose". Add a line without
+a hash, and `node tests/scripts/public.mjs --keep NAME` writes it. Any other difference fails, and so does a line that is not needed any more.
 
 `node tests/scripts/typescript.mjs` does it for TypeScript's own tests, those of one file: it fetches them into
 `tests/reference/roblox-ts/typescript/`, asks the judge once what it makes of each, and counts what differs in
@@ -375,6 +378,11 @@ with services, components and guards. Each find names its seed.
 `node tests/scripts/locals.mjs` asks Luau's own compiler where its limit of 200 local variables lies in many shapes of program, and
 whether `packages/compiler/src/luau/places.blood` puts it at the same variable. Run it after a change of either, and after
 `apps/bloodmoon-luau/luau` moved: the limit is counted by the rules of one version.
+
+`node tests/fuzz/both.mjs --seed N` asks something else of generated programs: whether the Luau does what they do as
+JavaScript. It makes each difference small and names its cause as `docs/differences.md` does, and fails for one that has no name there.
+`tests/fuzz/own_names.mjs` gives programs the names that Bloodmoon makes up itself, `_exp` or `_result`, which may change nothing.
+`node tests/scripts/compiles.mjs` gives all expected files to Luau's own compiler, since a game never starts a script that it can't read.
 
 `node tests/scripts/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `tests/fixtures/projects`, which `projects_tests.blood` compares with. `node tests/reference/roblox-ts/include.mjs` writes

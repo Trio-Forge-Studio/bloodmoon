@@ -36,6 +36,8 @@ try {
 	fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ ...manifest, private: true, scripts: { build: "bloodmoon" }, devDependencies: { bloodmoon: "*" } }));
 	await npm("install");
 	for (const p of ["types", "compiler-types"]) fs.cpSync(path.join(repo, "tests/reference/roblox-ts/node_modules/@rbxts", p), path.join(dir, "node_modules/@rbxts", p), { recursive: true });
+	const types = path.join(dir, "node_modules/bloodmoon");
+	for (const f of fs.readdirSync(types, { recursive: true }).filter(f => f.endsWith(".d.ts"))) assert.doesNotMatch(fs.readFileSync(path.join(types, f), "utf8"), /^\/\/ *(end )?held/m, f);
 	console.log((await npm("exec --no -- bloodmoon --version")).trim());
 	await npm("run build");
 	const made = path.join(from, "made");

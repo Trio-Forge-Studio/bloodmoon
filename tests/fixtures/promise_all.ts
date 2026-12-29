@@ -37,9 +37,9 @@ export async function mapped(names: Array<string>, known: Map<string, number>) {
 	return Promise.all(names.map(name => known.get(name) ?? later(name.size(), 1)));
 }
 
-export async function failing() {
+export async function failing(why?: string) {
 	try {
-		await Promise.all([1, Promise.reject("no"), later(2, 2)]);
+		await Promise.all([1, why !== undefined ? Promise.reject(why) : 3, later(2, 2)]);
 		return "all";
 	} catch (e) {
 		return `caught ${e}`;

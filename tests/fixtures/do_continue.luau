@@ -133,24 +133,25 @@ local function mixed(list)
 			elseif value == 2 then
 				print("two")
 			end
-			local _exitType, _returns = TS.try(function()
+			local _success, _left, _value = pcall(function()
 				if value == 3 then
-					return TS.TRY_CONTINUE
+					return "continue"
 				end
 				if value == 4 then
-					return TS.TRY_RETURN, table.pack("returned")
+					return "return", "returned"
 				end
 				if value == 5 then
-					return TS.TRY_BREAK
+					return "break"
 				end
-			end, nil, function()
-				print("finally", value)
 			end)
-			if _exitType == TS.TRY_RETURN then
-				return unpack(_returns, 1, _returns.n)
-			elseif _exitType == TS.TRY_BREAK then
+			print("finally", value)
+			if not _success then
+				error(_left, 0)
+			elseif _left == "return" then
+				return _value
+			elseif _left == "break" then
 				break
-			elseif _exitType then
+			elseif _left then
 				continue
 			end
 			print("end", value)

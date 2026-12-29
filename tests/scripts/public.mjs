@@ -1,4 +1,4 @@
-// node tests/scripts/public.mjs [--fetch] [--save] [--no-build] [--one-core] [--no-watch] [--exe=PATH] [--set=N] [NAME]
+// node tests/scripts/public.mjs [--fetch] [--save] [--no-build] [--one-core] [--no-watch] [--exe=PATH] [--set=N] [--keep] [NAME]
 // Compiles the public projects that `public.json` lists with stock roblox-ts and with Bloodmoon,
 // and says which come out the same. With a NAME, only the projects whose repository has it, with
 // everything that differs. Their code stays in `tests/reference/roblox-ts/.public/`, which git ignores: the list has
@@ -8,7 +8,12 @@
 // packages, so that a later run needs no network. `--save` writes the result to `public.txt`, each
 // set in a part of its own, and leaves the parts of the sets that did not run. It fails
 // when a project that `public.txt` has as the same no longer is, and when any comes out with
-// different Luau, which is worse than a refusal.
+// different Luau, which is worse than a refusal, or with a script that Luau's own compiler does not read.
+//
+// A repair can make Luau other than stock's here too. `ours/public.txt` lists the files where that is meant, each with the
+// fixture of `ours.txt` that shows the reason and a hash of our Luau. They count apart, as "changed on purpose". Any other
+// difference still fails, a second one in such a file too, and so does a line that is not needed any more. `--keep` writes
+// the hashes of the listed files anew. It never adds a file: someone has to say why.
 //
 // Bloodmoon then builds each project three times more into the same folder: with nothing changed, with a
 // new folder beside the sources, and with a line more in one file, which is taken out again. Each has to
@@ -48,6 +53,8 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { forStock, ofProject } from "../reference/typescript/judge.mjs";
+import { refusals } from "./compiles.mjs";
+import { ofProjects, places } from "./ours.mjs";
 
 const here = path.join(import.meta.dirname, "../fixtures");
 const root = path.join(here, "../..");
@@ -59,6 +66,8 @@ const option = name => args.find(a => a.startsWith(`--${name}=`))?.split("=")[1]
 const exe = option("exe") ?? path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
 const only = args.find(a => !a.startsWith("--"));
 const json = f => JSON.parse(fs.readFileSync(f, "utf8"));
+/// The files where Luau other than stock's is meant.
+const meant = ofProjects(json(path.join(here, "public.json")).map(p => p.repo));
 /// Bloodmoon with so many cores.
 const withCores = n => [exe, "--cores", String(n)];
 /// The transformers that are built in, but Flamework's.
@@ -563,6 +572,8 @@ const unlike = (one, four, hides) => {
 
 /// The reason without what is particular to one file, so that equal gaps count together.
 const reason = p => `${p.code}: ${p.text.replace(/'[^']*'/g, "'…'").replace(/"[^"]*"/g, '"…"')}`;
+/// What Bloodmoon writes for a project and Luau's own compiler does not read.
+const UNREAD = "Luau cannot read it";
 const place = p => `${p.file}:${p.line}:${p.col}: ${p.code}`;
 
 /// Whether the project of this `tsconfig.json` has Flamework hide its names. The ids of classes come
@@ -651,7 +662,7 @@ const judge = async p => {
 		now.stock = Math.min(now.stock, compile("again", byStockCli, dir, config, home, hides, { SEVEN: known }).took);
 		now.ours = Math.min(now.ours, compile("again", withCores(1), dir, config, home, hides).took);
 	}
-	const r = { now, stale, split, slower: ours.timeout ? undefined : slowness(p.repo, now), p, right, ours, causes: new Map(), detail: [] };
+	const r = { meant: [], now, stale, split, slower: ours.timeout ? undefined : slowness(p.repo, now), p, right, ours, causes: new Map(), detail: [] };
 	const add = (why, line) => { r.causes.set(why, (r.causes.get(why) ?? 0) + 1); r.detail.push(line); };
 	/// It stops without naming a place in the code.
 	const stops = () => {
@@ -677,15 +688,23 @@ const judge = async p => {
 				.map((text, n) => (hides && /\.luau?$/.test(f) ? unhidden(text, [right, ours][n].hidden) : text).replace(FRESH, "<fresh>").split("\n"));
 			const i = a.findIndex((l, n) => l !== b[n]);
 			if (i < 0 && a.length === b.length) continue;
+			const [mine, theirs] = [b, a].map(lines => lines.join("\n"));
+			if (meant.fits(p.repo, f, mine, args.includes("--keep"))) {
+				r.meant.push(`changed on purpose: ${f}, as ${meant.why(p.repo, f)} shows, at the lines ${places(theirs, mine).join(", ")}`);
+				continue;
+			}
 			const n = i < 0 ? a.length : i;
 			const moved = f.endsWith(".d.ts") && sorted(a.join("\n")) === sorted(b.join("\n"));
 			const told = /\.luau?$/.test(f) && bare(a.join("\n")) === bare(b.join("\n"));
 			add(moved ? "declarations in another order" : told ? "different comments" : `different ${f.endsWith(".d.ts") ? "declarations" : path.extname(f)}`, `${f}:${n + 1}\n    roblox-ts: ${a.slice(n, n + 3).join("\n               ")}\n    bloodmoon: ${b.slice(n, n + 3).join("\n               ")}`);
 		}
 		for (const f of made) add(`extra: ${path.extname(f)}`, `extra ${f}`);
+		// Also where roblox-ts writes the same, a script that Luau's own compiler does not read is wrong.
+		const scripts = walk(ours.kept).filter(f => /^(?!include).*\.luau?$/.test(f));
+		for (const [i, why] of refusals(scripts.map(f => fs.readFileSync(path.join(ours.kept, f), "utf8"))).entries()) if (why) add(UNREAD, `${UNREAD}: ${scripts[i]}: ${why}`);
 		const luau = [...r.causes.keys()].some(why => !/^(different comments|different declarations|declarations in another order|(missing|extra): \.ts)$/.test(why));
 		const moved = [...r.causes.keys()].every(why => why === "declarations in another order");
-		return { ...r, is: !r.causes.size ? "same" : luau ? "DIFFERENT LUAU" : moved ? "declarations in another order" : r.causes.has("different comments") ? "different comments" : "different declarations" };
+		return { ...r, is: !r.causes.size ? (r.meant.length ? "changed on purpose" : "same") : r.causes.has(UNREAD) ? UNREAD : luau ? "DIFFERENT LUAU" : moved ? "declarations in another order" : r.causes.has("different comments") ? "different comments" : "different declarations" };
 	}
 	if (ours.ok) { add("accepted, though roblox-ts refuses it", right.said.trim().slice(0, 600)); return { ...r, is: "accepted" }; }
 	stops();
@@ -722,6 +741,7 @@ if (args.includes("--fetch")) {
 if (!args.includes("--no-build") && !option("exe")) execFileSync("blood", ["build", "bloodmoon.main", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 // The words of its failures are in a development build only.
 if (fs.readFileSync(exe).includes("blood failure at: ")) throw new Error(`${exe} is a development build, whose times say nothing: build it without --dev`);
+const good = is => is === "same" || is === "same refusals" || is === "changed on purpose";
 const results = [];
 for (const p of chosen) {
 	try {
@@ -738,10 +758,11 @@ for (const p of chosen) {
 		r.causes.set(why, (r.causes.get(why) ?? 0) + 1);
 		r.detail.push(`${why}: ${where}`);
 	}
-	if (r.split?.length && (r.is === "same" || r.is === "same refusals")) r.is = "other with 4 cores";
-	if (r.stale?.length && (r.is === "same" || r.is === "same refusals")) r.is = "differs when built again";
-	r.shown = `${r.is.padEnd(30)} ${p.repo}  ${r.why ?? (r.right.ok ? `${r.files ?? walk(r.right.kept).filter(f => /^(?!include).*\.luau?$/.test(f)).length} files` : `${r.right.found.length} errors by roblox-ts`)}${r.ours?.found.length ? `, ${r.ours.found.length} by Bloodmoon` : ""}`;
+	if (r.split?.length && good(r.is)) r.is = "other with 4 cores";
+	if (r.stale?.length && good(r.is)) r.is = "differs when built again";
+	r.shown = `${r.is.padEnd(30)} ${p.repo}  ${r.why ?? (r.right.ok ? `${r.files ?? walk(r.right.kept).filter(f => /^(?!include).*\.luau?$/.test(f)).length} files${r.meant.length ? `, ${r.meant.length} changed on purpose` : ""}` : `${r.right.found.length} errors by roblox-ts`)}${r.ours?.found.length ? `, ${r.ours.found.length} by Bloodmoon` : ""}`;
 	console.log(`${r.shown}${r.ours ? `, ${r.right.took} ms and ${r.ours.took} ms` : ""}`);
+	if (r.meant?.length) console.log(r.meant.map(l => `  ${l}`).join("\n"));
 	if (only) console.log(r.detail.map(l => `  ${l}`).join("\n"));
 }
 /// A cause as `public.txt` has it: by the code of the message, without its words.
@@ -754,7 +775,6 @@ const cause = why => {
 	const [, kind, end] = why.match(/^(missing:|extra:|different) (\.\S+)$/) ?? [];
 	return kind ? `${kind} ${/^\.(luau?|ts|json|rbxmx?)$/.test(end) ? end : "another kind of file"}` : why;
 };
-const good = is => is === "same" || is === "same refusals";
 /// What came of the set `n`: for `public.txt`, or with the words of the messages for the terminal.
 const part = (n, all, worded) => {
 	const causes = new Map();
@@ -774,7 +794,8 @@ const part = (n, all, worded) => {
 	const ranked = [...causes].sort((a, b) => b[1].projects - a[1].projects || b[1].times - a[1].times).map(([why, c]) => `${String(c.projects).padStart(4)} ${String(c.times).padStart(5)}  ${why}`);
 	const unnoted = all.filter(r => r.right?.noted && !r.ours.noted).length;
 	const apart = unnoted ? [`(but for the .tsbuildinfo that roblox-ts leaves in ${unnoted} of them and Bloodmoon does not)`] : [];
-	return [`Set ${n}: ${all.filter(r => good(r.is)).length} of ${all.length} projects come out the same`, ...apart, ...all.map(r => (worded || !r.why ? r.shown : `${r.is.padEnd(30)} ${r.p.repo}  roblox-ts gave nothing to compare with`)), ...(ranked.length ? ["", "What makes the others differ: projects, times, cause", ...ranked] : [])].join("\n");
+	const changed = all.filter(r => r.is === "changed on purpose").length;
+	return [`Set ${n}: ${all.filter(r => good(r.is)).length - changed} of ${all.length} projects come out the same${changed ? `, and ${changed} but for what is changed on purpose` : ""}`, ...apart, ...all.map(r => (worded || !r.why ? r.shown : `${r.is.padEnd(30)} ${r.p.repo}  roblox-ts gave nothing to compare with`)), ...(ranked.length ? ["", "What makes the others differ: projects, times, cause", ...ranked] : [])].join("\n");
 };
 const told = worded => new Map([...new Set(results.map(r => r.p.set ?? 1))].map(n => [n, part(n, results.filter(r => (r.p.set ?? 1) === n), worded)]));
 const table = path.join(here, "public.txt");
@@ -782,15 +803,16 @@ const HEAD = `Public projects, compiled by roblox-ts and by Bloodmoon. Written b
 
 These are other people's projects, at the commits that tests/fixtures/public.json names. None of their
 code is in this repository. Where the two compilers differ, that is a fault of Bloodmoon, not of
-the project. A project that roblox-ts itself refuses, often because it was written for an older
-version of it, comes out the same when Bloodmoon refuses it with the same errors.`;
+the project, unless it is changed on purpose: tests/fixtures/ours/public.txt lists those files. A project
+that roblox-ts itself refuses, often because it was written for an older version of it, comes out
+the same when Bloodmoon refuses it with the same errors.`;
 const saved = (fs.existsSync(table) ? fs.readFileSync(table, "utf8") : "").replace(/\r\n/g, "\n");
 const before = new Map(saved.split(/\r?\n/).flatMap(l => {
 	const m = l.match(/^(\S.*?) {2,}(\S+\/\S+)  /) ?? l.match(/^(refused for another reason) (\S+\/\S+)  /);
 	return m ? [[m[2], m[1]]] : [];
 }));
 const lost = results.filter(r => good(before.get(r.p.repo)) && !good(r.is));
-const wrong = results.filter(r => r.is === "DIFFERENT LUAU");
+const wrong = results.filter(r => r.is === "DIFFERENT LUAU" || r.is === UNREAD);
 if (!only) console.log(`\n${[...told(true).values()].join("\n\n")}\n`);
 if (!only && args.includes("--save")) {
 	const parts = told(false);
@@ -813,11 +835,14 @@ Bloodmoon roblox-ts
 ${lines.join("\n")}\n`);
 }
 if (lost.length) console.log(`LOST: the same before, and not now\n${lost.map(r => `  ${r.p.repo}: ${r.is}`).join("\n")}`);
-if (wrong.length) console.log(`DIFFERENT LUAU\n${wrong.map(r => `  ${r.p.repo}`).join("\n")}`);
+if (wrong.length) console.log(`DIFFERENT LUAU, OR WHAT LUAU CANNOT READ\n${wrong.map(r => `  ${r.is}: ${r.p.repo}`).join("\n")}`);
 const stale = results.filter(r => r.stale?.length);
 if (stale.length) console.log(`NOT AS FROM NOTHING when built again\n${stale.map(r => `  ${r.p.repo}: ${r.stale.length} differences, first ${r.stale[0][0]}`).join("\n")}`);
 const split = results.filter(r => r.split?.length);
 if (split.length) console.log(`OTHER WITH 4 CORES than with one\n${split.map(r => `  ${r.p.repo}: ${r.split.length} differences, first ${r.split[0][0]}`).join("\n")}`);
+const listed = meant.wrong(results.filter(r => r.right));
+if (args.includes("--keep")) meant.save();
+if (listed.length) console.log(`THE LIST tests/fixtures/ours/public.txt\n${listed.map(l => `  ${l}`).join("\n")}`);
 const slower = results.filter(r => r.slower);
 if (slower.length) console.log(`SLOWER\n${slower.map(r => `  ${r.p.repo}: ${r.slower}`).join("\n")}`);
-if (lost.length || wrong.length || stale.length || split.length || slower.length) process.exitCode = 1;
+if (lost.length || wrong.length || stale.length || split.length || listed.length || slower.length) process.exitCode = 1;

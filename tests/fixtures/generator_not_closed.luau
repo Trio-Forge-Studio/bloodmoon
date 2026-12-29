@@ -4,12 +4,14 @@ local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_incl
 local said = {}
 local function numbers(name)
 	return TS.generator(function()
-		TS.try(function()
+		local _success, _error = pcall(function()
 			coroutine.yield(1)
 			coroutine.yield(2)
-		end, nil, function()
-			table.insert(said, `{name} closed`)
 		end)
+		table.insert(said, `{name} closed`)
+		if not _success then
+			error(_error, 0)
+		end
 	end)
 end
 -- Prints what was said since the last time.

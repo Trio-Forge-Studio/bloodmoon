@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- A `continue` in a `switch` goes on with the loop around it, whatever comes after the `switch`.
 local FOUR = 4
 local Kind = {
@@ -319,7 +318,7 @@ end
 -- In a `try`, and one in it.
 local function tries(list)
 	for _, n in list do
-		local _exitType, _returns = TS.try(function()
+		local _success, _left, _value = pcall(function()
 			local _continue = false
 			repeat
 				local _fallthrough = false
@@ -328,15 +327,16 @@ local function tries(list)
 					break
 				end
 				if n == 1 then
-					local _exitType_1, _returns_1 = TS.try(function()
+					local _success_1, _left_1 = pcall(function()
 						if one > 0 then
-							return TS.TRY_CONTINUE
+							return true
 						end
 						fails()
-					end, nil, function()
-						print("cleaned", n)
 					end)
-					if _exitType_1 then
+					print("cleaned", n)
+					if not _success_1 then
+						error(_left_1, 0)
+					elseif _left_1 then
 						_continue = true
 						break
 					end
@@ -350,24 +350,28 @@ local function tries(list)
 					break
 				end
 				if n == 4 then
-					return TS.TRY_RETURN, table.pack("returned")
+					return "return", "returned"
 				end
 			until true
 			if _continue then
-				return TS.TRY_CONTINUE
+				return "continue"
 			end
 			print("in try", n)
-		end, function()
-			if n == 2 then
-				print("caught", n)
-				return TS.TRY_CONTINUE
-			end
-		end, function()
-			print("finally", n)
 		end)
-		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns, 1, _returns.n)
-		elseif _exitType then
+		if not _success then
+			_success, _left, _value = pcall(function()
+				if n == 2 then
+					print("caught", n)
+					return "continue"
+				end
+			end)
+		end
+		print("finally", n)
+		if not _success then
+			error(_left, 0)
+		elseif _left == "return" then
+			return _value
+		elseif _left then
 			continue
 		end
 		print("after try", n)
@@ -380,24 +384,22 @@ for _, n in { 0, 1, 2, 3, 4 } do
 	repeat
 		local _fallthrough = false
 		if n == 0 then
-			local _exitType, _returns = TS.try(function()
+			local _success, _left = pcall(function()
 				if one > 0 then
-					return TS.TRY_CONTINUE
+					return true
 				end
-			end, function() end)
-			if _exitType then
+			end)
+			if _success and _left then
 				_continue = true
 				break
 			end
 			break
 		end
 		if n == 1 then
-			local _exitType, _returns = TS.try(function()
+			local _success = pcall(function()
 				fails()
-			end, function()
-				return TS.TRY_CONTINUE
 			end)
-			if _exitType then
+			if not _success then
 				_continue = true
 				break
 			end
@@ -407,17 +409,18 @@ for _, n in { 0, 1, 2, 3, 4 } do
 			_fallthrough = true
 		end
 		if _fallthrough or n == 4 then
-			local _exitType, _returns = TS.try(function()
+			local _success, _left = pcall(function()
 				if n < 3 then
-					return TS.TRY_BREAK
+					return "break"
 				end
-				return TS.TRY_CONTINUE
-			end, nil, function()
-				print("cleaned", n)
+				return "continue"
 			end)
-			if _exitType == TS.TRY_BREAK then
+			print("cleaned", n)
+			if not _success then
+				error(_left, 0)
+			elseif _left == "break" then
 				break
-			elseif _exitType then
+			elseif _left then
 				_continue = true
 				break
 			end
@@ -440,13 +443,13 @@ for _, n in { 0, 1, 2 } do
 	end
 end
 for _, n in { 0, 1 } do
-	TS.try(function()
+	pcall(function()
 		repeat
 			if n == 0 then
 				continue
 			end
 		until true
-	end, function() end)
+	end)
 	continue
 end
 -- All clauses are one, and what it declares is not for the code after the `switch`.

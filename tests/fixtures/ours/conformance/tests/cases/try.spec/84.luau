@@ -1,0 +1,19 @@
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local x = 0
+		for i = 0, 1 do
+			x += 1
+			local _success, _left = pcall(function()
+				return true
+			end)
+			if _success and _left then
+				break
+			end
+		end
+		expect(x).to.equal(1)
+	end
+end
+return {
+	test = test,
+}
