@@ -239,7 +239,7 @@ several is not supported. [The design](lint-custom-rules.md) says why it is all 
 ## Rules of eslint-plugin-roblox-ts
 
 From [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) 1.5.0. Same rule,
-same place and same text, but that a text which names `eslint.config` names `bloodmoon.json`. Same fix too,
+same place and same text, but for the "Other differences" below, and that a text which names `eslint.config` names `bloodmoon.json`. Same fix too,
 but for [those listed below](#where-our-fix-is-not-the-plugins). `node tests/reference/eslint/refresh.mjs` writes what
 the real one says of the files in `tests/fixtures/lint`, and the tests compare.
 
@@ -266,7 +266,7 @@ the real one says of the files in `tests/fixtures/lint`, and the tests compare.
 | `roblox-ts/no-unsupported-syntax` | off, refused | | |
 | `roblox-ts/no-user-defined-lua-tuple` | error | | yes |
 | `roblox-ts/no-value-typeof` | off, refused | | |
-| `roblox-ts/prefer-get-players` | error | with `validateType` | yes |
+| `roblox-ts/prefer-get-players` | error | yes | yes |
 | `roblox-ts/prefer-task-library` | error | | yes |
 | `roblox-ts/size-method` | error | yes | yes |
 
@@ -287,8 +287,19 @@ Options, as in the plugin but for `fixToUnknown`:
 Other differences:
 
 - `(X?.new)()` makes the plugin's `no-post-fix-new` fail. Here nothing is said of it.
-- `no-object-math` goes by the name of a type. The plugin also takes the name of a function or method for
-  one, as in `function UDim() {}` and then `UDim + 1`. Here nothing is said of that.
+- These rules only speak of what Roblox has. The plugin goes by the name alone, and also reports what the program itself calls so:
+  - `prefer-task-library`: a `wait`, `delay` or `spawn` of your own, also one that is a parameter or is imported.
+  - `no-array-pairs`: a `pairs` or `ipairs` of your own.
+  - `prefer-get-players`: a `Players` that is an object, a class or a namespace of your own, or has a type that Roblox's `Players`
+    does not fit, such as `Folder`. An `Instance` may be `Players`, so it is still reported.
+  - `no-object-math`: a type of your own called `Vector3` or the like, and an enum member of that name. The plugin also takes the name of a
+    function or method for a type, as in `function UDim() {}` and then `UDim + 1`.
+  - `no-user-defined-lua-tuple`: a `LuaTuple` or a `$tuple` of your own, and where you declare them. One that is Roblox's under your name is
+    still reported, such as `type LuaTuple<T extends Array<any>> = globalThis.LuaTuple<T>`: the compiler goes by the type.
+- `no-user-defined-lua-tuple` says nothing where the place asks for a `LuaTuple`, since there is nothing else to write: of
+  `store.UpdateAsync(key, (old) => $tuple(next))`, also with `LuaTuple<[Save]>` as the return type of that function, and of a `$tuple` that is given
+  to a parameter of that type. The place is a call, a property or a variable whose type wants one back. `function pair() { return $tuple(1, 2); }` is
+  reported, and so is a function that is given to `run<T>(get: () => T)`, which takes whatever it returns.
 
 ## Rules of Bloodmoon
 
@@ -320,7 +331,6 @@ JavaScript, and it is only reported where it goes wrong each time that it runs.
 | `import { count } from "./state"; export { count }`, or `export default count`, where `count` is a `let` | `count` is not exported | `export { count } from "./state"` |
 | `export import count = Inner.count`, where `count` is a `let` of the namespace `Inner` | `count` is not exported | `Inner.count` where it is needed |
 | `export type * from "./b"` in `a.ts`, where `b.ts` has `export * from "./a"`. Also over more files | neither file exports the values it declares itself | The names: `export type { T } from "./b"`, or `export { own } from "./a"` |
-| A function that one `case` declares and another uses, also a class or an `enum` where the first case runs on into the other | an error: each case has only its own | The declaration above the `switch` |
 | `names[16]`, where `names` is `{ "16": "a" }`, or `names["16"]` where it is `{ 16: "a" }`. Also in a class, and `{ "16": "a" }` where a `Record<number, string>` is asked for | nil: 16 and `"16"` are two keys | The key as it is written, which `--fix` puts into the read |
 | `list[0]`, where `list` is an `ArrayLike`, and `list[i]` in a loop `for (let i = 0; ...)`. Nothing is said of `list[1]` or `list[i + 1]`, where you may count from 1 already | nil at 0: `list[1]` is the first element | A `ReadonlyArray` |
 | `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
@@ -1030,7 +1040,7 @@ same, also in its spaces.
 - `no-object-math`: `2 * (a + b)` becomes `(a + b).mul(2)`, not `a + b.mul(2))`. `(2) * a` becomes `a.mul(2)`,
   `a * (2 + n)` becomes `a.mul(2 + n)`, `-(a + b)` becomes `(a + b).mul(-1)`, `await p + a` becomes
   `(await p).add(a)`, `a + (f(), b)` becomes `a.add((f(), b))`, and `(a) /* + */ + (b)` becomes `(a).add(b)`.
-  None for a type of the program's own called `Vector3` or the like, also when `declare global` declares it.
+  None where the other operand is of a type of the program's own that is called `Vector3` or the like.
 - `no-post-fix-new`: `(X.new)()` becomes `new X()`, not `new X)()`. `f().X.new()` becomes `new (f().X)()`, not
   `new f().X()`. None for `X?.new()`, `X.new?.()`, `a?.X.new()` and `super.new()`, and none where `X` has some
   `new` after all, such as `{ new: any }`.
@@ -1041,14 +1051,14 @@ same, also in its spaces.
   the type tells what other code returns: in `() => LuaTuple<[T]>`, `type A = LuaTuple<[T]>`,
   `IterableFunction<LuaTuple<[T]>>` and `f<LuaTuple<[T]>>()`, on an overload, in a class that implements an
   interface, and on a function that is an argument or in an object. `$tuple` has a fix only when the function
-  around it has one. None for a `LuaTuple` or `$tuple` of the program's own. None for `LuaTuple<[boolean, any]>`, nor
+  around it has one. None for a `LuaTuple` or a `$tuple` of your own that is still reported, none for `LuaTuple<[boolean, any]>`, nor
   for `LuaTuple<[boolean, T]>` where `T` is a type parameter, which may be given an `any`: roblox-ts refuses
   `const [a, b] = get()` where `get` returns a list with an `any`, and takes a tuple with one. None for
   `LuaTuple<A | B>`, also behind a name for the type: with `[true, ...Array<defined>] | [false, ...Array<undefined>]`,
   `x[1] as defined` after `if (x[0] === false)` is right for the tuple and an error for the list.
 - `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
-- `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or one that
-  `declare global` gives other parameters, or where the file has another `task`.
+- `prefer-task-library`: none where `declare global` gives `wait`, `delay` or `spawn` other parameters, or where the file has
+  another `task`.
 - `size-method`: `(a ?? b).length` becomes `(a ?? b).size()`, not `a ?? b.size()`, and `a?.length` becomes
   `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
 - `@typescript-eslint/array-type`: `keyof(A | B)[]` becomes `keyof Array<A | B>`, not `keyofArray<A | B>`, and

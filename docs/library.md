@@ -1,6 +1,7 @@
 # The library: design
 
-Status: a design that is being built. `bloodmoon/maths/random` works, the rest does not yet, and nothing is released. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
+Status: a design that is being built. `bloodmoon/maths`, `bloodmoon/maths/random`, `is` and the number types work, the rest does
+not yet, and nothing is released. The names and paths, and what is said under [Only what is used](#only-what-is-used), are decided; the rest can still
 change.
 
 The library comes in the package `bloodmoon`, with the compiler and always of its version. What is useful everywhere comes
@@ -81,6 +82,30 @@ are the names projects give to their own.
 
 Left out, because good packages exist and are widely used: signals, cleaning up, springs, interfaces and their state, saved
 data, entity systems.
+
+## `bloodmoon/maths`
+
+```ts
+import { damp, moveTowards, roundTo } from "bloodmoon/maths";
+
+label.Text = `${roundTo(speed, 0.1)} studs/s`;              // 12.3, never 12.299999999999999
+height = moveTowards(height, open ? 8 : 0, 12 * dt);        // a door, 12 studs each second, which stops at its end
+camera.CFrame = damp(camera.CFrame, goal, 0.1, dt);         // half of the way each tenth of a second
+```
+```lua
+height = maths.moveTowards(height, if open then 8 else 0, 12 * dt)
+camera.CFrame = maths.dampCFrame(camera.CFrame, goal, 0.1, dt)
+```
+
+- **`roundTo(value, step)`** counts in decimals, as the author does: `roundTo(1.005, 0.01)` is 1.01, though the number 1.005 is a little less than
+  that. A half goes away from zero, as with `math.round`. A step of 0 changes nothing, as for a grid that is switched off. It never gives `-0`.
+- **`moveTowards(from, to, most)`** never goes past its goal, and gives the goal itself at the end. It takes numbers, `Vector3` and `Vector2`.
+- **`damp(from, to, halfLife, dt)`** asks for the time in which half of the way is covered, in seconds. That can be said and measured, unlike the
+  factor of `1 - math.exp(-factor * dt)`; from there, `halfLife` is `0.69 / factor`. While the goal stands still, the frame rate makes no
+  difference: 15 or 1,000 frames a second end in the same place. While it moves, they differ a little, as fewer frames see fewer of its places. It takes numbers, `Vector3`, `Vector2` and `CFrame`.
+- **Each type has a Luau function of its own,** and the compiler takes the right one. So nobody pays at run time for the question, and a game
+  that only moves numbers holds only that function. The price: `moveTowards` and `damp` can only be called, not given to another function.
+- Not `UDim2`: its offsets are whole pixels, so a slow end of the way would stop too early.
 
 ## `bloodmoon/maths/random`
 

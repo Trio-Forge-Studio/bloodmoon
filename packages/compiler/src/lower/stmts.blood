@@ -182,7 +182,7 @@ pub fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u3
     }
     let name = l.declared(a, id)
     if value is .Some(v) && v.facts() >= luau.CALLED && l.is_constant(sym) { l.calls_of_sym.insert(sym, v.facts() - v.facts() % luau.CALLED) }
-    l.hoist_case(a, id, sym)
+    l.hoist_head(a, id, sym)
     if l.hoisted.contains(sym) {
         if move value is .Some(v) { out.push(.Assign { target: name.clone(), op: "=", value: move v }) }
     } else {
@@ -191,24 +191,12 @@ pub fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u3
     name
 }
 
-/// A `case` becomes a block of its own, and so does a `default` between them, so a variable another case uses is declared outside.
-/// One that a loop's head uses early is declared at the top of the loop.
-pub fn Lower.hoist_case(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
+/// Has a loop declare at its top the variable `id` that its head uses early.
+pub fn Lower.hoist_head(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
+    if !l.hoisted.contains(sym) { return }
     let statement = id
     while !(a.nodes[statement].data is .Var { .. } | .File(_)) { statement = a.parent(statement) }
-    let clause = a.parent(statement)
-    if l.hoisted.contains(sym) {
-        if a.nodes[clause].data is .ForOf { .. } { l.hoist_at(statement, sym) }
-        return
-    }
-    if !is_block_clause(a, clause) { return }
-    for r in l.uses(a, sym, a.parent(clause)) {
-        if !a.within(r, clause) {
-            let _ = l.hoisted.insert(sym)
-            l.hoist_at(clause, sym)
-            return
-        }
-    }
+    if a.nodes[a.parent(statement)].data is .ForOf { .. } { l.hoist_at(statement, sym) }
 }
 
 /// Has `push_hoists` declare `sym` for the node `at`.

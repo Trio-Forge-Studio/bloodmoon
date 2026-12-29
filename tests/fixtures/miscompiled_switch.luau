@@ -1,5 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What roblox-ts gets wrong: declarations in a case. `bloodmoon/no-miscompiled` warns of each line that `run/miscompiled_switch.json` lets differ.
+-- What roblox-ts gets wrong: declarations in a case, which the other cases use.
 -- Prints what `f` gives, or that it threw.
 local function show(name, f)
 	local ok, value = pcall(f)
@@ -9,10 +9,10 @@ show("function of an earlier case", function()
 	local _exp = one + 1
 	repeat
 		local _fallthrough = false
+		local function helper()
+			return 1
+		end
 		if _exp == 1 then
-			local function helper()
-				return 1
-			end
 			_fallthrough = true
 		end
 		if _fallthrough or _exp == 2 then
@@ -22,19 +22,19 @@ show("function of an earlier case", function()
 end)
 show("function of a later case", function()
 	repeat
-		if one == 1 then
-			return helper()
-		end
 		local function helper()
 			return 1
+		end
+		if one == 1 then
+			return helper()
 		end
 	until true
 end)
 show("class of an earlier case", function()
 	repeat
 		local _fallthrough = false
+		local Box
 		if one == 1 then
-			local Box
 			do
 				Box = setmetatable({}, {
 					__tostring = function()
@@ -60,8 +60,8 @@ end)
 show("enum of an earlier case", function()
 	repeat
 		local _fallthrough = false
+		local Kind
 		if one == 1 then
-			local Kind
 			do
 				local _inverse = {}
 				Kind = setmetatable({}, {
