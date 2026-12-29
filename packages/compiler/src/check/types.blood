@@ -295,6 +295,8 @@ pub const MARK_OTHER: u32 = 22
 pub const ANY_PARAM: u32 = 4294967294
 /// Beside a type parameter: asks `mentions` for what is known, not for what may turn out so.
 pub const SURELY: u32 = 4294967293
+/// Beside [[SURELY]]: a member that is not read yet does not count either.
+pub const AS_READ: u32 = 4294967292
 const MARKS: u32 = 4294960000
 /// `never` for something a loop being worked out does not tell yet, or a type parameter nothing
 /// is known of: it is not an error, and no candidate for another.
@@ -562,9 +564,13 @@ pub fn Types.inner_param(mut t: Types, own: u32, sym: u32, name: str, bound: Opt
 pub fn Types.free_param(mut t: Types, sym: u32, name: str, bound: Option<u32>, args: Vec<u32>, sig: u32) -> u32 {
     let limit = if bound is .Some(b) { "$b" } else { "-" }
     let key = "p$sym:$limit/"
+    // What a member that is not read yet has in it nobody can say, such as `f.held = 1` gives a function, or a getter an object: asked for
+    // this alone, `mentions` finds those. A name that is made of `args` themselves is in none of theirs.
+    if t.sig_mentions(sig, [SURELY]) || args.any({ x => t.mentions(x, [SURELY]) }) { for x in args { key.push("$x/") } }
     loop {
         let found = t.intern(key.clone(), .Param { sym, name: name.clone(), bound: bound_by(bound) })
-        if !t.sig_mentions(sig, [found, SURELY]) && !args.any({ x => t.mentions(x, [found, SURELY]) }) { return found }
+        let asked: Vec<u32> = [found, SURELY, AS_READ]
+        if !t.sig_mentions(sig, asked) && !args.any({ x => t.mentions(x, asked) }) { return found }
         key.push("/")
     }
 }
@@ -996,7 +1002,7 @@ pub fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched) -> b
         .Union(items) | .Inter(items) | .Tuple { items, .. } | .Ref { args: items, .. } | .ClassOf { args: items, .. } | .Cond { args: items, .. } | .Mapped { args: items, .. } | .Tpl { types: items, .. } => t.any_finds(items, params, mut seen)
         .Object(shape) => {
             for p in t.shapes[shape].props {
-                if p.lazy || t.finds(p.ty, params, mut seen) { return true }
+                if (p.lazy && !params.contains(AS_READ)) || t.finds(p.ty, params, mut seen) { return true }
             }
             for c in t.shapes[shape].news {
                 if t.sig_finds(c, params, mut seen) { return true }
