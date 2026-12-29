@@ -21,11 +21,15 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
   after 100000 timers. On Roblox the first fails, the second can skip or repeat a timer, and the third never ends.
 - `Humanoid.Died` fires in the usual world of a spec, where `RunService:IsRunning()` is false. A place that is open in
   Studio but not playing has no physics, so there it most likely never fires: run such a spec in Run or Play mode.
+- `FireServer` and `InvokeServer` come from a player, as in a game: the first in `Players`, or `Player1`, who then joins.
+  `Players.LocalPlayer` stays `nil`. In Studio, a place that is not playing has no player to give.
 
 ## Fails here, can pass on Roblox
 
 - An error in a thread that nobody waits for (`task.spawn`, a connection to a signal) fails the test that runs at that
-  moment. Roblox only writes it to the output.
+  moment. Roblox only writes it to the output. When an earlier test has started that code, the message names it.
+- `FireServer` and `InvokeServer` on a remote in `ServerStorage` or `ServerScriptService` raise, as no client can have that remote.
+  What a place that is open in Studio and not playing does with it was never asked. `FireClient` and `FireAllClients` reach nobody there, and a line says so.
 - A TestEZ test that gives a promise, as an `async` function does, is waited for, and fails when the promise is rejected.
   TestEZ does not look at it, and the test passes before it has ended.
 - A test that nothing can wake any more fails at once, with what it waits for, instead of after its timeout.

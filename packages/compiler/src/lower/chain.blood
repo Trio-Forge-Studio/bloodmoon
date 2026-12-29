@@ -311,24 +311,16 @@ pub fn Lower.macro_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
         let sigs = l.c.calls_of(a, l.c.non_null(l.type_of(a, callee)))
         if sigs.len() > 0 {
             let params = l.c.t.sigs[sigs[0]].params.clone()
-            if params.len() > 0 && params[params.len() - 1].rest {
+            if params.len() > 0 && params[params.len() - 1].rest && !(found is .None && l.goes_by_place(a, callee)) {
                 l.refuse(arg, rbxts.NO_VAR_ARGS_MACRO_SPREAD)
                 return .None
             }
         }
-        let .Tuple { items: types, .. } = l.c.t.kinds[l.type_of(a, expr)] else {
+        let .Some(parts) = l.by_place(a, expr, move value, move before) else {
             l.report(arg, "roblox-ts can only spread a plain tuple into a macro")
             return .None
         }
-        if types.len() == 0 {
-            before.push(.Local { names: [l.temp("")], values: [move value] })
-            items.push(Operand { expr: .None, before: move before })
-            continue
-        }
-        let names: Vec<luau.Expr> = []
-        for i in 0..types.len() { names.push(l.temp("spread$i")) }
-        before.push(.Local { names: names.clone(), values: [move value] })
-        for name in names { items.push(Operand { expr: name.clone(), before: std.mem.take(mut before) }) }
+        items.append_move(move parts)
     }
     let p = l.plan(move items)
     let given: Vec<luau.Expr> = []

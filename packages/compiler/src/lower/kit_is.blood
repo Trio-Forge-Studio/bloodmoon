@@ -1,0 +1,487 @@
+namespace lower
+
+// `is<T>(value)`: the check for a type, written out. A small one stands where the call was, as one expression. A larger
+// one is a function at the top of the file, `isSave(value)`, made once for each type. It reads each value once, and
+// ends at the first that does not fit.
+
+/// The checks that a file has as functions.
+pub struct Checks {
+    /// By shape: the function's name.
+    names: Map<u32, luau.Expr> = Map.new()
+    /// The shapes whose functions are being written, and those that need their name before that.
+    busy: Vec<u32> = []
+    early: Set<u32> = Set.new()
+    /// The variables of the function being written whose fields are still read.
+    outer: Vec<str> = []
+    /// Whether each variable of that function gets a block of its own.
+    apart: bool = false
+}
+
+/// The most comparisons that stand in place. More are a function.
+const IN_PLACE: u64 = 5
+/// The most fields of an object that is checked in place.
+const FEW_FIELDS: u64 = 3
+/// Past this many variables each gets a block of its own: Luau allows 200 at once in a function.
+const MANY_LOCALS: u64 = 100
+/// The most types that a union may have: Luau gives up on an `or` of 1000 parts.
+const MOST_ARMS: u64 = 500
+
+/// The call `id` of `is`.
+pub fn Lower.kit_is(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, args: Vec<u32>) -> luau.Expr {
+    let .Call { callee, type_args, .. } = a.nodes[id].data else { return .None }
+    if type_args.len() != 1 || args.len() != 1 {
+        l.report(callee, "`is` needs the type to look for: `is<Save>(value)`")
+        return .None
+    }
+    if a.nodes[args[0]].data is .Spread(_) {
+        l.report(args[0], "Bloodmoon does not support `...` in a call of `is`")
+        return .None
+    }
+    let ty = l.c.type_node(a, type_args[0])
+    let shape = match try l.shape_of(a, ty) {
+        .Ok(at) => at
+        .Err(why) => {
+            let hint = if why.what.starts_with("`any`") { ". Write `unknown` if that is meant" } else { "" }
+            l.report(type_args[0], "${why.told("`is` cannot check")}$hint")
+            return .None
+        }
+    }
+    if l.shapes.all[shape] is .Unknown {
+        l.report(type_args[0], "`is` has nothing to check: every value is `unknown`")
+        return .None
+    }
+    for i in l.shapes.reach(shape) {
+        let n = l.shapes.arms(i)
+        if n > MOST_ARMS {
+            l.report(type_args[0], "`is` can check a union of at most $MOST_ARMS types, and this one has $n")
+            return .None
+        }
+    }
+    let value = l.expr(a, mut out, args[0])
+    if l.stands_in_place(shape) {
+        if l.shapes.reads(shape) > 1 && !value.is_id() { value = l.keep(mut out, move value, "value") }
+        return l.shapes.fits(shape, value)
+    }
+    let check = l.check_function(shape, "")
+    luau.call(move check, [move value])
+}
+
+/// Whether the check of the shape is one short expression.
+priv fn Lower.stands_in_place(l: Lower, at: u32) -> bool {
+    if l.shapes.is_flat(at) { return l.shapes.count(at) <= IN_PLACE }
+    let .Object(fields) = l.shapes.all[at] else { return false }
+    fields.len() <= FEW_FIELDS && fields.all({ f => !f.optional && l.shapes.is_flat(f.of) && l.shapes.reads(f.of) <= 1 })
+}
+
+/// Whether the shape is checked by comparing the value alone, without looking into it.
+priv fn Shapes.is_flat(s: Shapes, at: u32) -> bool {
+    match s.all[at] {
+        .Unknown | .Something | .Nothing | .Number(_) | .Text(_) | .Boolean | .Choice(_) | .Buffer | .Roblox(_) | .Item { .. } | .Instance(_) => true
+        .Optional(of) => s.is_flat(of)
+        .Either(of) => of.all({ i => s.is_flat(i) })
+        _ => false
+    }
+}
+
+/// How many comparisons a flat shape takes.
+priv fn Shapes.count(s: Shapes, at: u32) -> u64 {
+    match s.all[at] {
+        .Unknown => 0
+        .Number(n) => if n.kind.is_whole() { 4 } else if n.low != "" { 3 } else if n.any { 1 } else { 2 }
+        .Text(most) => if most is .Some(_) { 2 } else { 1 }
+        .Choice(values) => values.len()
+        .Item { names, .. } => if names.len() == 0 { 2 } else { names.len() }
+        .Instance(class) => if class == "Instance" { 1 } else { 2 }
+        .Optional(of) => s.count(of) + 1
+        .Either(of) => {
+            let all: u64 = 0
+            for i in of { all += s.count(i) }
+            all
+        }
+        .Object(fields) => {
+            let all: u64 = 1
+            for f in fields { all += s.count(f.of) }
+            all
+        }
+        _ => 1
+    }
+}
+
+/// Of how many types the shape is one, as its check compares them one after the other.
+priv fn Shapes.arms(s: Shapes, at: u32) -> u64 {
+    match s.all[at] {
+        .Choice(values) => values.len()
+        .Item { names, .. } => std.num.max(names.len(), 1)
+        .Optional(of) => s.arms(of) + 1
+        .Either(of) => {
+            let all: u64 = 0
+            for i in of { all += s.arms(i) }
+            all
+        }
+        .Tagged { cases, .. } => {
+            let all: u64 = 0
+            for one in cases { all += one.values.len() }
+            all
+        }
+        _ => 1
+    }
+}
+
+/// How often the check reads a flat value, or an object that is checked in place.
+priv fn Shapes.reads(s: Shapes, at: u32) -> u64 { s.count(at) }
+
+/// `v op text`, for a limit of a number.
+priv fn limit(v: luau.Expr, op: str, text: str) -> luau.Expr {
+    luau.binary(v.clone(), op, number_of(text))
+}
+
+/// `typeof(v) == "name"`. Not `type`, which a program may have as a variable: no TypeScript names one `typeof`.
+priv fn typeof_is(v: luau.Expr, name: str) -> luau.Expr { luau.binary(luau.call(luau.name("typeof"), [v.clone()]), "==", luau.string(name)) }
+
+/// The check of `v`, which may be read again, as an expression: that of a flat shape, or of an object in place.
+priv fn Shapes.fits(s: Shapes, at: u32, v: luau.Expr) -> luau.Expr {
+    match s.all[at] {
+        .Something => luau.binary(v.clone(), "~=", .Nil)
+        .Nothing => luau.binary(v.clone(), "==", .Nil)
+        .Number(n) => {
+            let all: Vec<luau.Expr> = [typeof_is(v, "number")]
+            if n.kind.is_whole() { all.push(luau.binary(luau.binary(v.clone(), "%", .Num("1")), "==", .Num("0"))) }
+            if n.low != "" { all.push(limit(v, ">=", n.low)) }
+            if n.high != "" { all.push(limit(v, "<=", n.high)) }
+            // Neither `NaN` nor infinity gives 0 here.
+            if n.low == "" && n.high == "" && !n.any { all.push(luau.binary(luau.binary(v.clone(), "-", v.clone()), "==", .Num("0"))) }
+            luau.chain(move all, "and")
+        }
+        .Text(most) => {
+            let all: Vec<luau.Expr> = [typeof_is(v, "string")]
+            if most is .Some(n) { all.push(luau.binary(luau.unary("#", v.clone()), "<=", .Num("$n"))) }
+            luau.chain(move all, "and")
+        }
+        .Boolean => typeof_is(v, "boolean")
+        .Choice(values) => luau.chain([luau.binary(v.clone(), "==", x.luau()) for x in values], "or")
+        .Buffer => typeof_is(v, "buffer")
+        .Roblox(name) => typeof_is(v, name)
+        .Item { kind, names } => {
+            let own = luau.prop(luau.name("Enum"), kind)
+            if names.len() == 0 {
+                luau.binary(typeof_is(v, "EnumItem"), "and", luau.binary(luau.prop(v.clone(), "EnumType"), "==", move own))
+            } else {
+                luau.chain([luau.binary(v.clone(), "==", luau.prop(own.clone(), name)) for name in names], "or")
+            }
+        }
+        .Instance(class) => {
+            if class == "Instance" { return typeof_is(v, "Instance") }
+            luau.binary(typeof_is(v, "Instance"), "and", .Method { base: Box.new(luau.indexable(v.clone())), name: "IsA", args: [luau.string(class)] })
+        }
+        .Optional(of) => luau.binary(luau.binary(v.clone(), "==", .Nil), "or", s.fits(of, v))
+        .Either(of) => luau.chain([s.fits(i, v) for i in of], "or")
+        .Object(fields) => {
+            let all: Vec<luau.Expr> = [typeof_is(v, "table")]
+            for f in fields {
+                if !(s.all[f.of] is .Unknown) { all.push(s.fits(f.of, keyed(v, f.key))) }
+            }
+            luau.chain(move all, "and")
+        }
+        _ => .True
+    }
+}
+
+/// The function that checks the shape `at`. `hint` is what its value is called, for a type without a name.
+priv fn Lower.check_function(mut l: Lower, at: u32, hint: str) -> luau.Expr {
+    if l.checks.names.lookup(at) is .Some(known) {
+        // One that calls itself knows its own name. Two that call each other need one of the names before.
+        let n = l.checks.busy.len()
+        if n > 0 && l.checks.busy[n - 1] != at && l.checks.busy.contains(at) { let _ = l.checks.early.insert(at) }
+        return known
+    }
+    let own = if l.shapes.names[at] != "" { l.shapes.names[at].clone() } else if hint != "" { hint.clone() } else { l.shapes.word(at) }
+    let short = "is${upper_first(own)}"
+    let name = l.kit_place(if luau.is_name(short) { short } else { "is" })
+    l.checks.names.insert(at, name.clone())
+    l.checks.busy.push(at)
+    let around = std.mem.take(mut l.checks.outer)
+    let was_apart = l.checks.apart
+    l.checks.apart = l.locals(at) > MANY_LOCALS
+    let first = l.kit.imports.len()
+    let value = luau.name("value")
+    let body: Vec<luau.Stmt> = []
+    if l.shapes.is_flat(at) {
+        body.push(.Return { values: [l.shapes.fits(at, value)] })
+    } else if l.shapes.all[at] is .Either(of) {
+        body.push(.Return { values: [l.one_fits(of, value)] })
+    } else {
+        l.check_into(mut body, at, value, own)
+        body.push(.Return { values: [.True] })
+    }
+    l.checks.busy.truncate(l.checks.busy.len() - 1)
+    l.checks.outer = move around
+    l.checks.apart = was_apart
+    let is_early = is_local_place(name) && l.checks.early.contains(at)
+    if is_early {
+        let after = l.kit.imports.slice(first, l.kit.imports.len())
+        l.kit.imports.truncate(first)
+        l.kit.imports.push(.Local { names: [name.clone()], values: [] })
+        l.kit.imports.append_move(move after)
+    }
+    l.kit.imports.push(.Func { name: name.clone(), method: .None, is_local: is_local_place(name) && !is_early, params: [move value], varargs: false, body: move body })
+    name
+}
+
+priv fn upper_first(name: str) -> str {
+    let c = name.byte(0)
+    if c < 'a' || c > 'z' { return name.clone() }
+    let first: Vec<u8> = [c - 32]
+    "${std.text.from_utf8(first) ?? ""}${name[1..]}"
+}
+
+priv fn return_false() -> Vec<luau.Stmt> { [.Return { values: [.False] }] }
+
+/// `if not fits then return false end`.
+priv fn or_false(move fits: luau.Expr) -> luau.Stmt {
+    let cond = luau.unary("not", move fits)
+    if cond is .Un { expr, .. } && expr.view() is .Bin { op, left, right, .. } && (op == "==" || op == "~=") {
+        cond = luau.binary(left.get(), if op == "==" { "~=" } else { "==" }, right.get())
+    }
+    .If { cond: move cond, yes: return_false(), no: [], chained: false }
+}
+
+/// Whether `v` is of one of these shapes: first those that a comparison tells, then those with a function.
+priv fn Lower.one_fits(mut l: Lower, of: Vec<u32>, v: luau.Expr) -> luau.Expr {
+    let checks: Vec<luau.Expr> = [l.shapes.fits(i, v) for i in of if l.shapes.is_flat(i)]
+    for i in of {
+        if l.shapes.is_flat(i) { continue }
+        let check = l.check_function(i, "")
+        checks.push(luau.call(move check, [v.clone()]))
+    }
+    luau.chain(move checks, "or")
+}
+
+/// What a value of the shape is called when nothing in the program says it.
+priv fn Shapes.word(s: Shapes, at: u32) -> str {
+    match s.all[at] {
+        .List { .. } | .Tuple { .. } => "list"
+        .Map { .. } => "map"
+        .Set { .. } => "set"
+        .Object(_) | .Tagged { .. } => "object"
+        _ => "value"
+    }
+}
+
+/// Whether a value of the shape is checked where it is, and not by a function: it has no name, and is in one place.
+priv fn Lower.is_within(l: Lower, at: u32) -> bool { l.shapes.names[at] == "" && !l.shapes.holds_itself(at) && l.shapes.uses(at) <= 1 }
+
+/// At most how many variables the checks of the shape have at once, with those of what is checked within it.
+priv fn Lower.locals(l: Lower, at: u32) -> u64 {
+    match l.shapes.all[at] {
+        .Object(fields) => l.locals_of(fields)
+        .Tagged { cases, .. } => {
+            let most: u64 = 0
+            for one in cases {
+                if l.shapes.all[one.of] is .Object(fields) {
+                    let n = l.locals_of(fields)
+                    if n > most { most = n }
+                }
+            }
+            most + 1
+        }
+        .Optional(of) => l.locals_within(of)
+        // The count, and the two of the loop.
+        .List { of, .. } => 3 + l.locals_within(of)
+        .Tuple { items, rest, .. } => {
+            let all: u64 = 3
+            for i in items { all += 1 + l.locals_within(i) }
+            if rest is .Some(of) { all += l.locals_within(of) }
+            all
+        }
+        .Map { key, value, .. } => 3 + l.locals_within(key) + l.locals_within(value)
+        .Set { of, .. } => 3 + l.locals_within(of)
+        _ => 0
+    }
+}
+
+priv fn Lower.locals_of(l: Lower, fields: Vec<ShapeField>) -> u64 {
+    let all: u64 = 0
+    for f in fields {
+        if !l.is_read_once(f) { all += 1 + l.locals_within(f.of) }
+    }
+    all
+}
+
+priv fn Lower.locals_within(l: Lower, at: u32) -> u64 { if l.is_within(at) || l.shapes.all[at] is .Optional(_) { l.locals(at) } else { 0 } }
+
+/// Whether the check of the field, a single comparison or a call, reads it once by itself, without a variable.
+priv fn Lower.is_read_once(l: Lower, f: ShapeField) -> bool {
+    if l.shapes.is_flat(f.of) { return l.shapes.all[f.of] is .Nothing || !f.optional && l.shapes.reads(f.of) <= 1 }
+    !f.optional && !l.is_within(f.of) && !(l.shapes.all[f.of] is .Optional(_))
+}
+
+/// In how many places of the shapes read so far `at` stands.
+priv fn Shapes.uses(s: Shapes, at: u32) -> u64 {
+    let n: u64 = 0
+    for shape in s.all {
+        for one in shape.inside() {
+            if one == at { n += 1 }
+        }
+    }
+    n
+}
+
+/// Statements that return `false` when `v`, which may be read again, is not of the shape `at`. `own` is what it is called.
+priv fn Lower.check_into(mut l: Lower, mut out: Vec<luau.Stmt>, at: u32, v: luau.Expr, own: str) {
+    if l.shapes.is_flat(at) {
+        if !(l.shapes.all[at] is .Unknown) { out.push(or_false(l.shapes.fits(at, v))) }
+        return
+    }
+    let shape = l.shapes.all[at].clone()
+    match shape {
+        .Optional(of) => {
+            let inner: Vec<luau.Stmt> = []
+            l.check_held(mut inner, of, v, own)
+            if inner.len() == 1 && inner[0] is .If { cond, .. } && !l.is_within(of) {
+                out.push(.If { cond: luau.binary(luau.binary(v.clone(), "~=", .Nil), "and", cond.clone()), yes: return_false(), no: [], chained: false })
+            } else {
+                out.push(.If { cond: luau.binary(v.clone(), "~=", .Nil), yes: move inner, no: [], chained: false })
+            }
+        }
+        .Either(of) => {
+            let one = l.one_fits(of, v)
+            out.push(or_false(move one))
+        }
+        .Object(fields) => {
+            out.push(or_false(typeof_is(v, "table")))
+            l.fields_into(mut out, fields, v, .None)
+        }
+        .Tagged { tag, cases } => {
+            out.push(or_false(typeof_is(v, "table")))
+            // The fields are read after it.
+            let before = l.checks.outer.len()
+            if v is .Name { name, .. } { l.checks.outer.push(name.clone()) }
+            let held = l.held_name(tag, "tag")
+            l.checks.outer.truncate(before)
+            out.push(.Local { names: [held.clone()], values: [keyed(v, tag)] })
+            let rest: Vec<luau.Stmt> = return_false()
+            for i in 0..cases.len() {
+                let one = cases[cases.len() - 1 - i].clone()
+                let body: Vec<luau.Stmt> = []
+                if l.shapes.all[one.of] is .Object(fields) { l.fields_into(mut body, fields, v, .Some(tag.clone())) }
+                let cond = luau.chain([luau.binary(held.clone(), "==", x.luau()) for x in one.values], "or")
+                rest = [.If { cond: move cond, yes: move body, no: move rest, chained: i > 0 }]
+            }
+            out.append_move(move rest)
+        }
+        .List { of, most } => {
+            out.push(or_false(typeof_is(v, "table")))
+            l.entries_into(mut out, of, v, own, 0, most)
+        }
+        .Tuple { items, rest, .. } => {
+            out.push(or_false(typeof_is(v, "table")))
+            let fields: Vec<ShapeField> = []
+            for i in 0..items.len() { fields.push(ShapeField { key: Literal.Number("${i + 1}"), of: items[i], optional: false }) }
+            l.fields_into(mut out, fields, v, .None)
+            if rest is .Some(of) { l.entries_into(mut out, of, v, own, items.len(), .None) }
+        }
+        .Map { key, value, most } => {
+            out.push(or_false(typeof_is(v, "table")))
+            l.pairs_into(mut out, key, .Some(value), v, own, most)
+        }
+        .Set { of, most } => {
+            out.push(or_false(typeof_is(v, "table")))
+            l.pairs_into(mut out, of, .None, v, own, most)
+        }
+        _ => {}
+    }
+}
+
+/// The same, with a call of the shape's function where it has one.
+priv fn Lower.check_held(mut l: Lower, mut out: Vec<luau.Stmt>, at: u32, v: luau.Expr, own: str) {
+    if l.shapes.is_flat(at) || l.is_within(at) || l.shapes.all[at] is .Optional(_) {
+        l.check_into(mut out, at, v, own)
+    } else {
+        let check = l.check_function(at, own)
+        out.push(or_false(luau.call(move check, [v.clone()])))
+    }
+}
+
+/// A variable for the value of the field `key`: called as the field, where that hides nothing which is still read.
+priv fn Lower.held_name(mut l: Lower, key: Literal, other: str) -> luau.Expr {
+    let .Text(name) = key else { return l.temp(other) }
+    if !luau.is_name(name) { return l.temp(other) }
+    if l.checks.outer.contains(name) || name == "value" || name == "typeof" || name == "Enum" || name == "count" || name.starts_with("is") || name.starts_with("_") || is_taken(name) { return l.temp(name) }
+    luau.name(name)
+}
+
+/// The checks of `fields` of the table `v`, but for the one called `without`.
+priv fn Lower.fields_into(mut l: Lower, mut out: Vec<luau.Stmt>, fields: Vec<ShapeField>, v: luau.Expr, without: Option<Literal>) {
+    let before = l.checks.outer.len()
+    if v is .Name { name, .. } { l.checks.outer.push(name.clone()) }
+    for f in fields {
+        if without is .Some(tag) && tag.line() == f.key.line() { continue }
+        if l.shapes.all[f.of] is .Unknown { continue }
+        if l.shapes.all[f.of] is .Nothing {
+            out.push(or_false(l.shapes.fits(f.of, keyed(v, f.key))))
+            continue
+        }
+        let read = keyed(v, f.key)
+        let own = if f.key is .Text(name) && luau.is_name(name) { name.clone() } else { "" }
+        let is_flat = l.shapes.is_flat(f.of)
+        if l.is_read_once(f) {
+            l.check_held(mut out, f.of, read, own)
+            continue
+        }
+        let held = l.held_name(f.key, "item")
+        let body: Vec<luau.Stmt> = [.Local { names: [held.clone()], values: [move read] }]
+        if f.optional {
+            if is_flat { body.push(or_false(luau.binary(luau.binary(held.clone(), "==", .Nil), "or", l.shapes.fits(f.of, held)))) } else {
+                let inner: Vec<luau.Stmt> = []
+                l.check_held(mut inner, f.of, held, own)
+                if !l.is_within(f.of) && inner.len() == 1 && inner[0] is .If { cond, .. } {
+                    body.push(.If { cond: luau.binary(luau.binary(held.clone(), "~=", .Nil), "and", cond.clone()), yes: return_false(), no: [], chained: false })
+                } else {
+                    body.push(.If { cond: luau.binary(held.clone(), "~=", .Nil), yes: move inner, no: [], chained: false })
+                }
+            }
+        } else {
+            l.check_held(mut body, f.of, held, own)
+        }
+        if l.checks.apart { out.push(.Do { body: move body }) } else { out.append_move(move body) }
+    }
+    l.checks.outer.truncate(before)
+}
+
+/// The checks of the entries of the list `v` after the first `after`. Going through all keys while counting shows that
+/// there are no others: each entry from 1 to their number is looked at, and `nil` never fits.
+priv fn Lower.entries_into(mut l: Lower, mut out: Vec<luau.Stmt>, of: u32, v: luau.Expr, own: str, after: u64, most: Option<u64>) {
+    let count = luau.name("count")
+    let read = luau.index(v.clone(), count.clone())
+    let checks: Vec<luau.Stmt> = []
+    if l.shapes.is_flat(of) && l.shapes.reads(of) <= 1 || l.shapes.all[of] is .Something || !l.shapes.is_flat(of) && !l.is_within(of) {
+        l.check_held(mut checks, of, read, one_of(own))
+    } else {
+        let item = luau.name("item")
+        checks.push(.Local { names: [item.clone()], values: [move read] })
+        l.check_held(mut checks, of, item, one_of(own))
+    }
+    let body: Vec<luau.Stmt> = [.Assign { target: count.clone(), op: "+=", value: .Num("1") }]
+    if most is .Some(n) { body.push(.If { cond: luau.binary(count.clone(), ">", .Num("$n")), yes: return_false(), no: [], chained: false }) }
+    if after > 0 { body.push(.If { cond: luau.binary(count.clone(), ">", .Num("$after")), yes: move checks, no: [], chained: false }) } else { body.append_move(move checks) }
+    out.push(.Local { names: [count.clone()], values: [.Num("0")] })
+    out.push(.For { names: [luau.name("_")], expr: v.clone(), body: move body })
+}
+
+/// What one of `own` is called: `item` of `items`.
+priv fn one_of(own: str) -> str { if own.len() > 2 && own.ends_with("s") && !own.ends_with("ss") { own[..own.len() - 1].clone() } else { own.clone() } }
+
+/// The checks of the keys of the table `v`, and of their values, or of a set when there is no shape for them.
+priv fn Lower.pairs_into(mut l: Lower, mut out: Vec<luau.Stmt>, key: u32, value: Option<u32>, v: luau.Expr, own: str, most: Option<u64>) {
+    let key_id = luau.name("key")
+    let item = luau.name("item")
+    let body: Vec<luau.Stmt> = []
+    if most is .Some(n) {
+        body.push(.Assign { target: luau.name("count"), op: "+=", value: .Num("1") })
+        body.push(.If { cond: luau.binary(luau.name("count"), ">", .Num("$n")), yes: return_false(), no: [], chained: false })
+        out.push(.Local { names: [luau.name("count")], values: [.Num("0")] })
+    }
+    l.check_held(mut body, key, key_id, "key")
+    if value is .Some(of) { l.check_held(mut body, of, item, one_of(own)) } else { body.push(or_false(luau.binary(item.clone(), "==", .True))) }
+    if body.len() > 0 { out.push(.For { names: [move key_id, move item], expr: v.clone(), body: move body }) }
+}

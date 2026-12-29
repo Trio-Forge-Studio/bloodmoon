@@ -6,24 +6,26 @@ priv fn no_object_math(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32
     match a.nodes[id].data {
         .Unary { op: .Minus, expr } => {
             let .Some(ty) = data_type(mut c, a, expr) else { return }
+            if ty.is_own { return }
             if ty.name == "CFrame" {
                 l.report(a, id, cannot("-"), .None)
             } else {
-                l.report(a, id, instead_of("-", "UNKNOWN"), if ty.is_own { .None } else { instead(a, id, "${subject(a, expr)}.mul(-1)") })
+                l.report(a, id, instead_of("-", "UNKNOWN"), instead(a, id, "${subject(a, expr)}.mul(-1)"))
             }
         }
         .Binary { op, left, right } => {
             if op is .Eq | .Ne | .And | .Or | .Nullish | .Comma { return }
             let x = data_type(mut c, a, left)
             let y = data_type(mut c, a, right)
-            if x is .None && y is .None { return }
+            // The plugin also speaks of types of the program's own with such a name.
+            if !is_robloxs(x) && !is_robloxs(y) { return }
             let method = method_for(op)
             let .Some(how) = worked_out(method, x, y) else {
                 l.report(a, id, cannot(mark_of(op)), .None)
                 return
             }
             let whole = a.files[l.file].text
-            // A type of the program's own that is only called so need not have the method.
+            // Where the other operand is of a type of the program's own that is only called so, the method need not take it.
             if how.ty.is_own {
                 l.report(a, id, instead_of(mark_of(op), method), .None)
                 return
@@ -89,6 +91,8 @@ priv struct Data {
     /// It is not the library's, but the program has one of that name.
     is_own: bool
 }
+
+priv fn is_robloxs(ty: Option<Data>) -> bool { ty is .Some(one) && !one.is_own }
 
 /// How the method for an operator is called.
 priv struct Worked {
@@ -212,16 +216,19 @@ priv fn named_type(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<Data>
 
 const DATA_TYPES: [str; 7] = ["CFrame", "UDim", "UDim2", "Vector2", "Vector2int16", "Vector3", "Vector3int16"]
 
-/// The data type `ty` is named after, or the first of its parts that is. The plugin takes any type
-/// with such a name, whoever declares it.
+/// The data type `ty` is named after, or the first of its parts that is, one of Roblox's before others. The plugin
+/// takes any type with such a name, whoever declares it.
 priv fn data_name(mut c: check.Checker, a: syntax.Ast, ty: u32) -> Option<Data> {
     let is_own = true
     let name = match c.t.kinds[ty] {
         .Union(_) | .Inter(_) => {
+            let own: Option<Data> = .None
             for i in if c.t.is_union(ty) { c.sorted_parts(a, ty) } else { c.t.inter_parts(ty) } {
-                if data_name(mut c, a, i) is .Some(found) { return .Some(found) }
+                let .Some(found) = data_name(mut c, a, i) else { continue }
+                if !found.is_own { return .Some(found) }
+                if own is .None { own = .Some(found) }
             }
-            return .None
+            return own
         }
         // An alias of an object type has no name of its own.
         .Ref { sym, .. } if c.b.syms[sym].kind is .Alias => { return .None }

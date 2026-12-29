@@ -64,17 +64,18 @@ pub fn declares(a: syntax.Ast, s: u32, name: str) -> bool {
 /// A `switch` becomes a loop that runs once, so `break` still works.
 pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, expr: u32, cases: Vec<u32>) {
     let value = l.expr(a, mut out, expr)
-    let kept = l.might_change(a, value, .Some(expr)) && !(value.is_id() && l.stays(a, a.skip_down(expr), cases))
+    let ahead = l.share_names(a, cases)
+    let kept = ahead.hides(value) || (l.might_change(a, value, .Some(expr)) && !(value.is_id() && l.stays(a, a.skip_down(expr), cases)))
     let subject = if kept { l.keep(mut out, move value, "exp") } else { l.keep_if_complex(mut out, move value, "exp") }
     let id = a.parent(expr)
     if l.is_chain(a, id, cases) {
-        l.chain_of_cases(a, mut out, mut done, id, subject, cases)
+        l.chain_of_cases(a, mut out, mut done, id, subject, cases, ahead)
         return
     }
     let fell = l.temp("fallthrough")
     let needs_flag = false
     let falls_in = false
-    let code: Vec<luau.Stmt> = []
+    let code = l.start_clauses(a, ahead)
     let last = last_default(a, cases)
     // What enters the clauses from a `default` between others on, and where that one is.
     let entered: Vec<luau.Expr> = []
@@ -107,7 +108,7 @@ pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
         for s in stmts {
             if !(a.nodes[s].data is .Empty) { real.push(s) }
         }
-        let body = if real.len() == 1 && a.nodes[real[0]].data is .Block(inner) { l.statements(a, real[0], inner) } else { l.statements(a, cases[i], stmts) }
+        let body = if real.len() == 1 && a.nodes[real[0]].data is .Block(inner) { l.statements(a, real[0], inner) } else { l.statements(a, cases[i], ahead.others(stmts)) }
         falls_in = !ends_final(body)
         // A `default` at the end does not read the flag.
         if falls_in && i + 1 < last {
@@ -118,7 +119,7 @@ pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
         l.push_hoists(mut code, cases[i])
         code.push(.If { cond: move holds, yes: move body, no: [], chained: false })
     }
-    if last < cases.len() && a.nodes[cases[last]].data is .Case { stmts, .. } { code.append_move(l.statements(a, cases[last], stmts)) }
+    if last < cases.len() && a.nodes[cases[last]].data is .Case { stmts, .. } { code.append_move(l.statements(a, cases[last], ahead.others(stmts))) }
     let whole: Vec<luau.Stmt> = []
     if needs_flag { whole.push(.Local { names: [fell.clone()], values: [.False] }) }
     whole.append_move(move code)

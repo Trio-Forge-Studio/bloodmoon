@@ -30,8 +30,11 @@ export type Place = {
 	say: (event: any) -> (),
 	-- What was printed since it was last asked: { { kind, text } }.
 	printed: () -> { any },
-	-- Called once, with what takes the errors of threads that nobody waits for: thrown_aside(thrown, trace).
-	listen: ((thrown: any, trace: string) -> ()) -> (),
+	-- Called once, with what takes the errors of threads that nobody waits for, thrown_aside(thrown, trace), and with what
+	-- says which test runs.
+	listen: (thrown_aside: (thrown: any, trace: string) -> (), running: () -> any) -> (),
+	-- The test that has started the code that runs now, where that is known.
+	owner: (() -> any)?,
 
 	-- The module made of the Luau file at a path, and back.
 	module_of: (path: string) -> any,
@@ -89,6 +92,7 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 		wait_for = place.wait_for,
 		seconds = job.seconds,
 		env = env,
+		owner = place.owner,
 	}
 	local timers = make_timers(host)
 	host.waiting = function(): { string }
@@ -119,7 +123,7 @@ local function run_spec(place: Place, job: Job, path: string, names: { [string]:
 	local core = make_core(host)
 	local mocks = make_mock(host)
 	local failures = core.failures
-	place.listen(core.thrown_aside)
+	place.listen(core.thrown_aside, core.running)
 	env.coroutine = make_coroutine(core.thrown_aside)
 
 	local for_jest = table.clone(core.jest)
