@@ -27,7 +27,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { answers, errors, version } from "../reference/typescript/judge.mjs";
 import { reasons } from "./ours.mjs";
-import { asStock } from "./stock-words.mjs";
+import { asStock, stockCode } from "./stock-words.mjs";
 
 const TAG = "v5.9.3";
 const here = path.join(import.meta.dirname, "../fixtures");
@@ -195,7 +195,7 @@ const oursOf = c => {
 		if (m) mine.push({ line: +m[1], column: +m[2], code: m[3], text: m[4] });
 		else if (mine.length > 0) mine.at(-1).text += ` ${line}`;
 	}
-	for (const d of mine) d.text = flat(asStock(d.text));
+	for (const d of mine) Object.assign(d, { code: stockCode(d.code, d.text), text: flat(asStock(d.text)) });
 	return { said: mine };
 };
 const kindOf = (ours, theirs) => {

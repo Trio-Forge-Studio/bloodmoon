@@ -288,7 +288,7 @@ async function hold_small() {
 	different += count.unlike;
 	console.log(`small programs ${seed} to ${seed + small - 1}: ${count.right} right, ${count.wrong} wrong, ${count.endless} without end; ${count.unlike} differ, after ${seconds()} s`);
 	for (const [kind, numbers] of [...kinds].sort((a, b) => b[1].length - a[1].length)) console.log(`  ${numbers.length} times, as ${numbers.slice(0, 8).join(", ")}: ${kind.replaceAll("\n", " ")}`);
-	const codes = found => found.why.match(/error (?:TS |roblox-ts)?\w*/)?.[0] ?? "";
+	const codes = found => found.why.match(/error (?:TS )?\w*/)?.[0] ?? "";
 	const exit = found => [found.one, found.it ?? found.one].map(b => b.said.split("\n")[0]).join();
 	await run(firsts.map(({ number, files, found, words }) => async () => {
 		const p = project(`smaller ${number}`, words, like_oracle);

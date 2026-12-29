@@ -34,7 +34,7 @@ export function bloodLoopList(file: string, marker: string): string[] {
 	return [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1]);
 }
 
-/** The messages roblox-ts refuses programs with: `packages/syntax/src/messages.blood`. */
+/** The messages for programs that TypeScript takes and that cannot become Luau: `packages/syntax/src/messages.blood`. */
 export function rbxtsMessages(): { name: string; text: string }[] {
 	const text = readRepo("packages/syntax/src/messages.blood");
 	const out = [...text.matchAll(/pub const (\w+): str = "((?:[^"\\]|\\.)*)"/g)].map((m) => ({

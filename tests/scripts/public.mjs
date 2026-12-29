@@ -55,6 +55,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { forStock, ofProject } from "../reference/typescript/judge.mjs";
 import { refusals } from "./compiles.mjs";
 import { ofProjects, places } from "./ours.mjs";
+import { asStock, stockCode } from "./stock-words.mjs";
 
 const here = path.join(import.meta.dirname, "../fixtures");
 const root = path.join(here, "../..");
@@ -282,7 +283,7 @@ const problems = (text, dir) => {
 	const at = `${dir.replaceAll("\\", "/")}/`;
 	return plain(text).split(/\r?\n/).flatMap(l => {
 		const m = l.match(/^(.*?):(\d+):(\d+) - error (TS\S*|[^:]*?): (.*)$/) ?? l.match(/^(.*?):(\d+):(\d+): error ([^:]+): (.*)$/);
-		return m ? [{ file: m[1].replace(at, ""), line: +m[2], col: +m[3], code: m[4].trim().replace(/^TS roblox-ts$/, "roblox-ts"), text: m[5] }] : [];
+		return m ? [{ file: m[1].replace(at, ""), line: +m[2], col: +m[3], code: stockCode(m[4].trim().replace(/^TS roblox-ts$/, "roblox-ts"), m[5]), text: asStock(m[5]) }] : [];
 	});
 };
 
@@ -717,7 +718,7 @@ const judge = async p => {
 	if (right.found.length === 0) {
 		// It stops before it compiles, for how the project is set up. So must Bloodmoon.
 		r.detail.push(plain(right.said).trim().slice(0, 600));
-		const words = s => plain(s).replace(/error( TS roblox-ts)?:/g, "").replace(/\W+/g, " ").trim();
+		const words = s => asStock(plain(s)).replace(/error( TS roblox-ts)?:/g, "").replace(/\W+/g, " ").trim();
 		if (!ours.ok && words(right.said) === words(ours.said)) return { ...r, causes: new Map(), is: "same refusals" };
 		return { ...r, is: "roblox-ts stops" };
 	}

@@ -76,7 +76,7 @@ function verdict(theirs, ours) {
 	if (theirs.crash) return ours.code === undefined ? undefined : ["roblox-ts crashes, and Bloodmoon takes it", theirs.crash.slice(0, 120)];
 	if (theirs.code === undefined) return ours.code === undefined ? undefined : ["roblox-ts refuses it, and Bloodmoon does not", `${theirs.problems[0].code} ${blunt(theirs.problems[0].text)}`];
 	// Some that roblox-ts takes give Luau that does not load, and are refused on purpose.
-	if (ours.refused && ours.refused.split("\n").every(line => !/^p\.ts:/.test(line) || /Bloodmoon does not support .*roblox-ts/.test(line))) return undefined;
+	if (ours.refused && ours.refused.split("\n").every(line => !/^p\.ts:/.test(line) || /Bloodmoon does not support rest parameters in a generator/.test(line))) return undefined;
 	if (ours.refused) return ["Bloodmoon refuses it, and roblox-ts does not", blunt(ours.refused.split("\n")[0].replace(/^p\.ts:\d+:\d+: /, ""))];
 	if (theirs.code === ours.code) return undefined;
 	const [x, y] = [theirs.code.split("\n"), ours.code.split("\n")];
