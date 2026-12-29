@@ -33,16 +33,15 @@ return function(parts: any)
 					return enum.library.Font[fonts.name(object.FontFace)]
 				end,
 				FontSize = function(object: any): any
+					-- Between two of them the next one up, as Studio 0.751 gave for 7, 13, 15, 50 and 97.
+					local found: any, least = enum.library.FontSize.Size96, 96
 					for _, item in enum.library.FontSize:GetEnumItems() do
-						if item.Name == `Size{object.TextSize}` then
-							return item
+						local size = tonumber(string.sub(item.Name, 5)) :: number
+						if size >= object.TextSize and size < least then
+							found, least = item, size
 						end
 					end
-					return missing.raise(
-						`{class}.FontSize for a TextSize of {object.TextSize}`,
-						"which one Roblox takes is not known",
-						3
-					)
+					return found
 				end,
 			},
 			set = {

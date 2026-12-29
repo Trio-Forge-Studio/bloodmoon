@@ -10,10 +10,11 @@ export interface Limits {
 type Listener = (count: number, previous?: number) => void;
 
 /** How much a counter moves by. */
-export let step = 1;
+export const step = 1;
+export let pace = step;
 
 export function setStep(by: number) {
-	step = by;
+	pace = by;
 }
 
 /**

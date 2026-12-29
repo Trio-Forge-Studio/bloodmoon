@@ -340,7 +340,7 @@ test "an edit of what no other file seems to see reaches a file that hangs on it
     let held = "declare function read(): string | number;\nlet y = read();\nexport const g = typeIs(y, \"string\") ? () => y : () => \"\";\n"
     // `a.ts` before the edit and after it, and `b.ts`. A test of a variable holds in a function only while no function assigns it.
     let asks = "import { g } from \"./a\";\nif (g()) print(1);\n"
-    let edits: [(str, str, str); 10] = [
+    let edits: [(str, str, str); 11] = [
         ("${held}export function set(): void {}\n", "${held}export function set(): void { y = 2; }\n", asks.clone()),
         ("${held}export class Box { set(): void {} }\n", "${held}export class Box { set(): void { y = 2; } }\n", asks.clone()),
         ("${held}export function set(): void { own(); }\nfunction own() {}\n", "${held}export function set(): void { own(); }\nfunction own() { y = 2; }\n", asks.clone()),
@@ -364,13 +364,18 @@ test "an edit of what no other file seems to see reaches a file that hangs on it
         // A blank that is not of ASCII.
         ("function f() { return \"\"; }\nexport const g = () =>\u{A0}f();\n", "function f() { return 1; }\nexport const g = () =>\u{A0}f();\n", asks.clone()),
         // Two types of one method are put in order by the type parameters that it names. Whether its body counts is up to the checker:
-        // here only the same as from nothing is asked for.
+        // here only the same as from nothing is asked for. An `enum` of the body counted once, and the build after the edit did not see it.
         (
             "export class Made<T, U> { m(): U { return undefined!; } }\n", "export class Made<T, U> { m(): U { type X = T; return undefined!; } }\n",
             "import { Made } from \"./a\";\ntype M = Made<number, string>[\"m\"] | Made<string, number>[\"m\"];\ndeclare const x: ReturnType<UnionToIntersection<M>>;\nif (x) print(1);\n"
         ),
         (
             "export function make<T, U>() { return { m(): U { return undefined!; } }; }\n", "export function make<T, U>() { return { m(): U { type X = T; return undefined!; } }; }\n",
+            "import { make } from \"./a\";\ntype M = ReturnType<typeof make<number, string>>[\"m\"] | ReturnType<typeof make<string, number>>[\"m\"];\ndeclare const x: ReturnType<UnionToIntersection<M>>;\nif (x) print(1);\n"
+        ),
+        (
+            "export const make = <T, U>(x: T) => ({ m(u: U, v = x): U { return u; } });\n",
+            "export const make = <T, U>(x: T) => ({ m(u: U, v = x): U { enum E { A } let y: E.A; print(y!); return u; } });\n",
             "import { make } from \"./a\";\ntype M = ReturnType<typeof make<number, string>>[\"m\"] | ReturnType<typeof make<string, number>>[\"m\"];\ndeclare const x: ReturnType<UnionToIntersection<M>>;\nif (x) print(1);\n"
         )
     ]

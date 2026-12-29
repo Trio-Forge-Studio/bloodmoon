@@ -167,11 +167,13 @@ pub fn Checker.fits_told(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> b
     if from == to { return true }
     if c.is_endless(c.r.told, from, to) { return false }
     let rel = c.r.told
+    let held = c.put_aside_strictness()
     let walk = c.r.begin_aloud()
     let outer = std.mem.replace(mut c.r.now, move walk)
     let out = c.relate(a, rel, from, to, BOTH_SIDES, 0)
     if c.r.now.over { c.r.given_up = true }
     c.r.now = move outer
+    c.take_up_strictness(move held)
     out != NO
 }
 
@@ -182,6 +184,13 @@ pub fn Checker.fits_quietly(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -
 }
 
 priv fn Checker.related_in(mut c: Checker, a: syntax.Ast, move walk: Walk, from: u32, to: u32) -> bool {
+    let held = c.put_aside_strictness()
+    let out = c.related_plainly(a, move walk, from, to)
+    c.take_up_strictness(move held)
+    out
+}
+
+priv fn Checker.related_plainly(mut c: Checker, a: syntax.Ast, move walk: Walk, from: u32, to: u32) -> bool {
     let rel = walk.rel
     if c.is_endless(rel, from, to) { return false }
     let outer = std.mem.replace(mut c.r.now, move walk)
@@ -200,6 +209,57 @@ priv fn Checker.related_in(mut c: Checker, a: syntax.Ast, move walk: Walk, from:
         return false
     }
     out != NO
+}
+
+/// Whether `from`, which fits `to`, does so too when a method may not stand for a function: see `unlike_calls.blood`. What that finds
+/// is not what other comparisons may remember.
+pub fn Checker.fits_strictly(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    let memory = c.r.put_aside()
+    let walk = c.r.begin(.Assign)
+    let outer = std.mem.replace(mut c.r.now, move walk)
+    c.unlike.is_strict = true
+    let out = c.relate(a, .Assign, from, to, BOTH_SIDES, 0)
+    c.unlike.is_strict = false
+    let over = c.r.now.over
+    c.r.now = move outer
+    c.r.put_back(move memory)
+    out != NO || over
+}
+
+/// What comparisons remember, while other ones must know nothing of it.
+priv struct Memory {
+    done: Map<u64, bool>
+    doubts: Map<u64, u8>
+    cut: Set<u64>
+    sizes: Vec<i64>
+}
+
+/// Begins a memory of its own, with the count of pairs as far as it got.
+priv fn Relating.put_aside(mut r: Relating) -> Memory {
+    let sizes = r.sizes.clone()
+    Memory { done: std.mem.replace(mut r.done, Map.new()), doubts: std.mem.replace(mut r.doubts, Map.new()), cut: std.mem.replace(mut r.cut, Set.new()), sizes: move sizes }
+}
+
+priv fn Relating.put_back(mut r: Relating, move held: Memory) {
+    r.done = held.done.clone()
+    r.doubts = held.doubts.clone()
+    r.cut = held.cut.clone()
+    r.sizes = held.sizes.clone()
+}
+
+/// A comparison that begins while `fits_strictly` runs, such as the one a conditional type asks for, is an ordinary one, and its answer
+/// may be remembered for the whole program. So it is not strict, and shares no memory with the strict one.
+priv fn Checker.put_aside_strictness(mut c: Checker) -> Option<Memory> {
+    if !c.unlike.is_strict { return .None }
+    c.unlike.is_strict = false
+    .Some(c.r.put_aside())
+}
+
+priv fn Checker.take_up_strictness(mut c: Checker, move held: Option<Memory>) {
+    if held is .Some(memory) {
+        c.r.put_back(memory.clone())
+        c.unlike.is_strict = true
+    }
 }
 
 /// Whether comparing the two was given up.
@@ -476,6 +536,7 @@ pub fn Checker.relate_members(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y
         if c.t.is_union(y) && (c.t.is_crossed_from(x, y) || c.t.is_joined_from(y, x)) { return YES }
         let sources = items.clone()
         if rel == Rel.Compare { return c.some_from(a, rel, sources, y, state) }
+        if c.some_alike(a, rel, sources, y, state) is .Some(out) { return out }
         return c.each_from(a, rel, sources, y, state)
     }
     if c.t.is_union(y) {

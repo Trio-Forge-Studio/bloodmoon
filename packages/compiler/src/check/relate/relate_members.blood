@@ -67,7 +67,9 @@ priv fn Checker.relate_member(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y
     if c.t.is_any(to.ty) || (to.ty == UNKNOWN && rel != Rel.StrictSub) { return c.relate_prop(a, rel, have, to, lax, state) }
     let .Some(from) = c.function_prop(a, x, want.name) else { return NO }
     if from.ty == to.ty && have.decl == want.decl { c.compare_copies(a, have.decl, c.read_type(to)) }
-    c.relate_prop(a, rel, from, to, lax, state)
+    let out = c.relate_prop(a, rel, from, to, lax, state)
+    if out != NO && (rel == Rel.Assign || rel == Rel.Sub) && c.meets_unlike(a, from, to) { return NO }
+    out
 }
 
 pub fn Checker.relate_prop(mut c: Checker, a: syntax.Ast, rel: Rel, have: Prop, want: Prop, lax: bool, state: u8) -> u8 {
@@ -340,6 +342,7 @@ pub fn Checker.relate_indexes(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y
                 // An optional property may be left out, which an index by name allows for.
                 let held = if want.key == NUM || c.t.is_exact() { c.own_type(p) } else { p.ty }
                 one = std.num.min(one, c.relate(a, rel, held, want.ty, BOTH_SIDES, state))
+                if one != NO && (rel == Rel.Assign || rel == Rel.Sub) && c.meets_unlike_by_index(a, p, want.ty) { one = NO }
                 if one == NO { break }
             }
             for i in c.indexes_of(a, x) {

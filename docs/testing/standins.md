@@ -47,7 +47,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `DateTime` | stand-in | UTC is right; local time is UTC |
 | `Enum` | real | The enums of the excerpt of the database, old names of items too; another one raises |
 | `Instance` tree, `Find*`, `Clone`, `Destroy`, attributes, tags, `CollectionService` | real | Children, names, order, signals |
-| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read (`AbsoluteSize`). What the files of a project say is there from the beginning, attributes and tags too; a value of a type that is absent raises when it is read. `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together, `Rotation` too; nothing moves or touches by itself |
+| Properties | stand-in | Roblox's types and defaults. What the engine works out raises when read (`AbsoluteSize`). What the files of a project say is there from the beginning, attributes and tags too; a value of a type that is absent raises when it is read. `ResetPropertyToDefault` sets what a new instance of the class has, and raises for a class that code can't create. `CFrame`, `Position`, `Orientation`, pivots and `PrimaryPart` go together, `Rotation` too; nothing moves or touches by itself |
 | `WaitForChild` | real | Without a time limit and with nothing left to run, the runner says at once which child never came |
 | `BindableEvent`, `BindableFunction` | real | Tables are copied and lose their metatable, as in Roblox |
 | `RemoteEvent`, `RemoteFunction` | stand-in | Arguments are copied. See "One side or both" |
@@ -55,7 +55,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `HttpService` JSON, GUID, `UrlEncode` | real | GUIDs come from a fixed row. Requests absent |
 | `ReflectionService:GetClasses` | stand-in | The names of the 575 classes known here by name, also where the class is absent. Another field, a filter and the other methods raise |
 | `Players`, `Humanoid` | stand-in | No player until the test adds one, or sends something to the server; a client has `Player1`. A humanoid loses health and dies, see below, also in a world that is both server and client, though `IsRunning()` is false there. It never walks or heals |
-| `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called. No `TextBox` has the focus: `IsFocused` is false, and `CaptureFocus` is absent |
+| `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called. No `TextBox` has the focus: `IsFocused` is false, `CursorPosition` and `SelectionStart` are -1 whatever is set, as documented for a box that nobody edits, and `CaptureFocus` is absent |
 | `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums |
 | `DataStoreService` | stand-in | In memory, empty for each spec file. See "Data stores" |
 | `MemoryStoreService` | stand-in | Hash maps and sorted maps. Queues and counters absent |
@@ -63,8 +63,9 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `Debris` | stand-in | By the clock; 10 s when no time is given; above 1000 the oldest goes at once. `MaxItems` cannot be set, as documented |
 | `Lighting` | stand-in | `ClockTime`, `TimeOfDay` and the minutes after midnight are one value. Guessed: 24 and more count from midnight for all three, and what a text that is no time says |
 | `game:BindToClose` | stand-in | Takes a function and never calls it: no place closes here |
-| Interface classes | stand-in | Properties only. `FontSize` sets `TextSize`, and is read only where the two fit. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
+| Interface classes | stand-in | Properties only. `FontSize` sets `TextSize`; between two sizes it is the next one up, as in Studio. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
 | Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
+| `utf8.graphemes` | nearly real | All the rules of Unicode's Annex 29 (GB3 to GB999) with the data of Unicode 15.1.0; which version Roblox has is not known. Raise: a string that is not UTF-8, a place inside a character, a place that cuts a cluster in two, and a place outside the string, as `utf8.len` does. `utf8.nfcnormalize`, `utf8.nfdnormalize` absent |
 | `print`, `warn` | real | Go to the host; `typeof` and `type` know the stand-ins |
 
 ## The clock
@@ -200,8 +201,10 @@ With all of the database (505 KB) the last two do not change, and loading takes 
   player at whose computer it runs (`clock.player()`), beside the test that has started it: `asPlayer` sets it, what is started
   inside takes it over, and a callback of a remote runs where it was set. Once the player has left, none of it runs again.
 - What the world's own side listens to of a client's is what comes to the first player, as before.
-- Not compared with Studio yet: when the character comes, the size of its parts, that it stands 3 studs above the first
-  `SpawnLocation`, and that it comes back `RespawnTime` after a death.
+- As Studio 0.751 showed on 29 December 2026: `CharacterAdded` and `CharacterAppearanceLoaded` come while the character has no parent and its
+  root stands at 0, 0, 0; only then it gets what is in `StarterGui`, and comes into Workspace. The sizes and places of its parts are those of that moment;
+  an avatar changes them by up to a tenth once the character is in the world. It came back 5.5 seconds after a death, with a `RespawnTime` of 5; here
+  it takes 5. `LoadCharacter` took 0.4 seconds there, and none here.
 
 **Cannot be done:** `-0` in a Vector3, see "Vector3"; `Vector2.zero < 1` says "table < number", as Luau looks at the types first.
 

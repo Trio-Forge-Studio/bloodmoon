@@ -156,6 +156,53 @@ pub fn Effects.can_discard(e: Effects) -> bool { !e.throws && !writes_something(
 /// Whether running it twice gives what running it once does.
 pub fn Effects.can_repeat(e: Effects) -> bool { e.can_discard() && !e.allocates }
 
+/// Whether evaluating `e` changes nothing that reading another piece could show. Unlike `effects`, it takes the read of a
+/// member for a read alone: no program can write a getter.
+pub fn Lower.only_reads(l: Lower, e: luau.Expr) -> bool {
+    match e {
+        .Method { .. } => false
+        .Call { callee, args, .. } => {
+            if !is_number_call(callee.view()) {
+                let does = l.call_effects(callee.view())
+                if does.writes_any || does.writes_heap || does.writes.len() > 0 { return false }
+            }
+            l.only_reads(callee.view()) && l.all_only_read(args)
+        }
+        .Prop { base, .. } => l.only_reads(base.view())
+        .Index { base, index, .. } => l.only_reads(base.view()) && l.only_reads(index.view())
+        .Paren { expr, .. } | .Un { expr, .. } => l.only_reads(expr.view())
+        .Bin { left, right, .. } => l.only_reads(left.view()) && l.only_reads(right.view())
+        .If { cond, yes, no, .. } => l.only_reads(cond.view()) && l.only_reads(yes.view()) && l.only_reads(no.view())
+        .Interp(parts) => {
+            for p in parts {
+                if p is .Value(value) && !l.only_reads(value) { return false }
+            }
+            true
+        }
+        .Array(items) | .Set(items) => l.all_only_read(items)
+        .Table(fields) => {
+            for f in fields {
+                if !l.only_reads(f.key) || !l.only_reads(f.value) { return false }
+            }
+            true
+        }
+        .Func { .. } | .None | .Nil | .True | .False | .Num(_) | .Str { .. } | .VarArgs | .Name { .. } | .Temp { .. } => true
+    }
+}
+
+priv fn Lower.all_only_read(l: Lower, list: Vec<luau.Expr>) -> bool {
+    for e in list {
+        if !l.only_reads(e) { return false }
+    }
+    true
+}
+
+/// Whether `callee` is a function of Luau that only works out a number. `math.random` also moves on what the next one gives.
+priv fn is_number_call(callee: luau.Expr) -> bool {
+    let .Some(parts) = builtin_name(callee) else { return false }
+    parts.0 == "bit32" || parts.0 == "math" && parts.1 != "random" && parts.1 != "randomseed"
+}
+
 // ---- What the compiler's own names do ----
 
 /// What a call of `name` or `lib.name` does when the compiler wrote it. Nothing for a

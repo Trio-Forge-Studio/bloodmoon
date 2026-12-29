@@ -1,0 +1,41 @@
+namespace lower
+
+// The values that the program gives to types, one by one, for what TypeScript takes there and Luau can't. `check/relate/given.blood` notes
+// them.
+
+/// Goes over those of the file `at`. It costs nothing in a program where no comparison found something to ask.
+pub fn Lower.check_given(mut l: Lower, a: syntax.Ast, at: u64) {
+    if !l.c.given.are_asked { return }
+    let here = [expr for expr in l.c.given.placed.keys_view() if a.file_of(expr) == at]
+    here.sort()
+    for expr in here {
+        if l.c.given.placed.lookup(expr) is .Some(held) { let _ = l.refuse_given(a, expr, held.given, held.wanted) }
+    }
+    let calls = [id for id in l.c.given.calls.items_view() if a.file_of(id) == at]
+    calls.sort()
+    for id in calls { l.check_args(a, id) }
+}
+
+/// What is asked of each value: another question goes beside this one.
+priv fn Lower.refuse_given(mut l: Lower, a: syntax.Ast, expr: u32, given: u32, wanted: u32) -> bool { l.refuse_unlike(a, expr, given, wanted) }
+
+/// The same for what the call `id` gives.
+priv fn Lower.check_args(mut l: Lower, a: syntax.Ast, id: u32) {
+    let args = match a.nodes[id].data {
+        .Call { args, .. } | .New { args, .. } => args.clone()
+        _ => { return }
+    }
+    let .Some(sig) = l.c.node_sig.lookup(id) else { return }
+    let node = l.c.t.sigs[sig].node
+    // What a package does with it is not to be seen. The lists and maps of roblox-ts give it back as they got it.
+    if check.is_declared_only(a, node) && !a.files[a.file_of(node)].path.contains("/compiler-types/") { return }
+    for i in 0..args.len() {
+        if a.nodes[args[i]].data is .Spread(_) { return }
+        let given = l.c.node_ty[args[i]]
+        if l.c.param_at(a, sig, i) is .Some(wanted) && l.refuse_given(a, args[i], given, wanted) { continue }
+        // `T extends { Destroy: () => void }` is the type of the argument by now, and the function goes by what it extends.
+        let .Some(made) = l.c.node_generic.lookup(id) else { continue }
+        let .Some(open) = l.c.param_at(a, made.sig, i) else { continue }
+        if l.c.t.kinds[open] is .Param { .. } && l.c.bound(a, open) is .Some(limit) { let _ = l.refuse_given(a, args[i], given, l.widest(a, limit)) }
+    }
+}
