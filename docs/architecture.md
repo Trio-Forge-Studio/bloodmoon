@@ -53,6 +53,7 @@ also what its functions are called by: `check.`, `lower.`.
 | `packages/syntax/` | Tokens, comments, the tree and the parser. `messages.blood` is what roblox-ts says when it refuses a program |
 | `packages/compiler/` | From the tree to the files of a build, see below |
 | `packages/library/` | Our own library, `bloodmoon/...`: its Luau and its declarations. `docs/library.md` is its design |
+| `packages/framework/` | Typed programs, `Effect`, and what a game is made of with them: modules of our own library, and their tests in `tests/`. No release has them yet |
 | `packages/rojo/` | What Rojo does. `src/paths`: project files, and where each file ends up in Roblox. `src/place`: places and models, sourcemaps, serving to Studio. `studio`: our plugin. `docs/rojo.md` has the plan and what works |
 | `packages/format/` | `bloodmoon fmt`: writes TypeScript as Prettier does, from the tree of `syntax`; see `docs/format.md` |
 | `packages/lint/` | `bloodmoon lint`; see `docs/lint.md`. `src/rules/` has the code of each rule, and `src/` what they share, the groups, the settings and the command |
