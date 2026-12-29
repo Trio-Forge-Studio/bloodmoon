@@ -18,6 +18,8 @@ declare global {
 		with(this: ReadonlyArray<defined>, index: number, value: T): Array<T>;
 		concat<U extends ReadonlyArray<defined>>(this: ReadonlyArray<defined>, ...items: U): Array<T | Spread<U[number]>>;
 		flat(this: ReadonlyArray<defined>): Array<Spread<T>>;
+		// Our types say `Iterable`, which the ones of today can't hold.
+		entries(this: ReadonlyArray<defined>): Array<[index: number, value: T]>;
 		flatMap<U extends defined>(this: ReadonlyArray<defined>, run: (value: T, index: number, list: ReadonlyArray<T>) => U): Array<Spread<U>>;
 	}
 	interface Array<T> {
@@ -26,6 +28,11 @@ declare global {
 		splice(this: Array<defined>, start: number, count: number, ...items: ReadonlyArray<T>): Array<T>;
 		reverse(this: Array<defined>): Array<T>;
 		fill(this: Array<defined>, value: T, start?: number, end?: number): Array<T>;
+	}
+	interface ArrayConstructor {
+		from<T extends defined>(source: ReadonlyArray<T> | ReadonlySet<T> | Generator<T>): Array<T>;
+		from(source: string): Array<string>;
+		from<T extends defined, U extends defined>(source: ReadonlyArray<T> | ReadonlySet<T> | Generator<T>, run: (value: T, index: number) => U): Array<U>;
 	}
 	type Spread<T> = T extends ReadonlyArray<infer U> ? U : T;
 }
@@ -209,4 +216,61 @@ export function opened(values: number[]) {
 		grows.push(value);
 		return [value];
 	}).join(","), grows.join(","));
+}
+
+export function numbered(values: number[]) {
+	for (const [index, value] of values.entries()) print(index, value);
+	for (const [, value] of values.entries()) print(value);
+	for (const [index] of values.entries()) print(index);
+	for (const pair of values.entries()) print(pair[0], pair[1]);
+	let at = 0;
+	let held = 0;
+	for ([at, held] of values.entries()) {
+	}
+	print(at, held);
+	const all = [...values.entries()];
+	print(all.size(), all.map(pair => `${pair[0]}:${pair[1]}`).join(","));
+	print([0, ...[1].entries(), 2].size());
+	// What is added while the loop runs is seen, and another list given to the variable is not.
+	let grown = [1, 2];
+	const first = grown;
+	for (const [index, value] of grown.entries()) {
+		if (index < 3) grown.push(value + 10);
+		if (index === 1) grown = [];
+		print(index, value);
+	}
+	print(first.join(","), grown.size());
+	const shrunk = [1, 2, 3, 4];
+	for (const [index, value] of shrunk.entries()) {
+		shrunk.pop();
+		print(index, value);
+	}
+	const kept: Array<() => number> = [];
+	for (const [index, value] of values.entries()) {
+		if (value % 2 === 0) continue;
+		kept.push(() => index * 100 + value);
+	}
+	print(kept.map(run => run()).join(","));
+}
+
+function* counting(to: number): Generator<number> {
+	for (let i = 1; i <= to; i++) {
+		print("give", i);
+		yield i;
+	}
+}
+
+export function made(values: number[]) {
+	const copy = Array.from(values);
+	copy.push(1);
+	print(copy.join(","), values.join(","), copy === values);
+	print(Array.from(values, (value, at) => value * 10 + at).join(","), values.join(","));
+	print(Array.from("abc").join("|"), Array.from("").size());
+	print(Array.from(new Set(values)).toSorted().join(","), Array.from(new Set([3]), (value, at) => value + at).join(","));
+	print(Array.from(counting(3)).join(","));
+	print(Array.from(counting(3), (value, at) => {
+		print("take", value, at);
+		return value * 2;
+	}).join(","));
+	print(Array.from(values.entries()).map(pair => `${pair[0]}:${pair[1]}`).join(","));
 }

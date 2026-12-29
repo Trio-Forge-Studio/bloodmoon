@@ -1,0 +1,51 @@
+namespace lower
+
+// `list.entries()` of our lists, in a `for` and in `...`: a plain loop, without the pairs as tables where nothing asks for them.
+
+/// The list whose entries with their indexes `expr` gives, when it is `list.entries()`.
+pub fn Lower.entries_of(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<u32> {
+    let .Call { callee, .. } = a.nodes[a.skip_down(expr)].data else { return .None }
+    let access = a.skip_down(callee)
+    let .Member { object, name, opt, .. } = a.nodes[access].data else { return .None }
+    if opt || name != "entries" { return .None }
+    let .One(found) = l.choice(a, access) else { return .None }
+    if mark_of(found.owner, found.name) != "write entries" { return .None }
+    .Some(object)
+}
+
+/// `for (const [index, value] of list.entries())`. It goes on to what was added meanwhile, as in JavaScript.
+pub fn Lower.entries_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, object: u32, body: u32) {
+    let given = l.expr(a, mut out, object)
+    // The loop reads it at each turn, and the body may give the variable another list.
+    let list = l.keep(mut out, move given, "exp")
+    let code = l.nested(a, body)
+    let count = l.temp("i")
+    let value = l.temp("v")
+    let inside: Vec<luau.Stmt> = [
+        .Local { names: [value.clone()], values: [luau.index(list.clone(), count.clone())] },
+        when(luau.binary(value.clone(), "==", .Nil), [.Break])
+    ]
+    let first: Vec<luau.Stmt> = []
+    let at = luau.offset(count, -1)
+    let held = l.inline_head(a, mut first, init)
+    if held is .Some(ids) && ids.len() <= 2 {
+        if ids.len() > 0 { inside.push(.Local { names: [ids[0].clone()], values: [move at] }) }
+        if ids.len() > 1 { inside.push(.Local { names: [ids[1].clone()], values: [value.clone()] }) }
+    } else {
+        l.loop_value(a, mut first, init, .Array([move at, value.clone()]))
+    }
+    l.push_hoists(mut inside, init)
+    inside.append_move(move first)
+    inside.append_move(move code)
+    let range = luau.Range { name: move count, from: luau.number(1), to: luau.prop(luau.name("math"), "huge"), step: .None }
+    out.push(.NumFor { range: Box.new(move range), body: move inside })
+}
+
+/// Adds the pairs of `[...list.entries()]` to the end of `into`, whose length is `length`.
+pub fn Lower.entries_spread(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, object: u32, into: luau.Expr, length: luau.Expr) {
+    let list = l.expr(a, mut out, object)
+    let key = l.temp("k")
+    let value = l.temp("v")
+    let pair: luau.Expr = .Array([luau.offset(key, -1), value.clone()])
+    out.push(.For { names: [move key, move value], expr: move list, body: append(into, length, pair) })
+}
