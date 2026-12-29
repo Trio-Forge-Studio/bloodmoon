@@ -81,6 +81,11 @@ pub fn Lower.length_of(mut l: Lower, a: syntax.Ast, ty: u32) -> LengthOf {
     let others: Vec<u32> = []
     for part in l.bounded_parts(l.c.non_null(ty)) {
         let .Some(p) = l.c.prop(a, part, "length") else { continue }
+        // A tuple's is of no declaration. It is a list's where our types give a list one.
+        if l.c.t.kinds[part] is .Tuple { .. } {
+            if l.lists_have_length(a) { lists = true }
+            continue
+        }
         if l.is_list_length(a, p.decl) { lists = true } else { others.push(part) }
     }
     if others.len() == 0 { return if lists { .Count } else { .Field } }
@@ -93,9 +98,17 @@ pub fn Lower.length_of(mut l: Lower, a: syntax.Ast, ty: u32) -> LengthOf {
 
 /// Whether `decl` declares the `length` of our lists.
 priv fn Lower.is_list_length(l: Lower, a: syntax.Ast, decl: u32) -> bool {
+    if decl == 0 { return false }
     let .Interface { name: owner, .. } = a.nodes[a.parent(decl)].data else { return false }
     let .Ident(text) = a.nodes[owner].data else { return false }
     text == "ArrayLike" && l.c.b.of[owner] != check.NO_SYM && l.c.b.of[owner] == l.c.b.lib_type(text)
+}
+
+/// Whether the program's types give a list a `length`, as ours do and those of roblox-ts don't.
+priv fn Lower.lists_have_length(mut l: Lower, a: syntax.Ast) -> bool {
+    let empty = l.c.array_of(check.NEVER)
+    let .Some(p) = l.c.prop(a, empty, "length") else { return false }
+    l.is_list_length(a, p.decl)
 }
 
 /// Whether a list can be where a value of type `ty` is asked for. Not for a class, whose values `new` makes.
