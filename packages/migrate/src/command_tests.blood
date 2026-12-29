@@ -67,7 +67,7 @@ test "migrate: a whole project is read, told of and not written" {
         assert first.0 == 0 && first.2 == ""
         assert first.1.contains("include/more.ts\n") && first.1.contains("src/main.ts\n") && first.1.contains("src/other.ts\n")
         assert !first.1.contains("built/old.ts") && !first.1.contains("runtime/") && !first.1.contains("node_modules")
-        assert first.1.contains("3 changes in 3 files, 0 places left for you. Nothing was written.\n")
+        assert first.1.contains("4 changes in 4 files, 0 places left for you. Nothing was written.\n") && first.1.contains("`\"@rbxts/compiler-types\": \"3.0.0\"` goes")
         let json = ran(["-p", HOME.clone(), "--json"])?
         assert json.0 == 0 && times(json.1, "\"row\":\"size\"") == 3 && json.1.contains("\"no_games\":[]")
         assert all_under(HOME)? == before
@@ -78,14 +78,13 @@ test "migrate: a whole project is read, told of and not written" {
         assert left.0 == 1
         assert left.1.contains("\nLeft as they were:\n") && left.1.contains("src/broken.ts: it does not parse")
         assert left.1.contains("\nLeft for you, what no error will tell of:\n") && !left.1.contains(" silent ") && !left.1.contains("what a build will report")
-        assert left.1.contains("3 changes in 3 files, 1 place left for you, 1 of which no error will tell of.")
+        assert left.1.contains("4 changes in 4 files, 1 place left for you, 1 of which no error will tell of.")
         // And it cannot look at all.
         let gone = ran(["-p", "$HOME/nowhere"])?
         assert gone.0 == 2 && gone.1 == "" && gone.2.contains("there is no")
         lay("tsconfig.json", "{ oops")?
         let unread = ran(["-p", HOME.clone()])?
         assert unread.0 == 2 && unread.1 == ""
-        assert ran(["-p", HOME.clone(), "--write"])?.0 == 2
     }
 }
 
@@ -106,7 +105,7 @@ test "migrate: what shares the sign is converted together, and a shared file onc
         assert said.0 == 0 && said.2 == ""
         assert times(said.1, "shared/both.ts\n") == 1 && said.1.contains("one/src/one.ts\n") && said.1.contains("two/src/two.ts\n")
         assert said.1.contains("Project ") && said.1.contains("one/tsconfig.json\n") && said.1.contains("two/tsconfig.json\n")
-        assert said.1.contains("3 changes in 3 files of 2 projects, 0 places left for you.")
+        assert said.1.contains("5 changes in 5 files of 2 projects, 0 places left for you.")
         assert said.1.contains("Left out as no game, without `@rbxts/types`: ") && said.1.contains("scripts/tsconfig.json\n") && !said.1.contains("scripts/run.ts")
         // Started below, in a folder of one project, with a sign of its own or none.
         for below in ["one", "two", "two/src", "shared", "two/tsconfig.json"] {
@@ -114,8 +113,8 @@ test "migrate: what shares the sign is converted together, and a shared file onc
             assert refused.0 == 2 && refused.1 == ""
             assert refused.2.contains("Run it in ") && refused.2.trim_end().ends_with("game")
         }
-        // One project file that cannot be read stops all of them.
-        lay("two/tsconfig.json", "{ oops")?
+        // One project file of a game that cannot be read stops all of them.
+        lay("two/tsconfig.json", "{ \"compilerOptions\": { \"typeRoots\": [\"../node_modules/@rbxts\"] } oops")?
         let unread = ran(["-p", HOME.clone()])?
         assert unread.0 == 2 && unread.1 == "" && unread.2.contains("two/tsconfig.json")
     }
@@ -144,6 +143,244 @@ test "migrate: an error that was not there before goes into the list, with TypeS
         assert said.1.contains("\nLeft for you, what a build will report:\n")
         assert said.1.contains("src/a.ts:4:7 new error at `x.length === 1`: TS2367: This comparison appears to be unintentional because the types '0' and '1' have no overlap. (place as in the converted file)")
         // The one that was there before is no news.
-        assert !said.1.contains("TS2322") && said.1.contains("2 changes in 1 file, 1 place left for you.")
+        assert !said.1.contains("TS2322") && said.1.contains("3 changes in 2 files, 1 place left for you.")
+    }
+}
+
+test "migrate: which project files are converted" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_packages()?
+        lay("package.json", OLD)?
+        lay("tsconfig.base.json", game_config("", ", \"rootDir\": \"src\", \"outDir\": \"out\"", "\"src\""))?
+        // It names what only a build refuses: no `moduleDetection`, no `rootDir`, no `outDir`.
+        lay("tsconfig.json", "{ \"compilerOptions\": { \"noLib\": true, \"typeRoots\": [\"node_modules/@rbxts\"] }, \"include\": [\"src\"] }")?
+        lay("src/a.ts", "export const a = [1].size();\n")?
+        // Files that no `tsconfig.json` has, and one that has none of its own.
+        lay("tsconfig.lobby.json", "{ \"extends\": \"./tsconfig.base.json\", \"compilerOptions\": { \"rootDir\": \"lobby\" }, \"include\": [\"lobby\"] }")?
+        lay("lobby/l.ts", "export const l = [1].size();\n")?
+        lay("tsconfig.lint.json", "{ \"extends\": \"./tsconfig.base.json\" }")?
+        // Types that are set and name nothing of `@rbxts` are no game.
+        lay("tools/tsconfig.json", "{ \"compilerOptions\": { \"typeRoots\": [\"../node_modules/@rbxts\"], \"types\": [\"node\"] }, \"include\": [\".\"] }")?
+        lay("tools/run.ts", "export const t = [1].size();\n")?
+        // What cannot be read, and speaks nowhere of Roblox, is none either.
+        lay("scripts/tsconfig.json", "{ \"extends\": \"@tsconfig/node16/tsconfig.json\", \"include\": [\".\"] }")?
+        lay("scripts/run.ts", "export const s = [1].size();\n")?
+        let said = ran(["-p", HOME.clone()])?
+        assert said.0 == 0 && said.2 == ""
+        assert said.1.contains("src/a.ts\n") && said.1.contains("lobby/l.ts\n") && said.1.contains("3 changes in 3 files of 2 projects")
+        assert said.1.contains("Left out as no game") && said.1.contains("tools/tsconfig.json") && said.1.contains("scripts/tsconfig.json")
+        assert !said.1.contains("tsconfig.lint.json") && !said.1.contains("tsconfig.base.json")
+        // What it extends speaks of Roblox, so it matters.
+        lay("scripts/tsconfig.json", "{ \"extends\": [\"../tsconfig.base.json\", \"@tsconfig/node16/tsconfig.json\"] }")?
+        let unread = ran(["-p", HOME.clone()])?
+        assert unread.0 == 2 && unread.1 == "" && unread.2.contains("scripts/tsconfig.json")
+    }
+}
+
+test "migrate: the sign is looked for up to the root of the repository" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_packages()?
+        lay("package.json", OLD)?
+        lay("inner/.git", "gitdir: elsewhere")?
+        lay_game("inner/", "../", PLAIN)?
+        let said = ran(["-p", "$HOME/inner"])?
+        assert said.0 == 0 && said.1.contains("1 change in 1 file, 0 places left for you.")
+    }
+}
+
+test "migrate: a file outside the unit is left as it was, and said" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_packages()?
+        lay("game/package.json", OLD)?
+        lay("game/tsconfig.json", game_config("../", ", \"rootDirs\": [\"src\", \"../shared\"], \"outDir\": \"out\"", "\"src\", \"../shared\""))?
+        lay("game/src/a.ts", "export const a = [1].size();\n")?
+        lay("shared/s.ts", "export const s = [1].size();\n")?
+        let said = ran(["-p", "$HOME/game", "--write"])?
+        assert said.0 == 1 && said.2 == ""
+        assert said.1.contains("Left as they were:\n") && said.1.contains("shared/s.ts: it is outside the folder that is converted")
+        assert std.sys.Fs.read_text("$HOME/shared/s.ts")? == "export const s = [1].size();\n"
+        assert std.sys.Fs.read_text("$HOME/game/src/a.ts")? == "export const a = [1].length;\n"
+    }
+}
+
+test "migrate: the size of a Map is a number once converted, and what is left is told once" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_packages()?
+        lay_game("", "", OLD)?
+        lay("src/a.ts", "export function one(m: Map<string, number>, n: Map<string, number> | number[]) {\n\tif (m.size() === 0) m.set(\"a\", 1);\n\treturn m.size() === 1 && n.size() > 0;\n}\n")?
+        let said = ran(["-p", HOME.clone()])?
+        // Neither comparison is news, and the one that is left has no second entry.
+        assert said.0 == 1 && !said.1.contains("new error") && said.1.contains("1 place left for you")
+    }
+}
+
+/// An old game with a mark, line ends of Windows and no line break at the end, and one more file.
+priv fn lay_old() needs { std.sys.Fs } fails { std.sys.IoError } {
+    lay_packages()?
+    lay_game("", "", "{\r\n\t\"name\": \"game\",\r\n\t\"devDependencies\": {\r\n\t\t\"roblox-ts\": \"3\",\r\n\t\t\"@rbxts/compiler-types\": \"3.0.0\"\r\n\t}\r\n}")?
+    lay("src/a.ts", "\u{feff}export const a = [1, 2].size();\r\nexport const c = a")?
+    lay("src/b.ts", "export const b = \"ab\".size();\n")?
+}
+
+const WRITTEN: [(str, str); 3] = [
+    ("src/a.ts", "\u{feff}export const a = [1, 2].length;\r\nexport const c = a"),
+    ("src/b.ts", "export const b = \"ab\".length;\n"),
+    ("package.json", "{\r\n\t\"name\": \"game\",\r\n\t\"devDependencies\": {}\r\n}")
+]
+
+priv fn is_converted() -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for one in WRITTEN {
+        if std.sys.Fs.read_text("$HOME/${one.0}")? != one.1 { return false }
+    }
+    true
+}
+
+/// Fails every write after the first `left` ones, as a process that is stopped writes no more.
+priv layer Stopped(move left: std.sync.Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        spend(left, path)?
+        std.sys.Fs.write(path, bytes)?
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        spend(left, "a file")?
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn copy_file_with(from: str, to: str, opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        spend(left, to)?
+        std.sys.Fs.copy_file_with(from, to, opts)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        spend(left, to)?
+        std.sys.Fs.rename(from, to)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        spend(left, path)?
+        std.sys.Fs.remove(path)?
+    }
+    fn remove_tree(path: str) fails { std.sys.IoError } {
+        spend(left, path)?
+        std.sys.Fs.remove_tree(path)?
+    }
+    fn make_dir_all(path: str) fails { std.sys.IoError } {
+        spend(left, path)?
+        std.sys.Fs.make_dir_all(path)?
+    }
+    ..
+}
+
+priv fn spend(left: std.sync.Shared<std.sync.Mutex<u64>>, path: str) fails { std.sys.IoError } {
+    let is_left = std.sync.Shared.with_mutex(left) { mut n => {
+        let some = n > 0
+        if some { n -= 1 }
+        some
+    } }
+    if !is_left { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+}
+
+/// Runs `--write` on the old game, stopped after `writes` writes. True when it was stopped.
+priv fn stopped_after(writes: u64) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let left = std.sync.Shared.new_mutex<u64>(writes)
+    defer std.sync.Shared.release_mutex(move left)
+    provide { Stopped(left.share()) } { let _ = ran(["-p", HOME.clone(), "--write"])? }
+    std.sync.Shared.with_mutex(left) { mut n => n == 0 }
+}
+
+test "migrate: a run that is stopped after any write is made good by the next one" {
+    // With a repository, and without one, where the old files are kept.
+    for has_repository in [true, false] {
+        let stops: u64 = 0
+        loop {
+            let is_stopped = provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+                lay_old()?
+                if has_repository { lay(".git/HEAD", "ref")? }
+                let old = std.sys.Fs.read_text("$HOME/src/a.ts")?
+                let was = stopped_after(stops)?
+                let next = ran(["-p", HOME.clone(), "--write"])?
+                assert next.0 == 0 && next.2 == ""
+                assert is_converted()?
+                // Nothing is left of either run.
+                assert !all_under(HOME)?.any({ f => f.contains(".bloodmoon-migrate/") })
+                if !has_repository { assert std.sys.Fs.read_text("$HOME/.bloodmoon-migrate-before/src/a.ts")? == old }
+                was
+            }
+            if !is_stopped { break }
+            stops += 1
+            assert stops < 100
+        }
+        assert stops > 8
+    }
+}
+
+test "migrate: what `--write` says and does" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_old()?
+        lay(".git/HEAD", "ref")?
+        let said = ran(["-p", HOME.clone(), "--write"])?
+        assert said.0 == 0 && said.2 == "" && is_converted()?
+        assert said.1.contains("src/a.ts\n") && said.1.ends_with("`git diff` shows the changes.\n")
+        // A second run changes nothing.
+        let after = all_under(HOME)?
+        let again = ran(["-p", HOME.clone(), "--write"])?
+        assert again.0 == 0 && again.1.contains("0 changes in 0 files") && all_under(HOME)? == after
+    }
+    // Without a repository, the old files are kept.
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_old()?
+        let old = std.sys.Fs.read_text("$HOME/src/a.ts")?
+        let said = ran(["-p", HOME.clone(), "--write"])?
+        assert said.0 == 0 && said.1.ends_with("`.bloodmoon-migrate-before/`.\n")
+        assert std.sys.Fs.read_text("$HOME/.bloodmoon-migrate-before/src/a.ts")? == old
+        assert std.sys.Fs.read_text("$HOME/.bloodmoon-migrate-before/package.json")?.contains("compiler-types")
+    }
+    // A file that does not parse stops all of it, and so does a second run at once.
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_old()?
+        lay("src/broken.ts", "export const = ;\n")?
+        let before = all_under(HOME)?
+        let said = ran(["-p", HOME.clone(), "--write"])?
+        assert said.0 == 2 && said.2.contains("nothing was written") && said.1.contains("Nothing was written.")
+        assert all_under(HOME)? == before
+        let held = claim(HOME)?
+        let second = ran(["-p", HOME.clone(), "--write"])?
+        std.sys.Fs.close_quiet(move held)
+        assert second.0 == 2 && second.2.contains("another run")
+    }
+}
+
+test "migrate: a file edited after a run broke off is not touched, and named" {
+    let writes: u64 = 0
+    let is_found = false
+    while !is_found && writes < 100 {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+            lay_old()?
+            lay(".git/HEAD", "ref")?
+            let _ = stopped_after(writes)?
+            // Between the two files.
+            if is_ready(HOME) && std.sys.Fs.read_text("$HOME/src/a.ts")? == WRITTEN[0].1 && std.sys.Fs.read_text("$HOME/src/b.ts")? != WRITTEN[1].1 {
+                is_found = true
+                let dry = ran(["-p", HOME.clone()])?
+                assert dry.0 == 2 && dry.2.contains("broke off") && dry.2.contains("src/b.ts") && is_ready(HOME)
+                lay("src/b.ts", "export const b = 1;\n")?
+                let said = ran(["-p", HOME.clone(), "--write"])?
+                assert said.0 == 2 && said.2.contains("edited since") && said.2.contains("src/b.ts")
+                assert std.sys.Fs.read_text("$HOME/src/b.ts")? == "export const b = 1;\n"
+                assert std.sys.Fs.read_text("$HOME/package.json")?.contains("compiler-types")
+            }
+        }
+        writes += 1
+    }
+    assert is_found
+}
+
+test "migrate: a link stays a link, and what it leads to is written" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        lay_packages()?
+        lay_game("", "", OLD)?
+        lay("kept/real.ts", "export const r = [1].size();\n")?
+        std.sys.Fs.symlink("$HOME/kept/real.ts", "$HOME/src/link.ts")?
+        let said = ran(["-p", HOME.clone(), "--write"])?
+        assert said.0 == 0
+        assert std.sys.Fs.stat("$HOME/src/link.ts")?.kind == std.sys.FileKind.Symlink
+        assert std.sys.Fs.read_text("$HOME/kept/real.ts")? == "export const r = [1].length;\n"
     }
 }

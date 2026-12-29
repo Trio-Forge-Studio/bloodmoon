@@ -115,27 +115,57 @@ pub fn looked_over(a: syntax.Ast, mut c: check.Checker, file: u64, steps: Vec<St
     w
 }
 
-/// `text` with `changes`, and how many of these have to wait for the next round, as an edit of theirs meets one of an earlier change.
-pub fn changed(text: str, changes: Vec<Change>) -> (str, u64) {
+/// The edits of `changes` that can be made in one round, in the order of their places, and the changes that have to wait for the next one, as an
+/// edit of theirs meets one of an earlier change.
+pub fn sorted_edits(changes: Vec<Change>) -> (Vec<lint.Edit>, Vec<(Step, u32)>) {
     let made: Vec<lint.Edit> = []
-    let waiting: u64 = 0
+    let waiting: Vec<(Step, u32)> = []
     for one in changes {
         if one.edits.any({ e => made.any({ m => meet(e, m) }) }) {
-            waiting += 1
+            waiting.push((one.step, one.at))
             continue
         }
         for e in one.edits { made.push(e.clone()) }
     }
     made.sort_by { x, y => x.start.cmp(y.start) }
+    (move made, move waiting)
+}
+
+/// `text` with `edits`, which are in the order of their places and do not meet.
+pub fn spliced(text: str, edits: Vec<lint.Edit>) -> str {
     let out = ""
     let from: u32 = 0
-    for e in made {
+    for e in edits {
         out.push(text[from..e.start])
         out.push(e.text)
         from = e.end
     }
     out.push(text[from..])
-    (out, waiting)
+    out
+}
+
+/// Where the byte at `at` of a text stands once `edits` are made in it, which are in the order of their places.
+pub fn moved(at: u32, edits: Vec<lint.Edit>) -> u32 {
+    let grown: u64 = 0
+    let shrunk: u64 = 0
+    for e in edits {
+        if e.end <= at {
+            grown += e.text.len()
+            shrunk += (e.end - e.start).to_u64()
+        } else if e.start < at {
+            // What it stood in is replaced.
+            return (e.start.to_u64() + grown - shrunk).to_u32()
+        } else {
+            break
+        }
+    }
+    (at.to_u64() + grown - shrunk).to_u32()
+}
+
+/// `text` with `changes`, and how many of these have to wait for the next round.
+pub fn changed(text: str, changes: Vec<Change>) -> (str, u64) {
+    let (edits, waiting) = sorted_edits(changes)
+    (spliced(text, edits), waiting.len())
 }
 
 /// The code `start..end` of `text` as `edits` leave it, with what they change around it.

@@ -13,7 +13,10 @@ pub struct Changed {
     pub line: u64
     pub column: u64
     pub before: str
+    /// "" where `before` goes.
     pub after: str
+    /// Whether its place is that of the converted file, as it was only found after other changes.
+    pub converted: bool
 }
 
 /// A place that is left for a person, as it is told of.
@@ -43,6 +46,18 @@ pub const NEW_ERROR: str = "new error"
 pub struct Skipped {
     pub file: str
     pub reason: str
+    /// Whether nothing at all may be written because of it, as the unit would be converted in part.
+    pub stops: bool
+}
+
+/// What is told of one file. Each entry has where its name stands in the text of the file as it is now.
+priv struct Noted {
+    /// The text it had, once it was changed.
+    was: str = ""
+    changed: Vec<(u32, Changed)> = []
+    left: Vec<(u32, Remaining)> = []
+    /// The changes that are told of and have still to be made: their step, and where their name stands now.
+    waiting: Vec<(Step, u32)> = []
 }
 
 pub struct Rounds {
@@ -53,12 +68,16 @@ pub struct Rounds {
     pub project: str = ""
     /// By path: what stands for the text of a file that was changed.
     pub texts: Map<str, str> = Map.new()
-    /// What the files had when they were first looked at, and so with the places of then.
+    /// What [[Rounds.settle]] makes of what was noted.
     pub changed: Vec<Changed> = []
     pub left: Vec<Remaining> = []
     pub skipped: Vec<Skipped> = []
-    /// By path: how many changes the round before had.
+    /// The files that something is noted of, in the order they were come to.
+    priv order: Vec<str> = []
+    priv notes: Map<str, Noted> = Map.new()
+    /// By path: how many changes the round before had, and the round of [[Rounds.mend]] before.
     priv last: Map<str, u64> = Map.new()
+    priv last_mend: Map<str, u64> = Map.new()
     /// By path: what of [[Rounds.left]] the first round found, as [[Remaining.key]] has it.
     priv first: Map<str, Vec<str>> = Map.new()
 }
@@ -108,21 +127,61 @@ pub fn Rounds.look(mut r: Rounds, a: syntax.Ast, mut c: check.Checker, file: u64
 /// Takes what the steps made of the file at `path`, whose text is `text` now. True when it has to be looked at once more.
 pub fn Rounds.take(mut r: Rounds, path: str, text: str, w: Work) -> bool {
     let is_first = !r.last.contains(path)
-    if is_first { r.tell(path, text, w) }
     let count = w.changes.len()
-    if count == 0 {
-        if !is_first { r.tell_later(path, text, w) }
-        return false
-    }
+    if is_first { r.tell(path, text, w) } else { r.tell_later(path, text, w, count == 0) }
+    if count == 0 { return false }
     // Each round has to leave less to do than the one before, so that a step that reads again what it wrote cannot go on for ever.
     if r.last.lookup(path) is .Some(before) && count >= before {
         r.leave_as_it_was(path, "it does not end: $count changes after $before, which is a fault of Bloodmoon")
         return false
     }
     r.last.insert(path.clone(), count)
-    r.texts.insert(path.clone(), changed(text, w.changes).0.clone())
+    r.make(path, text, w.changes)
     true
 }
+
+/// Takes what the steps that begin with an error made of the file at `path`, whose text is `text` now. True when the file was changed, so that all
+/// has to be checked once more.
+pub fn Rounds.mend(mut r: Rounds, path: str, text: str, w: Work) -> bool {
+    let count = w.changes.len()
+    if count == 0 { return false }
+    if r.last_mend.lookup(path) is .Some(before) && count >= before {
+        r.leave_as_it_was(path, "it does not end: $count changes after $before, which is a fault of Bloodmoon")
+        return false
+    }
+    r.last_mend.insert(path.clone(), count)
+    r.tell_later(path, text, w, false)
+    r.make(path, text, w.changes)
+    true
+}
+
+/// Takes down what the steps that begin with an error leave for a person in the file at `path` with `text`, once they change nothing more.
+pub fn Rounds.leave_after(mut r: Rounds, path: str, text: str, w: Work) {
+    let note = r.noted(path)
+    note.left.append_move(r.places_of(path, text, w.left, true))
+    r.notes.insert(path.clone(), move note)
+}
+
+/// Makes `changes` in the file at `path` with `text`, and has all that is noted of it follow.
+priv fn Rounds.make(mut r: Rounds, path: str, text: str, changes: Vec<Change>) {
+    let (edits, _) = sorted_edits(changes)
+    let note = r.noted(path)
+    if note.was == "" { note.was = text.clone() }
+    for one in mut note.changed { one.0 = moved(one.0, edits) }
+    for one in mut note.left { one.0 = moved(one.0, edits) }
+    for one in mut note.waiting { one.1 = moved(one.1, edits) }
+    r.notes.insert(path.clone(), move note)
+    r.texts.insert(path.clone(), spliced(text, edits))
+}
+
+/// Takes what is noted of `path` out, to be put back.
+priv fn Rounds.noted(mut r: Rounds, path: str) -> Noted {
+    if !r.order.contains(path) { r.order.push(path.clone()) }
+    r.notes.remove(path) ?? Noted {}
+}
+
+/// What the file at `path` had before it was changed, or "".
+pub fn Rounds.was(r: Rounds, path: str) -> str { if r.notes.lookup(path) is .Some(note) { note.was.clone() } else { "" } }
 
 /// Leaves the file at `path` as it was, as it does not parse, for the reason `why`.
 pub fn Rounds.cannot_read(mut r: Rounds, path: str, why: str) {
@@ -132,60 +191,127 @@ pub fn Rounds.cannot_read(mut r: Rounds, path: str, why: str) {
 
 priv fn Rounds.leave_as_it_was(mut r: Rounds, path: str, reason: str) {
     let _ = r.texts.remove(path)
-    let others: Vec<Changed> = []
-    for one in r.changed {
-        if one.file != path { others.push(one.clone()) }
+    let note = r.noted(path)
+    note.changed = []
+    note.waiting = []
+    let others: Vec<(u32, Remaining)> = []
+    for one in note.left {
+        if !one.1.converted { others.push(one.clone()) }
     }
-    r.changed = move others
-    r.skipped.push(Skipped { file: path.clone(), reason: reason.clone() })
+    note.left = move others
+    r.notes.insert(path.clone(), move note)
+    r.skipped.push(Skipped { file: path.clone(), reason: reason.clone(), stops: true })
 }
 
 /// What places in one file are ordered by.
 priv fn key(line: u64, column: u64) -> u64 { line * 4294967296 + column }
 
-/// Takes down what `w` has of the file at `path` with `text`, by place.
-priv fn Rounds.tell(mut r: Rounds, path: str, text: str, w: Work) {
-    let changes: Vec<Changed> = []
-    for one in w.changes {
-        let place = syntax.line_col(text, one.at)
-        changes.push(Changed {
-            project: r.project.clone(), row: one.step.about().row.clone(), file: path.clone(), line: place.0, column: place.1, before: text[one.start..one.end].clone(),
-            after: rewritten(text, one.start, one.end, one.edits)
-        })
-    }
-    changes.sort_by { x, y => key(x.line, x.column).cmp(key(y.line, y.column)) }
-    r.changed.append_move(move changes)
-    let left = r.places_of(path, text, w.left, false)
-    r.first.insert(path.clone(), [l.key() for l in left])
-    r.left.append_move(move left)
+priv fn Rounds.told_change(r: Rounds, path: str, text: str, one: Change, converted: bool) -> (u32, Changed) {
+    let place = syntax.line_col(text, one.at)
+    (one.at, Changed {
+        project: r.project.clone(), row: one.step.about().row.clone(), file: path.clone(), line: place.0, column: place.1, before: text[one.start..one.end].clone(),
+        after: rewritten(text, one.start, one.end, one.edits), converted
+    })
 }
 
-/// Takes down what `w`, of the last round of a file that was changed, leaves and the first round did not tell of, with its place in `text`, which is the
-/// converted one. A change can make a type known, and a step may find something only then.
-priv fn Rounds.tell_later(mut r: Rounds, path: str, text: str, w: Work) {
-    let told: Vec<str> = r.first.remove(path) ?? []
-    for one in r.places_of(path, text, w.left, true) {
-        let same = one.key()
-        if told.find_index({ t => t == same }) is .Some(at) {
-            let _ = told.swap_remove(at) ?? ""
-        } else {
-            r.left.push(one.clone())
+/// Takes down what `w` has of the file at `path` with `text`, by place.
+priv fn Rounds.tell(mut r: Rounds, path: str, text: str, w: Work) {
+    if w.changes.len() == 0 && w.left.len() == 0 { return }
+    let note = r.noted(path)
+    for one in w.changes { note.changed.push(r.told_change(path, text, one, false)) }
+    note.left.append_move(r.places_of(path, text, w.left, false))
+    r.first.insert(path.clone(), [l.1.key() for l in note.left])
+    note.waiting = sorted_edits(w.changes).1.clone()
+    r.notes.insert(path.clone(), move note)
+}
+
+/// Takes down what `w`, of a later round, has that was not told of, with its place in `text`, which is converted in part or whole. A change can make
+/// a type known, and a step may find something only then. What is left for a person is taken down in the last round only, `is_last`.
+priv fn Rounds.tell_later(mut r: Rounds, path: str, text: str, w: Work, is_last: bool) {
+    let note = r.noted(path)
+    for one in w.changes {
+        let step = one.step
+        let at = one.at
+        if !note.waiting.any({ x => x.0 == step && x.1 == at }) { note.changed.push(r.told_change(path, text, one, true)) }
+    }
+    note.waiting = sorted_edits(w.changes).1.clone()
+    if is_last {
+        let told: Vec<str> = r.first.remove(path) ?? []
+        for one in r.places_of(path, text, w.left, true) {
+            let same = one.1.key()
+            if told.find_index({ t => t == same }) is .Some(at) {
+                let _ = told.swap_remove(at) ?? ""
+            } else {
+                note.left.push(one.clone())
+            }
         }
     }
+    r.notes.insert(path.clone(), move note)
 }
 
 /// The entries `left` of the file at `path` with `text`, as they are told of, by place.
-priv fn Rounds.places_of(r: Rounds, path: str, text: str, left: Vec<Entry>, converted: bool) -> Vec<Remaining> {
-    let out: Vec<Remaining> = []
+priv fn Rounds.places_of(r: Rounds, path: str, text: str, left: Vec<Entry>, converted: bool) -> Vec<(u32, Remaining)> {
+    let out: Vec<(u32, Remaining)> = []
     for one in left {
         let place = syntax.line_col(text, one.at)
-        out.push(Remaining {
+        out.push((one.at, Remaining {
             project: r.project.clone(), row: one.step.about().row.clone(), file: path.clone(), line: place.0, column: place.1, before: text[one.start..one.end].clone(),
             after: one.said.instead.clone(), reason: one.said.why.clone(), silent: one.said.silent, asked: one.asked, converted
-        })
+        }))
     }
-    out.sort_by { x, y => key(x.line, x.column).cmp(key(y.line, y.column)) }
+    out.sort_by { x, y => x.0.cmp(y.0) }
     out
+}
+
+/// Whether something is left for a person in `path` whose name stands in the code `start..end` of the converted text, so that an error there is no
+/// news.
+pub fn Rounds.has_left(r: Rounds, path: str, start: u32, end: u32) -> bool {
+    let .Some(note) = r.notes.lookup(path) else { return false }
+    note.left.any({ l => !l.1.silent && l.1.row != NEW_ERROR && start <= l.0 && l.0 < end })
+}
+
+/// Takes down the new error `one` of the file at `path`, whose name is at `at` of its converted text.
+pub fn Rounds.error(mut r: Rounds, path: str, at: u32, move one: Remaining) {
+    let note = r.noted(path)
+    note.left.push((at, move one))
+    r.notes.insert(path.clone(), move note)
+}
+
+/// Puts all that was noted into [[Rounds.changed]] and [[Rounds.left]], by file and place. With `is_written`, every place is that of the converted
+/// file; else only the places of what was found after changes are.
+pub fn Rounds.settle(mut r: Rounds, is_written: bool) {
+    let changed: Vec<Changed> = []
+    let left: Vec<Remaining> = []
+    for path in r.order {
+        let .Some(note) = r.notes.lookup(path) else { continue }
+        let text = r.texts.lookup(path)
+        let changes: Vec<Changed> = []
+        for noted in note.changed {
+            let one = noted.1.clone()
+            if (is_written || one.converted) && text is .Some(now) {
+                let place = syntax.line_col(now, noted.0)
+                one.line = place.0
+                one.column = place.1
+            }
+            changes.push(move one)
+        }
+        changes.sort_by { x, y => key(x.line, x.column).cmp(key(y.line, y.column)) }
+        changed.append_move(move changes)
+        let entries: Vec<Remaining> = []
+        for noted in note.left {
+            let one = noted.1.clone()
+            if (is_written || one.converted) && text is .Some(now) {
+                let place = syntax.line_col(now, noted.0)
+                one.line = place.0
+                one.column = place.1
+            }
+            entries.push(move one)
+        }
+        entries.sort_by { x, y => key(x.line, x.column).cmp(key(y.line, y.column)) }
+        left.append_move(move entries)
+    }
+    r.changed = move changed
+    r.left = move left
 }
 
 priv fn leave_it(mut w: Work, a: syntax.Ast, id: u32) { w.leave(a, id, Left { instead: "`x`", why: "`${a.text(id)}` is left", silent: false }) }
@@ -210,9 +336,46 @@ test "migrate: what only a later round finds is told with its place in the conve
     let r = Rounds { steps: all_steps(), is_old: true }
     assert r.take("a.ts", text, first)
     assert !r.take("a.ts", "a.three; b.two;\n", last)
+    r.settle(false)
     assert r.left.len() == 2
     assert [l.converted for l in r.left] == [false, true]
     for l in r.left {
         if l.converted { assert l.said().ends_with("found after the changes, place as in the converted file)") }
     }
+}
+
+test "migrate: a change that only a later round finds is told once, with its place in the converted text" {
+    let text = "a.one; a.one; b.two;\n"
+    let after = "a.three; a.three; b.two;\n"
+    let a = syntax.parse_file(syntax.Ast.new(), "a.ts", text)?
+    let later = syntax.parse_file(syntax.Ast.new(), "a.ts", after)?
+    let first = Work { is_old: true }
+    first.change(a, member_at(a, 2), [lint.Edit { start: 2, end: 5, text: "three" }])
+    // The second meets the first, and so waits for the next round, where it is no news.
+    first.change(a, member_at(a, 2), [lint.Edit { start: 2, end: 5, text: "three" }])
+    first.change(a, member_at(a, 9), [lint.Edit { start: 9, end: 12, text: "three" }])
+    let second = Work { is_old: true }
+    second.change(later, member_at(later, 2), [lint.Edit { start: 2, end: 7, text: "3" }])
+    // A step finds this one only now.
+    second.change(later, member_at(later, 20), [lint.Edit { start: 20, end: 23, text: "four" }])
+    let r = Rounds { steps: all_steps(), is_old: true }
+    assert r.take("a.ts", text, first)
+    assert r.take("a.ts", after, second)
+    assert !r.take("a.ts", "a.3; a.three; b.four;\n", Work { is_old: true })
+    r.settle(false)
+    // Three of the first round, the one that waited once, and the new one, whose place is followed to the converted text.
+    assert [c.converted for c in r.changed] == [false, false, false, true]
+    for c in r.changed {
+        if c.converted { assert c.line == 1 && c.column == 17 }
+    }
+}
+
+/// The member whose name begins at `at`.
+priv fn member_at(a: syntax.Ast, at: u32) -> u32 {
+    let ids: Vec<u32> = [a.files[0].root]
+    while (try ids.pop()).ok() is .Some(id) {
+        if a.nodes[id].data is .Member { .. } && lint.name_place(a, id).0 == at { return id }
+        a.add_children(id, mut ids)
+    }
+    0
 }

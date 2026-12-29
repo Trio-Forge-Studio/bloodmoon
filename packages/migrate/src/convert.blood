@@ -3,8 +3,9 @@ namespace migrate
 // The conversion of all projects of a unit, in memory. Each file is converted by the first project that has it, in the order of their paths, and the
 // others read what it was made into. At the end all are checked once more: what they write has to build.
 
-/// What the types of the language are for the last check. The new types take their place here, once they exist.
-priv fn last_types() -> str { LANGUAGE.clone() }
+/// What the types of the language are for the last check. The new types take their place here, once they exist. Until then: the size of a `Map`
+/// and a `Set` is the number that it will be.
+priv fn last_types() -> str { LANGUAGE.replace("readonly size: number & (() => number);", "readonly size: number;") }
 
 /// What converting made of a unit.
 pub struct Converted {
@@ -13,11 +14,19 @@ pub struct Converted {
     pub projects: Vec<str>
     /// Those that are no game.
     pub no_games: Vec<str>
+    /// The files that are other than they were: the path where each really is, what it had and what it gets.
+    pub files: Vec<Rewrite> = []
 }
 
-/// Runs all steps over what is converted when `given` is asked for, until none has anything more. Nothing is written.
-pub fn looked_at(given: str) -> Converted needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
-    let unit = unit_of(given)?
+/// A file that is to be written anew.
+pub struct Rewrite {
+    pub path: str
+    pub was: str
+    pub now: str
+}
+
+/// Runs all steps over the projects of `unit`, until none has anything more. Nothing is written.
+pub fn looked_at(unit: Unit) -> Converted needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
     let here = project.real_path(".")
     let r = Rounds { steps: all_steps(), is_old: unit.is_old }
     let done: Set<str> = Set.new()
@@ -37,9 +46,19 @@ pub fn looked_at(given: str) -> Converted needs { std.sys.Fs, std.sys.Env, std.s
     if unread.len() > 0 { fail project.Refused { text: std.text.join(unread, "\n") } }
     if r.texts.len() > 0 {
         let told: Set<str> = Set.new()
-        for i in 0..unit.places.len() { new_errors(mut r, unit, unit.places[i], before[i], mut told)? }
+        for i in 0..unit.places.len() { after_check(mut r, unit, unit.places[i], before[i], mut told) { w, a, c, id, code => mend(mut w, a, mut c, id, code) }? }
     }
-    Converted { rounds: move r, projects: unit.places.clone(), no_games: unit.no_games.clone() }
+    // The file steps, for the settings, come here, before the sign goes: see `sign.blood`.
+    let files: Vec<Rewrite> = []
+    let seen: Set<str> = Set.new()
+    for path in r.texts.keys_view() {
+        let now = r.texts.lookup(path) ?? ""
+        let was = r.was(path)
+        let real = project.real_path(path)
+        if was != now && seen.insert(real.clone()) { files.push(Rewrite { path: real.clone(), was: move was, now: move now }) }
+    }
+    files.sort_by { x, y => x.path.cmp(y.path) }
+    Converted { rounds: move r, projects: unit.places.clone(), no_games: unit.no_games.clone(), files: move files }
 }
 
 /// What a refusal says.
@@ -51,7 +70,7 @@ pub fn refusal(text: str, files: Vec<syntax.SourceFile>, problems: Vec<syntax.Pr
 priv fn read_with(place: str, move texts: Map<str, str>, types: str) -> (syntax.Ast, Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
     // Read beside what is installed, so that a project can be read that has no language types of its own.
     let aside: Vec<(str, str)> = [(rojo.join(rojo.parent(place), LANGUAGE_FILE), LANGUAGE.clone())]
-    let read = project.read_sources(place, move texts, aside)?
+    let read = project.read_unchecked(place, move texts, aside)?
     let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
     a = try { with_types(move a, types)? } catch {
         syntax.Syntax { text, .. } => fail project.Refused { text: "error: the types of Bloodmoon do not parse: $text" }
@@ -61,11 +80,22 @@ priv fn read_with(place: str, move texts: Map<str, str>, types: str) -> (syntax.
     (move a, read.files.clone())
 }
 
-/// The files of the project's own in `a`, in the order of their paths, whatever imports what.
-priv fn own_files(a: syntax.Ast, unit: Unit, named: Vec<str>) -> Vec<u64> {
-    let files = [i for i in 0..a.files.len() if unit.is_own(a.files[i].path, named)]
-    files.sort_by { x, y => a.files[x].path.cmp(a.files[y].path) }
-    files
+/// The files of `a` that are converted, and those of the projects' own code that are outside the unit, each in the order of their paths, whatever
+/// imports what. A link to a file outside is such a file too.
+priv fn files_of(a: syntax.Ast, unit: Unit, named: Vec<str>) -> (Vec<u64>, Vec<u64>) needs { std.sys.Fs } {
+    let own: Vec<u64> = []
+    let outside: Vec<u64> = []
+    for i in 0..a.files.len() {
+        let path = a.files[i].path.clone()
+        if unit.is_outside(path, named) {
+            outside.push(i)
+        } else if unit.is_own(path, named) {
+            if rojo.is_under(project.real_path(path), unit.dir) { own.push(i) } else { outside.push(i) }
+        }
+    }
+    own.sort_by { x, y => a.files[x].path.cmp(a.files[y].path) }
+    outside.sort_by { x, y => a.files[x].path.cmp(a.files[y].path) }
+    (move own, move outside)
 }
 
 /// Converts the files of the project of `place` that are not in `done`, and puts them there. Gives the errors that all its files had before.
@@ -76,21 +106,31 @@ priv fn rounds_over(mut r: Rounds, unit: Unit, place: str, mut done: Set<str>) -
     let before: Vec<lint.Fault> = []
     if !is_untouched {
         let (a, named) = read_with(place, Map.new(), LANGUAGE)?
-        let own = own_files(a, unit, named)
-        let c = check.check_some(a, own)
-        before = lint.faults_of(a, own, c.diags.clone())
+        let (seen, outside) = files_of(a, unit, named)
+        seen.append_copy(outside)
+        let c = check.check_some(a, seen)
+        before = lint.faults_of(a, seen, c.diags.clone())
     }
     // The files to look at once more: all that are not done at first.
     let again: Vec<str> = []
     let is_first = true
     loop {
         let (a, named) = read_with(place, r.texts.clone(), LANGUAGE)?
-        let own = own_files(a, unit, named)
+        let (own, outside) = files_of(a, unit, named)
         let files = [i for i in own if if is_first { !done.contains(a.files[i].path) } else { again.contains(a.files[i].path) }]
+        let new_outside = [i for i in outside if is_first && !done.contains(a.files[i].path)]
+        let seen = own.clone()
+        seen.append_copy(outside)
         // Before the first change, the errors of before are those of now, so all files are checked along.
         let is_before = is_first && is_untouched
-        let c = check.check_some(a, if is_before { own.clone() } else { files.clone() })
-        if is_before { before = lint.faults_of(a, own, c.diags.clone()) }
+        let wanted = files.clone()
+        wanted.append_copy(new_outside)
+        let c = check.check_some(a, if is_before { seen.clone() } else { wanted.clone() })
+        if is_before { before = lint.faults_of(a, seen, c.diags.clone()) }
+        for i in new_outside {
+            leave_outside(mut r, a, mut c, i)
+            let _ = done.insert(a.files[i].path.clone())
+        }
         let more: Vec<str> = []
         for i in files {
             if r.look(a, mut c, i) { more.push(a.files[i].path.clone()) }
@@ -104,39 +144,117 @@ priv fn rounds_over(mut r: Rounds, unit: Unit, place: str, mut done: Set<str>) -
     }
 }
 
-/// Lists the errors that the project of `place` has after the changes and did not have before, by code, text and count for each file. `told` has
-/// what another project told of already.
-priv fn new_errors(mut r: Rounds, unit: Unit, place: str, before: Vec<lint.Fault>, mut told: Set<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
-    let (a, named) = read_with(place, r.texts.clone(), last_types())?
-    let own = own_files(a, unit, named)
-    let c = check.check_some(a, own)
-    let said = c.diags.clone()
-    let found: Vec<syntax.Problem> = []
-    for i in own { found.append_move(report.before_lowering(a, i, said, true)) }
-    let faults: Vec<lint.Fault> = [lint.Fault { path: a.files[p.file].path.clone(), code: p.code, text: p.text.clone() } for p in found]
-    let new = lint.new_faults(before, faults)
-    // Of errors that are alike, the last ones are the new ones.
-    let picked: Vec<syntax.Problem> = []
-    let i = found.len()
-    let j = new.len()
-    while i > 0 && j > 0 {
-        i -= 1
-        if faults[i].path == new[j - 1].path && faults[i].code == new[j - 1].code && faults[i].text == new[j - 1].text {
-            j -= 1
-            picked.push(found[i].clone())
+/// Says of the file outside the unit what the steps would do there, when that is anything. It is left as it was.
+priv fn leave_outside(mut r: Rounds, a: syntax.Ast, mut c: check.Checker, file: u64) {
+    if a.problems.any({ p => p.file == file && p.code != lint.STRAY_INFER }) { return }
+    let w = looked_over(a, mut c, file, r.steps, r.is_old)
+    if w.changes.len() == 0 && w.left.len() == 0 { return }
+    let not_made = "${w.changes.len()} ${if w.changes.len() == 1 { "change is" } else { "changes are" }} not made"
+    let places = if w.left.len() == 0 { "" } else { " and ${w.left.len()} ${if w.left.len() == 1 { "place is" } else { "places are" }} not looked after" }
+    r.skipped.push(Skipped { file: a.files[file].path.clone(), reason: "it is outside the folder that is converted, where a project with another sign may have it: $not_made$places", stops: false })
+}
+
+/// The deepest node of file `file` of `a` whose code holds `start..end`.
+priv fn node_over(a: syntax.Ast, file: u64, start: u32, end: u32) -> u32 {
+    let at = a.files[file].root
+    let kids: Vec<u32> = []
+    loop {
+        kids.clear()
+        a.add_children(at, mut kids)
+        let found: Option<u32> = .None
+        for kid in kids {
+            if a.nodes[kid].start <= start && end <= a.nodes[kid].end { found = .Some(kid) }
         }
+        let .Some(next) = found else { return at }
+        at = next
     }
-    picked.reverse()
-    for p in picked {
-        let path = a.files[p.file].path.clone()
-        let at = syntax.line_col(a.files[p.file].text, p.start)
-        let words: Vec<str> = []
-        for line in p.text.lines() { words.push(line.trim().clone()) }
-        let reason = "${report.code_name(p.code)}: ${std.text.join(words, " ")}"
-        if !told.insert("$path\n${at.0}:${at.1}\n$reason") { continue }
-        r.left.push(Remaining {
-            project: place.clone(), row: NEW_ERROR.clone(), file: path.clone(), line: at.0, column: at.1, before: a.files[p.file].text[p.start..p.end].clone(),
-            after: "", reason: reason.clone(), silent: false, asked: false, converted: true
-        })
+}
+
+/// Checks the project of `place` with what was converted, and hands each error that was not there before, by code, text and count for each file, to
+/// the steps that begin with one. When they change something, all is checked once more. Then what is left is listed: what those steps leave, and the
+/// errors that nothing else says. `told` has what another project told of already.
+priv fn after_check(mut r: Rounds, unit: Unit, place: str, before: Vec<lint.Fault>, mut told: Set<str>, mend: (mut Work, syntax.Ast, mut check.Checker, u32, u32) -> ()) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    r.project = place.clone()
+    loop {
+        let (a, named) = read_with(place, r.texts.clone(), last_types())?
+        let (own, outside) = files_of(a, unit, named)
+        let seen = own.clone()
+        seen.append_copy(outside)
+        let c = check.check_some(a, seen)
+        let said = c.diags.clone()
+        let found: Vec<syntax.Problem> = []
+        for i in seen { found.append_move(report.before_lowering(a, i, said, true)) }
+        let faults: Vec<lint.Fault> = [lint.Fault { path: a.files[p.file].path.clone(), code: p.code, text: p.text.clone() } for p in found]
+        let new = lint.new_faults(before, faults)
+        // Of errors that are alike, the last ones are the new ones.
+        let picked: Vec<syntax.Problem> = []
+        let i = found.len()
+        let j = new.len()
+        while i > 0 && j > 0 {
+            i -= 1
+            if faults[i].path == new[j - 1].path && faults[i].code == new[j - 1].code && faults[i].text == new[j - 1].text {
+                j -= 1
+                picked.push(found[i].clone())
+            }
+        }
+        picked.reverse()
+        let works: Vec<(u64, Work)> = []
+        for file in own {
+            let w = Work { is_old: r.is_old }
+            for p in picked {
+                if p.file == file { mend(mut w, a, mut c, node_over(a, file, p.start, p.end), p.code) }
+            }
+            if w.changes.len() > 0 || w.left.len() > 0 { works.push((file, move w)) }
+        }
+        let is_changed = false
+        for one in works {
+            if r.mend(a.files[one.0].path, a.files[one.0].text, one.1) { is_changed = true }
+        }
+        if is_changed { continue }
+        for one in works { r.leave_after(a.files[one.0].path, a.files[one.0].text, one.1) }
+        for p in picked {
+            let path = a.files[p.file].path.clone()
+            if r.has_left(path, p.start, p.end) { continue }
+            let at = syntax.line_col(a.files[p.file].text, p.start)
+            let words: Vec<str> = []
+            for line in p.text.lines() { words.push(line.trim().clone()) }
+            let reason = "${report.code_name(p.code)}: ${std.text.join(words, " ")}"
+            if !told.insert("$path\n${at.0}:${at.1}\n$reason") { continue }
+            r.error(path, p.start, Remaining {
+                project: place.clone(), row: NEW_ERROR.clone(), file: path.clone(), line: at.0, column: at.1, before: a.files[p.file].text[p.start..p.end].clone(),
+                after: "", reason: reason.clone(), silent: false, asked: false, converted: true
+            })
+        }
+        return
+    }
+}
+
+/// A step that is made up, for an error that the conversion makes: the comparison with a number is kept apart from what it was narrowed to.
+priv fn widen(mut w: Work, a: syntax.Ast, id: u32, code: u32) {
+    if code != 2367 { return }
+    let .Binary { right, .. } = a.nodes[id].data else { return }
+    let end = a.nodes[right].end
+    w.change(a, id, [lint.Edit { start: end, end, text: " as number" }])
+}
+
+test "migrate: a step that begins with an error changes what it can, and then all is checked again" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        for p in ["types", "compiler-types"] {
+            std.sys.Fs.make_dir_all("/game/node_modules/@rbxts/$p")?
+            std.sys.write_text("/game/node_modules/@rbxts/$p/index.d.ts", "")?
+        }
+        std.sys.write_text("/game/package.json", r#"{ "devDependencies": { "@rbxts/compiler-types": "3" } }"#)?
+        std.sys.write_text("/game/tsconfig.json", r#"{ "compilerOptions": { "noLib": true, "strict": true, "typeRoots": ["node_modules/@rbxts"] }, "include": ["src"] }"#)?
+        std.sys.Fs.make_dir_all("/game/src")?
+        std.sys.write_text("/game/src/a.ts", "export function grow(x: number[]) {\n\tif (x.size() === 0) {\n\t\tx.push(1);\n\t\tif (x.size() === 1) return true;\n\t}\n\treturn false;\n}\n")?
+        let unit = unit_of("/game")?
+        let r = Rounds { steps: all_steps(), is_old: true }
+        let done: Set<str> = Set.new()
+        let told: Set<str> = Set.new()
+        let before = rounds_over(mut r, unit, "/game/tsconfig.json", mut done)?
+        after_check(mut r, unit, "/game/tsconfig.json", before, mut told) { w, a, _, id, code => widen(mut w, a, id, code) }?
+        r.settle(false)
+        assert r.texts.lookup("/game/src/a.ts") == .Some("export function grow(x: number[]) {\n\tif (x.length === 0) {\n\t\tx.push(1);\n\t\tif (x.length === 1 as number) return true;\n\t}\n\treturn false;\n}\n")
+        assert r.left.len() == 0 && r.changed.len() == 3
     }
 }

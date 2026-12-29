@@ -1,0 +1,218 @@
+namespace migrate
+
+// `--write`, with runs that break off. The sign of an old project is still there after such a run, so the next one must never convert half a unit
+// again. Writing goes in three steps:
+//
+// 1. All new texts go into the folder [[STAGE]] of the unit, with a list: each file, what it held and what it gets. The file `ready` comes last.
+// 2. Each file is put in its place by a rename, so that none is ever half there. The `package.json` that loses the sign last of all.
+// 3. The folder goes.
+//
+// Broken off before `ready`, nothing of the project was touched, and the next run throws the folder away. After it, the next run with `--write`
+// finishes that one from the folder, and converts nothing anew before that is done.
+
+/// The folder of a run that writes, in the folder of its unit.
+pub const STAGE: str = ".bloodmoon-migrate"
+
+/// Where the files go as they were, when there is no repository that has them.
+const BEFORE: str = ".bloodmoon-migrate-before"
+
+/// What a run prints once all is written, so that the run that finishes one that broke off prints the same.
+@derive(std.Json)
+pub struct Report {
+    pub status: u64
+    pub text: str
+    pub json: str
+}
+
+/// What a run that writes keeps in its folder.
+@derive(std.Json)
+priv struct Plan {
+    /// In the order they are put in their places.
+    files: Vec<Planned>
+    /// The name of the folder that gets the old files, or "" when a repository has them.
+    before: str
+    report: Report
+}
+
+/// A file, by its path from the folder of the unit, with the digests of what it held and of what it gets.
+@derive(std.Json)
+priv struct Planned {
+    path: str
+    was: u64
+    now: u64
+}
+
+/// Where the files of a plan stand.
+priv struct Stands {
+    written: Vec<str> = []
+    /// Which of them are still to be put in their places.
+    waiting: Vec<u64> = []
+    /// Those that hold neither what they held nor what they get.
+    edited: Vec<str> = []
+}
+
+/// Whether a repository holds `dir`.
+pub fn in_repository(dir: str) -> bool needs { std.sys.Fs } {
+    let at = dir.clone()
+    loop {
+        if is_repository(at) { return true }
+        let up = rojo.parent(at)
+        if up.len() >= at.len() { return false }
+        at = up.clone()
+    }
+}
+
+/// The folder for the old files of a unit in `dir` that no repository holds: one that is not there yet, so that none is written over.
+pub fn before_of(dir: str) -> str needs { std.sys.Fs } {
+    if in_repository(dir) { return "" }
+    let name = BEFORE.clone()
+    let n: u64 = 1
+    while rojo.is_dir(rojo.join(dir, name)) || rojo.is_file(rojo.join(dir, name)) {
+        n += 1
+        name = "$BEFORE-$n"
+    }
+    name
+}
+
+/// Whether a run in `dir` got all ready, and has not put all in its place.
+pub fn is_ready(dir: str) -> bool needs { std.sys.Fs } { rojo.is_file(rojo.join(rojo.join(dir, STAGE), "ready")) }
+
+/// The folder, `given` or one above it up to the root of its repository, where a run broke off once all was ready.
+pub fn broken_off(given: str) -> Option<str> needs { std.sys.Fs } {
+    let at = project.real_path(rojo.join(project.real_path("."), given))
+    if rojo.is_file(at) { at = rojo.parent(at) }
+    loop {
+        if is_ready(at) { return .Some(at) }
+        let up = rojo.parent(at)
+        if is_repository(at) || up.len() >= at.len() { return .None }
+        at = up.clone()
+    }
+}
+
+/// Takes the folder of a run in `dir`, so that no other run writes there until this one is over. The lock goes with the process, however that ends.
+pub fn claim(dir: str) -> std.os.Fd needs { std.sys.Fs } fails { project.Refused } {
+    let folder = rojo.join(dir, STAGE)
+    let fd = try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.open(rojo.join(folder, "lock"), std.sys.OpenHow.ReadWriteCreate)?
+    } catch {
+        std.sys.IoError { path, .. } => fail project.Refused { text: "error: cannot write $path" }
+    }
+    let locked = try std.sys.Fs.lock(fd, std.os.FlockMode.ExclusiveNonBlocking)
+    if locked.is_err() {
+        std.sys.Fs.close_quiet(move fd)
+        fail project.Refused { text: "error: another run of `bloodmoon migrate --write` is at work in $dir" }
+    }
+    fd
+}
+
+/// Lets the folder of the run in `dir` go, and takes it away unless a later run has to finish from it.
+pub fn release(dir: str, move fd: std.os.Fd) needs { std.sys.Fs } {
+    std.sys.Fs.close_quiet(move fd)
+    if !is_ready(dir) { let _ = try std.sys.Fs.remove_tree(rojo.join(dir, STAGE)) }
+}
+
+/// Puts `files` in their places, those of the unit in `dir`, which [[claim]] has taken. `before` is what [[before_of]] gave.
+pub fn write(dir: str, files: Vec<Rewrite>, before: str, move report: Report) needs { std.sys.Fs } fails { project.Refused } {
+    let folder = rojo.join(dir, STAGE)
+    let plan = Plan { files: [], before: before.clone(), report: move report }
+    try {
+        // What a run left that never got ready.
+        for name in ["new", "before"] {
+            if rojo.is_dir(rojo.join(folder, name)) { std.sys.Fs.remove_tree(rojo.join(folder, name))? }
+        }
+        std.sys.Fs.make_dir_all(rojo.join(folder, "new"))?
+        for i in 0..files.len() {
+            let path = files[i].path.clone()
+            let from_dir = rojo.relative(dir, path)
+            let staged = rojo.join(folder, "new/$i")
+            // A copy has the rights of the file, and keeps them when it is written.
+            let _ = std.sys.Fs.copy_file(path, staged)?
+            std.sys.write_text(staged, files[i].now)?
+            if before != "" {
+                let kept = rojo.join(rojo.join(folder, "before"), from_dir)
+                std.sys.Fs.make_dir_all(rojo.parent(kept))?
+                let _ = std.sys.Fs.copy_file(path, kept)?
+            }
+            plan.files.push(Planned { path: move from_dir, was: digest(std.bytes.of_str(files[i].was)), now: digest(std.bytes.of_str(files[i].now)) })
+        }
+        let edited = stands(dir, plan).edited
+        if edited.len() > 0 {
+            fail project.Refused { text: "error: nothing was written, as these files were edited while they were looked at: ${std.text.join(edited, ", ")}\nRun it again." }
+        }
+        std.sys.write_text(rojo.join(folder, "list.json"), std.json.encode(plan))?
+        std.sys.write_text(rojo.join(folder, "ready"), "")?
+    } catch {
+        std.sys.IoError { path, .. } => fail project.Refused { text: "error: nothing of the project was written, as $path cannot be written" }
+        _ => ?
+    }
+    place(dir, plan)?
+}
+
+/// Finishes the run that broke off in `dir`, and gives what it was to print.
+pub fn finish(dir: str) -> Report needs { std.sys.Fs } fails { project.Refused } {
+    let plan = plan_of(dir)?
+    place(dir, plan)?
+    plan.report.clone()
+}
+
+/// What a run that does not write says of the one that broke off in `dir`.
+pub fn broken_run(dir: str) -> str needs { std.sys.Fs } fails { project.Refused } {
+    let plan = plan_of(dir)?
+    let found = stands(dir, plan)
+    let waiting = [plan.files[i].path.clone() for i in found.waiting]
+    let out = "A run of `bloodmoon migrate --write` broke off in $dir.\n"
+    for (what, files) in [("Written", found.written.clone()), ("Not written yet", move waiting), ("Edited since", found.edited.clone())] {
+        if files.len() > 0 { out.push("$what: ${std.text.join(files, ", ")}\n") }
+    }
+    out.push("Nothing was looked at: `bloodmoon migrate --write` finishes that run first.")
+    out
+}
+
+priv fn plan_of(dir: str) -> Plan needs { std.sys.Fs } fails { project.Refused } {
+    let path = rojo.join(rojo.join(dir, STAGE), "list.json")
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => fail project.Refused { text: "error: cannot read $path" }
+    }
+    try { std.json.decode<Plan>(text)? } catch { std.json.Bad { .. } => fail project.Refused { text: "error: cannot read $path" } }
+}
+
+priv fn digest(bytes: [u8]) -> u64 { std.hash.xxh64(bytes, 0) }
+
+priv fn stands(dir: str, plan: Plan) -> Stands needs { std.sys.Fs } {
+    let out = Stands {}
+    let new = rojo.join(rojo.join(dir, STAGE), "new")
+    for i in 0..plan.files.len() {
+        let path = plan.files[i].path.clone()
+        let held: Option<u64> = .None
+        if (try std.sys.Fs.read(rojo.join(dir, path))) is .Ok(bytes) { held = .Some(digest(bytes)) }
+        if held == .Some(plan.files[i].now) {
+            out.written.push(move path)
+        } else if held == .Some(plan.files[i].was) && rojo.is_file(rojo.join(new, "$i")) {
+            out.waiting.push(i)
+        } else {
+            out.edited.push(move path)
+        }
+    }
+    out
+}
+
+/// The second step: every file that is not in its place yet, unless one of them was edited, and then `ready` goes.
+priv fn place(dir: str, plan: Plan) needs { std.sys.Fs } fails { project.Refused } {
+    let folder = rojo.join(dir, STAGE)
+    try {
+        // The old files get their own folder before any of them changes.
+        let kept = rojo.join(folder, "before")
+        if plan.before != "" && rojo.is_dir(kept) { std.sys.Fs.rename(kept, rojo.join(dir, plan.before))? }
+        let found = stands(dir, plan)
+        if found.edited.len() > 0 {
+            let from = if plan.before == "" { "`git checkout -- FILE`" } else { "from `${plan.before}/`" }
+            fail project.Refused { text: "error: nothing more was written, as these files were edited since the run broke off: ${std.text.join(found.edited, ", ")}\nPut them back as they were ($from), run `bloodmoon migrate --write` again, and then make your edit again." }
+        }
+        for i in found.waiting { std.sys.Fs.rename(rojo.join(folder, "new/$i"), rojo.join(dir, plan.files[i].path))? }
+        std.sys.Fs.remove(rojo.join(folder, "ready"))?
+    } catch {
+        std.sys.IoError { path, .. } => fail project.Refused { text: "error: the run broke off, as $path cannot be written. `bloodmoon migrate --write` finishes it." }
+        _ => ?
+    }
+}

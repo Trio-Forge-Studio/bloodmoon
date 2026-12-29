@@ -1,0 +1,111 @@
+namespace migrate
+
+// The last act of a conversion: the sign of an old project goes out of every `package.json` of the unit, with `roblox-ts`, and nothing else in
+// these files moves. The topmost one is written last of all, so that a run that breaks off leaves the unit marked as not converted.
+
+/// The packages that go.
+const GONE: [str; 2] = [SIGN, "roblox-ts"]
+
+/// Where a `package.json` names packages that it wants.
+const WANTED: [str; 4] = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
+
+/// The `package.json` files under the folder of `unit` that name a package that goes, each as it is to be written and with the changes that this
+/// is: those in deeper folders first, the one in `dir` itself last.
+pub fn unsigned(dir: str) -> (Vec<Rewrite>, Vec<Changed>) needs { std.sys.Fs } fails { project.Refused } {
+    let found: Vec<str> = []
+    try { packages(dir, mut found)? } catch { std.sys.IoError { path, .. } => fail project.Refused { text: "error: cannot read $path" } }
+    found.sort_by { x, y => match y.split("/").len().cmp(x.split("/").len()) {
+        .Equal => x.cmp(y)
+        other => other
+    } }
+    let files: Vec<Rewrite> = []
+    let changes: Vec<Changed> = []
+    for path in found {
+        let was = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } | std.Malformed { .. } => fail project.Refused { text: "error: cannot read $path" }
+        }
+        let now = was.clone()
+        while named_in(now) is .Some(member) {
+            let (_, start, end) = member
+            // Its place is that of the file as it is.
+            let at = was.find(now[start..end].clone()) ?? start
+            let place = syntax.line_col(was, at.to_u32())
+            changes.push(Changed { project: "", row: "sign", file: path.clone(), line: place.0, column: place.1, before: now[start..end].clone(), after: "", converted: false })
+            now = without_member(now, start, end)
+        }
+        if now != was { files.push(Rewrite { path: project.real_path(path), was: move was, now: move now }) }
+    }
+    (move files, move changes)
+}
+
+/// Every `package.json` in `dir` and in the folders in it that are not installed or hidden.
+priv fn packages(dir: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.kind == std.sys.FileKind.Dir {
+            if entry.name != "node_modules" && !entry.name.starts_with(".") { packages(rojo.join(dir, entry.name), mut out)? }
+        } else if entry.name == "package.json" {
+            out.push(rojo.join(dir, entry.name))
+        }
+    }
+}
+
+/// The first member of the `package.json` with `text` that wants a package that goes: its name, and where it begins and ends in `text`. Nothing for a text that
+/// is not JSON.
+priv fn named_in(text: str) -> Option<(str, u64, u64)> {
+    // Read as the parts of an expression, which says where each of them stands. Some editors put a mark at the start.
+    let plain = if text.starts_with("\u{feff}") { "   ${text[3..]}" } else { text.clone() }
+    if (try std.json.Value.parse(plain)) is .Err(_) { return .None }
+    let a = syntax.parse_file(syntax.Ast.new(), "package.json.ts", "($plain\n)") catch { syntax.Syntax { .. } => { return .None } }
+    let statements = a.children(a.files[0].root)
+    if statements.len() == 0 { return .None }
+    let .Eval(expr) = a.nodes[statements[0]].data else { return .None }
+    let .Paren(top) = a.nodes[expr].data else { return .None }
+    let .Object(sections) = a.nodes[top].data else { return .None }
+    for section in sections {
+        let .Prop { key, value } = a.nodes[section].data else { continue }
+        if !is_name(a, key, WANTED) { continue }
+        let .Object(members) = a.nodes[value].data else { continue }
+        for member in members {
+            let .Prop { key: name, value: version } = a.nodes[member].data else { continue }
+            if !is_name(a, name, GONE) { continue }
+            let .Str(raw) = a.nodes[name].data else { continue }
+            // One byte stands before the text.
+            return .Some((raw.clone(), (a.nodes[name].start - 1).to_u64(), (a.nodes[version].end - 1).to_u64()))
+        }
+    }
+    .None
+}
+
+priv fn is_name(a: syntax.Ast, id: u32, names: [str]) -> bool { a.nodes[id].data is .Str(raw) && project.one_of(names, raw) }
+
+/// `text`, which is JSON, without the member that is `start..end`, with its comma. Every other byte stays.
+priv fn without_member(text: str, start: u64, end: u64) -> str {
+    let after = end
+    while after < text.len() && is_blank(text.byte(after)) { after += 1 }
+    if after < text.len() && text.byte(after) == ',' {
+        // Another follows, which takes its place.
+        let next = after + 1
+        while next < text.len() && is_blank(text.byte(next)) { next += 1 }
+        return "${text[0..start]}${text[next..]}"
+    }
+    let before = start
+    while before > 0 && is_blank(text.byte(before - 1)) { before -= 1 }
+    // The last of several takes the comma before it along.
+    if before > 0 && text.byte(before - 1) == ',' { return "${text[0..before - 1]}${text[end..]}" }
+    "${text[0..before]}${text[after..]}"
+}
+
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+
+priv fn gone_from(text: str) -> str {
+    let now = text.clone()
+    while named_in(now) is .Some(member) { now = without_member(now, member.1, member.2) }
+    now
+}
+
+test "migrate: the sign and roblox-ts go from a package.json, and its layout stays" {
+    assert gone_from("{\r\n\t\"devDependencies\": {\r\n\t\t\"@rbxts/compiler-types\": \"3.0.0\",\r\n\t\t\"@rbxts/types\": \"1\",\r\n\t\t\"roblox-ts\": \"3.0.0\"\r\n\t}\r\n}") == "{\r\n\t\"devDependencies\": {\r\n\t\t\"@rbxts/types\": \"1\"\r\n\t}\r\n}"
+    assert gone_from("\u{feff}{\n  \"name\": \"a\",\n  \"devDependencies\": {\n    \"roblox-ts\": \"3\"\n  }\n}\n") == "\u{feff}{\n  \"name\": \"a\",\n  \"devDependencies\": {}\n}\n"
+    assert gone_from("{\"dependencies\":{\"a\":\"1\",\"roblox-ts\":\"3\"},\"scripts\":{\"roblox-ts\":\"x\"}}") == "{\"dependencies\":{\"a\":\"1\"},\"scripts\":{\"roblox-ts\":\"x\"}}"
+    assert gone_from("not json") == "not json"
+}

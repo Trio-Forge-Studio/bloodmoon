@@ -1,11 +1,12 @@
 namespace migrate
 
-const USAGE: str = "usage: bloodmoon migrate [-p DIR] [--json]\n\nShows what it would change in the project, and what is left for you. It writes nothing.\n\nProjects that share a `package.json` with `@rbxts/compiler-types` are converted together: run it in the folder of\nthat file.\n\n  --json             print it all as JSON\n  -p, --project DIR  the project in that folder (default: the current folder)\n"
+const USAGE: str = "usage: bloodmoon migrate [-p DIR] [--write] [--json]\n\nShows what it would change in the project, and what is left for you. With `--write` it changes it.\n\nProjects that share a `package.json` with `@rbxts/compiler-types` are converted together: run it in the folder of\nthat file.\n\n  --json             print it all as JSON\n  -p, --project DIR  the project in that folder (default: the current folder)\n  --write            write the changes\n"
 
 /// What the command line asks for.
 priv struct Asked {
     dir: str = "."
     json: bool = false
+    write: bool = false
 }
 
 priv fn asked(args: Vec<str>) -> Result<Asked, str> {
@@ -17,7 +18,7 @@ priv fn asked(args: Vec<str>) -> Result<Asked, str> {
         if arg == "--json" {
             out.json = true
         } else if arg == "--write" {
-            return .Err("`--write` is not there yet. Without it, this shows what it would change")
+            out.write = true
         } else if arg == "-p" || arg == "--project" {
             if i == args.len() { return .Err("$arg needs a folder") }
             out.dir = args[i].clone()
@@ -29,7 +30,7 @@ priv fn asked(args: Vec<str>) -> Result<Asked, str> {
     .Ok(out)
 }
 
-/// `bloodmoon migrate`: 0 when nothing is left for a person, 1 when something is, and 2 when it could not look.
+/// `bloodmoon migrate`: 0 when nothing is left for a person, 1 when something is, and 2 when it could not look, or could not write.
 pub fn command(args: Vec<str>, version: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     if args.contains("--help") || args.contains("-h") { return tell(USAGE, 0) }
     let want = match asked(args) {
@@ -37,26 +38,75 @@ pub fn command(args: Vec<str>, version: str) -> u8 needs { std.sys.Fs, std.sys.S
         .Err(why) => return broken("bloodmoon migrate: $why\n\n$USAGE")
     }
     try {
-        let c = looked_at(want.dir)?
-        let here = project.real_path(".")
-        for one in mut c.rounds.changed {
-            one.project = lint.shown_from(here, one.project)
-            one.file = lint.shown_from(here, one.file)
+        let broke = broken_off(want.dir)
+        if !want.write && broke is .None { return shown(unit_of(want.dir)?, want, version)? }
+        // A run that broke off is found before anything else is read, as the unit may be written in part.
+        let dir = match broke {
+            .Some(dir) => dir.clone()
+            .None => unit_of(want.dir)?.dir
         }
-        for one in mut c.rounds.left {
-            one.project = lint.shown_from(here, one.project)
-            one.file = lint.shown_from(here, one.file)
+        let fd = claim(dir)?
+        let done = try held(dir, want, version)
+        release(dir, move fd)
+        match done {
+            .Ok(status) => status
+            .Err(project.Refused { text, files, problems, .. }) => broken(refusal(text, files, problems))
         }
-        for one in mut c.rounds.skipped { one.file = lint.shown_from(here, one.file) }
-        let projects: Vec<str> = [lint.shown_from(here, p) for p in c.projects]
-        c.projects = move projects
-        let no_games: Vec<str> = [lint.shown_from(here, p) for p in c.no_games]
-        c.no_games = move no_games
-        let status: u8 = if c.rounds.left.len() == 0 && c.rounds.skipped.len() == 0 { 0 } else { 1 }
-        tell(if want.json { as_json(c, version) } else { as_text(c) }, status)
     } catch {
         project.Refused { text, files, problems, .. } => broken(refusal(text, files, problems))
     }
+}
+
+/// What a run does while the folder of the unit in `dir` is its own.
+priv fn held(dir: str, want: Asked, version: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    if is_ready(dir) {
+        if !want.write { return broken(broken_run(dir)?) }
+        let report = finish(dir)?
+        return tell(if want.json { report.json.clone() } else { report.text.clone() }, report.status.to_u8())
+    }
+    shown(unit_of(want.dir)?, want, version)?
+}
+
+/// Converts `unit` in memory, writes it when that is asked for and nothing stands against it, and prints what came of it.
+priv fn shown(unit: Unit, want: Asked, version: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { project.Refused } {
+    let c = looked_at(unit)?
+    let (signs, unsigned_changes) = if unit.is_old { unsigned(unit.dir)? } else { (Vec.new<Rewrite>(), Vec.new<Changed>()) }
+    // Half a unit with its sign gone would be taken for a whole one.
+    let stops = c.rounds.skipped.any({ s => s.stops })
+    let files = std.mem.take(mut c.files)
+    files.append_move(move signs)
+    let is_written = want.write && !stops && files.len() > 0
+    let before = if is_written { before_of(unit.dir) } else { "" }
+    c.rounds.settle(is_written)
+    c.rounds.changed.append_move(move unsigned_changes)
+    relative_paths(mut c)
+    let status: u64 = if c.rounds.left.len() == 0 && c.rounds.skipped.len() == 0 { 0 } else { 1 }
+    let report = Report { status, text: as_text(c, is_written, before), json: as_json(c, version, is_written, before) }
+    let out = if want.json { report.json.clone() } else { report.text.clone() }
+    if want.write && stops {
+        let _ = tell(out, 2)
+        return broken("bloodmoon migrate: nothing was written, as a file was left as it was. Half a project converted would be taken for a whole one.")
+    }
+    if is_written { write(unit.dir, files, before, move report)? }
+    tell(out, status.to_u8())
+}
+
+/// Has every path of `c` seen from the current folder.
+priv fn relative_paths(mut c: Converted) needs { std.sys.Fs } {
+    let here = project.real_path(".")
+    for one in mut c.rounds.changed {
+        if one.project != "" { one.project = lint.shown_from(here, one.project) }
+        one.file = lint.shown_from(here, one.file)
+    }
+    for one in mut c.rounds.left {
+        one.project = lint.shown_from(here, one.project)
+        one.file = lint.shown_from(here, one.file)
+    }
+    for one in mut c.rounds.skipped { one.file = lint.shown_from(here, one.file) }
+    let projects: Vec<str> = [lint.shown_from(here, p) for p in c.projects]
+    c.projects = move projects
+    let no_games: Vec<str> = [lint.shown_from(here, p) for p in c.no_games]
+    c.no_games = move no_games
 }
 
 priv fn broken(text: str) -> u8 needs { std.sys.Stdio } {
@@ -76,15 +126,19 @@ priv struct Whole {
     projects: Vec<str>
     /// Those that were left out, as they are no game.
     no_games: Vec<str>
+    /// Whether the changes are in the files, so that the places are those of the files as they are now.
+    written: bool
+    /// Where the files are as they were, when no repository has them, or "".
+    before: str
     changed: Vec<Changed>
     left: Vec<Remaining>
     skipped: Vec<Skipped>
 }
 
-priv fn as_json(move c: Converted, version: str) -> str {
+priv fn as_json(c: Converted, version: str, written: bool, before: str) -> str {
     let whole = Whole {
-        version: version.clone(), projects: c.projects.clone(), no_games: c.no_games.clone(), changed: c.rounds.changed.clone(), left: c.rounds.left.clone(),
-        skipped: c.rounds.skipped.clone()
+        version: version.clone(), projects: c.projects.clone(), no_games: c.no_games.clone(), written, before: before.clone(), changed: c.rounds.changed.clone(),
+        left: c.rounds.left.clone(), skipped: c.rounds.skipped.clone()
     }
     "${std.json.encode(whole)}\n"
 }
@@ -92,15 +146,15 @@ priv fn as_json(move c: Converted, version: str) -> str {
 priv fn counted(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
 
 /// The changes by file, under their project when there are several, then what is left for a person, first what no error will tell of, then how much
-/// it all is.
-priv fn as_text(c: Converted) -> str {
+/// it all is, and whether it was written.
+priv fn as_text(c: Converted, written: bool, before: str) -> str {
     let out = ""
     let several = c.projects.len() > 1
     let at = ""
     let file = ""
     let files: u64 = 0
     for one in c.rounds.changed {
-        if several && one.project != at {
+        if several && one.project != at && one.project != "" {
             at = one.project.clone()
             out.push("${if out == "" { "" } else { "\n" }}Project $at\n")
         }
@@ -109,7 +163,8 @@ priv fn as_text(c: Converted) -> str {
             files += 1
             out.push("$file\n")
         }
-        out.push("  ${one.line}:${one.column} ${one.row} `${short(one.before)}` => `${short(one.after)}`\n")
+        let what = if one.after == "" { "`${short(one.before)}` goes" } else { "`${short(one.before)}` => `${short(one.after)}`" }
+        out.push("  ${one.line}:${one.column} ${one.row} $what${if one.converted { " (found after other changes, place as in the converted file)" } else { "" }}\n")
     }
     let silent: u64 = 0
     for first in [true, false] {
@@ -126,14 +181,21 @@ priv fn as_text(c: Converted) -> str {
     }
     if c.rounds.skipped.len() > 0 {
         out.push("\nLeft as they were:\n")
-        for one in c.rounds.skipped { out.push("  ${one.file}: ${short(one.reason)}\n") }
+        for one in c.rounds.skipped { out.push("  ${one.file}: ${if one.stops { short(one.reason) } else { one.reason.clone() }}\n") }
     }
-    out.push("\n${counted(c.rounds.changed.len(), "change", "changes")} in ${counted(files, "file", "files")}")
+    out.push("\n")
+    if c.no_games.len() > 0 { out.push("Left out as no game, without `@rbxts/types`: ${std.text.join(c.no_games, ", ")}\n") }
+    out.push("${counted(c.rounds.changed.len(), "change", "changes")} in ${counted(files, "file", "files")}")
     if several { out.push(" of ${c.projects.len()} projects") }
     out.push(", ${counted(c.rounds.left.len(), "place", "places")} left for you")
     if silent > 0 { out.push(", $silent of which no error will tell of") }
-    out.push(". Nothing was written.\n")
-    if c.no_games.len() > 0 { out.push("Left out as no game, without `@rbxts/types`: ${std.text.join(c.no_games, ", ")}\n") }
+    if !written {
+        out.push(". Nothing was written.\n")
+    } else if before == "" {
+        out.push(". Written, and the places are those of the files as they are now. `git diff` shows the changes.\n")
+    } else {
+        out.push(". Written, and the places are those of the files as they are now. The files as they were are in `$before/`.\n")
+    }
     out
 }
 
@@ -143,5 +205,10 @@ test "migrate: the command line of the converter" {
         return
     }
     assert want.dir == "game" && want.json
-    assert asked(["--write"]).is_err() && asked(["src/a.ts"]).is_err() && asked(["-p"]).is_err()
+    let .Ok(writes) = asked(["--write"]) else {
+        assert false
+        return
+    }
+    assert writes.write && !want.write
+    assert asked(["src/a.ts"]).is_err() && asked(["-p"]).is_err()
 }
