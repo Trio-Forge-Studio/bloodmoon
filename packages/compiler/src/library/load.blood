@@ -17,6 +17,8 @@ pub struct Options {
     pub keeps_links: bool = false
     /// Whether the comments that say `@deprecated` stay in the texts of the files, for the linter. A build has no use for them.
     pub keeps_deprecated: bool = false
+    /// Whether the enums of Roblox may be read by [[enum_rows]], for a build that only leads to Luau.
+    pub rows: bool = false
 }
 
 /// The options of a project that says nothing of its own.
@@ -50,6 +52,8 @@ pub struct File {
     pub origin: syntax.Origin
     /// Its tokens, when telling whether it is a module read them already. [[Loader.parse]] takes them.
     pub toks: Vec<syntax.Token> = []
+    /// What [[enum_rows]] read in it. [[Loader.parse]] takes it.
+    priv rows: Option<(str, syntax.Rows)> = .None
 }
 
 /// What a file says that was not parsed yet. To ask for one that was is a mistake, and stops the program.
@@ -183,12 +187,21 @@ priv fn Loader.add(mut l: Loader, path: str) needs { std.sys.Fs } fails { Missin
     } else {
         l.refs_of(real, text)?
     }
+    let origin = if l.is_roblox(real) { syntax.Origin.Roblox } else { syntax.Origin.Global }
+    // Only one file can have them. That another one declares them too is seen when all files are read.
+    if l.options.rows && holds_enums(real) {
+        l.options.rows = false
+        let rows = enum_rows(text)
+        if rows.is_some() {
+            l.files.push(File { path: move real, text: .Some(move text), origin, rows: move rows })
+            return
+        }
+    }
     let (own, toks) = module_tokens(text)
     if own {
         l.modules.push(move real)
         return
     }
-    let origin = if l.is_roblox(real) { syntax.Origin.Roblox } else { syntax.Origin.Global }
     l.files.push(File { path: move real, text: .Some(move text), origin, toks: move toks })
 }
 
@@ -202,10 +215,19 @@ pub fn Loader.parse(mut l: Loader) -> syntax.Ast fails { Broken } {
         if f.text is .Some(said) { size += said.len() }
     }
     a.nodes.reserve(size / 12)
+    // What is found from now on is parsed one by one, as text.
+    l.options.rows = false
     for f in mut l.files {
         // The loader may be kept for another reading of the program, which has these files already.
         let said = take_text(mut f)
         let toks = std.mem.take(mut f.toks)
+        if std.mem.replace(mut f.rows, .None) is .Some((bare, rows)) {
+            a = try { syntax.parse_as(move a, f.path, bare[0..rows.from].clone(), f.origin)? } catch {
+                syntax.Syntax { at, text } => { fail Broken { path: f.path.clone(), at: syntax.line_col(bare, at), text } }
+            }
+            a.lay_rows(bare, rows)
+            continue
+        }
         // One of the project itself may be copied beside its output.
         if f.path.contains("/node_modules/") {
             let (bare, moved) = without_comments(move said, move toks, l.options.keeps_deprecated)

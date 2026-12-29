@@ -1,0 +1,168 @@
+namespace library
+
+// The enums of Roblox. `@rbxts/types` has them in one file that a generator writes: 2 MB, and always in one form. Where every byte of it is in
+// that form, all that it says is a name and a number for each item, and that is what this reads. What is not in that form is
+// read like any other declaration: another version of the generator, a line that somebody changed, a name that is there twice.
+
+/// What the file begins with.
+const HEAD: str = "// THIS FILE IS GENERATED AUTOMATICALLY AND SHOULD NOT BE EDITED BY HAND!\n/// <reference no-default-lib=\"true\"/>\n/// <reference path=\"../roblox.d.ts\" />\n// GENERATED ROBLOX ENUMS\ntype Enums = typeof Enum;\ninterface EnumItem {\n    Name: string;\n    Value: number;\n    EnumType: Enum;\n    IsA<T extends Exclude<keyof typeof Enum, \"GetEnums\">>(name: T): this is (typeof Enum)[T][Exclude<keyof (typeof Enum)[T], \"GetEnumItems\">];\n}\ninterface Enum {\n    GetEnumItems(this: Enum): Array<EnumItem>;\n    FromName(this: Enum, name: string): EnumItem | undefined;\n    FromValue(this: Enum, value: number): EnumItem | undefined;\n}\ndeclare namespace Enum {\n    export function GetEnums(this: Enums): Array<Enum>;\n"
+
+/// What it ends with, behind the last enum.
+const TAIL: str = "}\ndeclare type CastsToEnum<T extends EnumItem> = T | T[\"Name\" | \"Value\"];\n"
+
+/// The names of an enum's own functions, which no item can have.
+const FUNCTIONS: [str; 3] = ["GetEnumItems", "FromName", "FromValue"]
+
+/// Whether the file at `path` is the one that has them.
+fn holds_enums(path: str) -> bool { path.ends_with("/@rbxts/types/include/generated/enums.d.ts") }
+
+/// The declarations of `text` with only the first of its enums, and behind them a line for each other one; and what those lines
+/// hold. `.None` when anything is in another form.
+fn enum_rows(text: str) -> Option<(str, syntax.Rows)> {
+    let s: [u8] = text
+    if !has(s, 0, HEAD) || !text.ends_with(TAIL) { return .None }
+    let past = s.len() - TAIL.len()
+    let r = syntax.Rows {}
+    let names: Set<str> = Set.new()
+    let items: Set<str> = Set.new()
+    let out = ""
+    // The first enum is declared like any other, and lends the others its form.
+    let at = read_enum(text, HEAD.len(), mut out, mut r, mut names, mut items)
+    if at == 0 || r.items.len() < 2 || r.items[0].is_second || r.items[1].is_second { return .None }
+    out = str.with_capacity(at + TAIL.len() + s.len() / 24)
+    out.push(text[0..at])
+    out.push(text[past..])
+    r.model = names_first(names)
+    r.enums.clear()
+    r.items.clear()
+    r.from = out.len().to_u32()
+    while at < past {
+        at = read_enum(text, at, mut out, mut r, mut names, mut items)
+        if at == 0 { return .None }
+    }
+    if at == past { .Some((move out, move r)) } else { .None }
+}
+
+priv fn names_first(names: Set<str>) -> str {
+    for n in names.items_view() { return n.clone() }
+    ""
+}
+
+/// Reads the enum at `at` and answers where it ends, or 0.
+priv fn read_enum(text: str, at: u64, mut out: str, mut r: syntax.Rows, mut names: Set<str>, mut items: Set<str>) -> u64 {
+    let s: [u8] = text
+    let i = behind_comment(s, at, "    ")
+    i = behind(s, i, "    export namespace ")
+    let to = name_to(text, i)
+    if to == 0 { return 0 }
+    let name = text[i..to]
+    if !names.insert(name.clone()) { return 0 }
+    i = behind(s, to, " {\n")
+    let row = syntax.RowEnum { start: out.len().to_u32(), end: 0, from: r.items.len().to_u32(), to: 0 }
+    out.push(name)
+    row.end = out.len().to_u32()
+    let of = r.enums.len().to_u32()
+    items.clear()
+    for f in FUNCTIONS { let _ = items.insert(f.clone()) }
+    let seconds = false
+    loop {
+        if i == 0 { return 0 }
+        let line = behind_comment(s, i, "        ")
+        let is_second = has(s, line, "        export const ")
+        if !is_second && !has(s, line, "        export interface ") {
+            // No comment stands before the functions.
+            if line != i { return 0 }
+            break
+        }
+        let from = line + if is_second { 21 } else { 25 }
+        let end = name_to(text, from)
+        if end == 0 { return 0 }
+        let own = text[from..end]
+        if !items.insert(own.clone()) { return 0 }
+        out.push("\t")
+        let item = syntax.RowItem { start: out.len().to_u32(), end: 0, stop: 0, of, is_second }
+        out.push(own)
+        item.end = out.len().to_u32()
+        if is_second {
+            let other = behind(s, end, ": ")
+            let stop = name_to(text, other)
+            if other == 0 || stop == 0 { return 0 }
+            out.push(">")
+            out.push(text[other..stop])
+            i = behind(s, stop, ";\n")
+            seconds = true
+        } else {
+            i = behind(s, end, " extends globalThis.EnumItem {\n            Name: \"")
+            i = behind(s, behind(s, i, own), "\";\n            Value: ")
+            let stop = number_to(s, i)
+            if stop == 0 { return 0 }
+            out.push("=")
+            out.push(text[i..stop])
+            i = behind(s, behind(s, stop, ";\n            EnumType: typeof globalThis.Enum."), name)
+            i = behind(s, behind(s, i, ";\n        }\n        export const "), own)
+            i = behind(s, behind(s, behind(s, i, ": "), own), ";\n")
+        }
+        item.stop = out.len().to_u32()
+        r.items.push(item)
+    }
+    row.to = r.items.len().to_u32()
+    i = behind(s, behind(s, i, "        export function GetEnumItems(this: globalThis.Enum): Array<globalThis.Enum."), name)
+    i = behind(s, behind(s, i, ">;\n        export function FromName(this: globalThis.Enum, name: string): globalThis.Enum."), name)
+    i = behind(s, behind(s, i, " | undefined;\n        export function FromValue(this: globalThis.Enum, value: number): globalThis.Enum."), name)
+    i = behind(s, behind(s, behind(s, i, " | undefined;\n    }\n    export type "), name), " = ")
+    let is_first = true
+    for n in row.from..row.to {
+        let item = r.items[n]
+        if item.is_second { continue }
+        if !is_first { i = behind(s, i, " | ") }
+        i = behind(s, behind(s, behind(s, i, name), "."), out[item.start..item.end])
+        is_first = false
+    }
+    i = behind(s, i, ";\n")
+    if i == 0 || is_first { return 0 }
+    if seconds {
+        for n in row.from..row.to {
+            let item = r.items[n]
+            if item.is_second && !r.items[row.from..row.to].any({ o => !o.is_second && out[o.start..o.end] == out[item.end + 1..item.stop] }) { return 0 }
+        }
+    }
+    out.push("\n")
+    r.enums.push(row)
+    i
+}
+
+@inline
+priv fn has(s: [u8], i: u64, what: [u8]) -> bool { i + what.len() <= s.len() && s[i..i + what.len()] == what }
+
+/// Where `what` ends when it stands at `i`, or 0. Nothing stands at 0.
+@inline
+priv fn behind(s: [u8], i: u64, what: [u8]) -> u64 { if i != 0 && has(s, i, what) { i + what.len() } else { 0 } }
+
+/// Where the line behind the comment at `i` begins, which stands on lines of its own behind `indent`. `i` when there is none.
+priv fn behind_comment(s: [u8], i: u64, indent: str) -> u64 {
+    let at = i + indent.len()
+    if !has(s, at, "/**\n") { return i }
+    let end = std.bytes.find(s, at + 4, s.len(), "*/")
+    // Its last line has nothing else.
+    if has(s, end, "*/\n") && has(s, end - indent.len() - 2, "\n") && has(s, end - indent.len() - 1, indent) && s[end - 1] == ' ' { end + 3 } else { i }
+}
+
+/// Where the name at `i` ends, or 0 when there is none, or one that means something to TypeScript.
+priv fn name_to(text: str, i: u64) -> u64 {
+    if i == 0 { return 0 }
+    let s: [u8] = text
+    let end = i
+    while end < s.len() && syntax.is_word_part(s[end]) && s[end] < 128 { end += 1 }
+    if end == i || syntax.is_digit(s[i]) { return 0 }
+    // Its words begin with a small letter.
+    if s[i] >= 'a' && s[i] <= 'z' && syntax.keyword_of(text[i..end]) != syntax.Keyword.None { return 0 }
+    end
+}
+
+/// Where the number at `i` ends, written in the only way for it, or 0.
+priv fn number_to(s: [u8], i: u64) -> u64 {
+    if i == 0 { return 0 }
+    let end = i
+    while end < s.len() && syntax.is_digit(s[end]) { end += 1 }
+    if end == i || end - i > 15 || (s[i] == '0' && end > i + 1) { 0 } else { end }
+}

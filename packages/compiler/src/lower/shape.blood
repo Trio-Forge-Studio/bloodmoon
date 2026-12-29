@@ -471,7 +471,7 @@ priv fn Lower.make_shape(mut l: Lower, a: syntax.Ast, ty: u32) -> Shape fails { 
     if kind is .Ref { sym, name, args } {
         if l.c.b.syms[sym].lib {
             // Enums have items called `Vector3` or `Random` too.
-            if l.item_of(a, ty) is .Some(item) { return .Item { kind: item.0.clone(), names: [item.1.clone()] } }
+            if l.c.enum_of_item(ty) is .Some(item) { return .Item { kind: item.kind.clone(), names: [item.name.clone()] } }
             if l.library_shape(a, name, args)? is .Some(shape) { return shape }
         }
         if a.nodes[l.c.b.syms[sym].decls[0]].data is .Class { .. } { fail l.no_shape("an object of the class `$name`") }
@@ -595,45 +595,6 @@ priv fn Lower.instance_shape(mut l: Lower, a: syntax.Ast, ty: u32) -> Shape fail
     fail l.no_shape("an Instance of two classes at once")
 }
 
-/// The enum and the name of the Roblox enum item `ty`.
-pub fn Lower.item_of(l: Lower, a: syntax.Ast, ty: u32) -> Option<(str, str)> {
-    let .Some(space) = l.item_space(a, ty) else { return .None }
-    let .Namespace { name: kind, .. } = a.nodes[space].data else { return .None }
-    let .Ref { sym, .. } = l.c.t.kinds[ty] else { return .None }
-    let .Interface { name, .. } = a.nodes[l.c.b.syms[sym].decls[0]].data else { return .None }
-    .Some((a.text(kind), a.text(name)))
-}
-
-/// The namespace `Enum.KIND` that the interface `ty` stands in.
-pub fn Lower.item_space(l: Lower, a: syntax.Ast, ty: u32) -> Option<u32> {
-    let .Ref { sym, .. } = l.c.t.kinds[ty] else { return .None }
-    if !l.c.b.syms[sym].lib { return .None }
-    let decl = l.c.b.syms[sym].decls[0]
-    if !(a.nodes[decl].data is .Interface { .. }) { return .None }
-    let space = a.parent(a.parent(decl))
-    if !(a.nodes[space].data is .Namespace { .. }) { return .None }
-    let above = space
-    while a.parent(above) != above {
-        above = a.parent(above)
-        if a.nodes[above].data is .Namespace { name, .. } { return if a.text(name) == "Enum" { .Some(space) } else { .None } }
-    }
-    .None
-}
-
-/// How many items the enum of the namespace `space` has.
-priv fn Lower.item_count(l: Lower, a: syntax.Ast, space: u32) -> u64 {
-    let sym = l.c.b.of[space]
-    let decls: Vec<u32> = if sym == check.NO_SYM { [space] } else { l.c.b.syms[sym].decls.clone() }
-    let names: Set<str> = Set.new()
-    for d in decls {
-        let .Namespace { body, .. } = a.nodes[d].data else { continue }
-        for s in check.space_body(a, body) {
-            if a.nodes[s].data is .Interface { name, .. } { let _ = names.insert(a.text(name)) }
-        }
-    }
-    names.len()
-}
-
 /// The value of a literal type.
 priv fn Lower.literal_of(l: Lower, ty: u32) -> Option<Literal> {
     match l.c.t.kinds[ty] {
@@ -713,10 +674,10 @@ priv fn Lower.union_shape(mut l: Lower, a: syntax.Ast, items: Vec<u32>) -> Shape
             is_optional = true
         } else if l.literal_of(part) is .Some(value) {
             if value is .Truth(yes) { let _ = truths.insert(yes) } else { values.push(value.clone()) }
-        } else if l.item_of(a, part) is .Some(item) {
-            let at = kinds.find_index({ k => k.0 == item.0 }) ?? kinds.len()
-            if at == kinds.len() { kinds.push((item.0.clone(), l.item_space(a, part) ?? 0, [])) }
-            kinds[at].2.push(item.1.clone())
+        } else if l.c.enum_of_item(part) is .Some(item) {
+            let at = kinds.find_index({ k => k.0 == item.kind }) ?? kinds.len()
+            if at == kinds.len() { kinds.push((item.kind.clone(), item.space, [])) }
+            kinds[at].2.push(item.name.clone())
         } else if l.is_tagged_part(a, part) {
             objects.push(part)
         } else {
@@ -730,7 +691,7 @@ priv fn Lower.union_shape(mut l: Lower, a: syntax.Ast, items: Vec<u32>) -> Shape
     if values.len() > 0 { made.push(.Choice(sorted_literals(move values))) }
     for k in mut kinds {
         k.2.sort()
-        let is_whole = k.2.len() == l.item_count(a, k.1)
+        let is_whole = k.2.len() == l.c.items_of_enum(k.1)
         made.push(.Item { kind: k.0.clone(), names: if is_whole { [] } else { k.2.clone() } })
     }
     let parts: Vec<u32> = []
