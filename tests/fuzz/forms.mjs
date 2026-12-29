@@ -88,6 +88,7 @@ const TITLES = {
 const KNOWN = [
 	["a rest parameter in a generator, which roblox-ts makes Luau of that does not load", (c, x, y) => x.code !== undefined && /rest parameters in a generator/.test(y.refused ?? "")],
 	["a value nobody asks for in the head of a `for`, where roblox-ts crashes", (c, x, y) => /Cannot render None/.test(x.crash ?? "") && y.code !== undefined && !y.code.includes("= ()")],
+	["a loop over a class that makes its own iterator, which roblox-ts refuses", (c, x, y) => /^loops: for of of a class;/.test(c.name) && x.code === undefined && y.code !== undefined],
 	["everything of a file that is one type, taken whole, which Bloodmoon does not refuse", (c, x, y) => /^imports: export = a type; taken: all( taken and (passed on|given)|, not used)/.test(c.name) && y.code !== undefined],
 	["a name for a value of a namespace, taken as a type in another file", (c, x) => /^imports: import =; /.test(c.name) && x.problems?.every(p => p.code === 2749)],
 	["`await import()` of a file that is one type, which has no type here", (c, x) => /^imports: export = a type; taken: import\(\) awaited/.test(c.name) && x.code !== undefined],
@@ -124,6 +125,8 @@ const OWN = [
 	["a counting loop sees a write to its variable behind a `!`, a cast or a `...`", "miscompiled_loops.ts", c => writesHidden(c.text) && /^\s*for \S+ = /m.test(c.theirs)],
 	["a name in brackets is no place of a list", "listed_keys.ts", c => /\["\w+" \+ 1\]/.test(c.theirs)],
 	["the names that the compiler makes are apart from the program's", "temporary_names.ts", (c, x, y) => /\[with \w+ as _\w*\]$/.test(c.name) && x.code !== y.code && unnumbered(x.code) === unnumbered(y.code)],
+	["`yield*` goes over a list", "yield_star.ts", c => /^functions: .*; yield \*/.test(c.name)],
+	["`[Symbol.iterator]` is a string as a key", "differs_symbol_iterator.ts", c => /^classes: .*; a generator by a symbol\b/.test(c.name)],
 	["the clauses of a `switch` see what the others declare", "switch_scope.ts", c => /^(functions|classes): statement, in a case and used in another\b/.test(c.name)],
 ];
 /** Without the numbers that keep names of the compiler apart: `_exp_1` is `_exp`, and `_2` is `_`. */
