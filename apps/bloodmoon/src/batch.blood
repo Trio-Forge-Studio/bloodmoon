@@ -1,0 +1,28 @@
+namespace bloodmoon
+
+/// Compiles DIR/0.ts, DIR/1.ts and so on, for `tests/fuzz`. What the command line would
+/// print for N.ts goes to N.out, after a line saying `ok` or `refused`. The files share one
+/// checker, which is much faster than a run for each.
+pub fn batch(move shared: syntax.Ast, dir: str) -> u8 needs { std.sys.Fs } {
+    let sources: Vec<Source> = []
+    try {
+        while std.sys.Fs.exists("$dir/${sources.len()}.ts")? {
+            let path = "${sources.len()}.ts"
+            let text = try { std.sys.Fs.read_text("$dir/$path")? } catch {
+                std.sys.IoError { .. } => { return 1 }
+                std.Malformed { .. } => "\"not UTF-8"
+            }
+            sources.push(Source { path: move path, text: move text })
+        }
+        let made = compile_apart(move shared, sources)
+        for i in 0..made.len() {
+            std.sys.write_text("$dir/$i.out", match made[i] {
+                .Ok(code) => "ok\n$code"
+                .Err(refusal) => "refused\n${report.plain(refusal.files, refusal.problems)}"
+            })?
+        }
+        0
+    } catch {
+        std.sys.IoError { .. } => 1
+    }
+}

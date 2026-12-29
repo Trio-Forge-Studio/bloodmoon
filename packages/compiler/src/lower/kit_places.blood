@@ -1,0 +1,79 @@
+namespace lower
+
+// Where the compiler puts a function that it writes for the library, such as `isSave` or `writeSave`: at the top of the
+// file, below the imports. Luau allows 200 locals there, and those of the program count as well. So only the first ones
+// are a `local function`. The others are fields of one table: `function _library.isSave(value)`.
+
+/// The places that a file has given.
+pub struct KitPlaces {
+    /// The table, once something is in it.
+    pub table: Option<luau.Expr> = .None
+    /// How many locals there can still be.
+    room: u64 = 0
+    /// What the table is called.
+    called: str = "_library"
+    /// Every word of the file, and each name given.
+    words: Set<str> = Set.new()
+    fields: Set<str> = Set.new()
+}
+
+/// The most locals for the library.
+const MOST_PLACES: u64 = 100
+/// The most locals of the program and the library together. The rest is for temporaries.
+const MOST_AT_TOP: u64 = 180
+
+/// Reads the file number `at`, before any place is given.
+pub fn Lower.find_places(mut l: Lower, a: syntax.Ast, at: u64) {
+    let file = a.files[at]
+    for id in file.first..file.root {
+        if a.nodes[id].data is .Ident(text) { let _ = l.kit.places.words.insert(text.clone()) }
+    }
+    let own = locals_at_top(a, file.root)
+    l.kit.places.room = if own >= MOST_AT_TOP { 0 } else { std.num.min(MOST_PLACES, MOST_AT_TOP - own) }
+    l.kit.places.called = free_name(mut l.kit.places.words, "_library")
+}
+
+/// The place for what is called `name`, which Luau can have as a name: a local, called so that nothing in the file has
+/// its name, or a field of the table.
+pub fn Lower.kit_place(mut l: Lower, name: str) -> luau.Expr {
+    if l.kit.places.room > 0 {
+        l.kit.places.room -= 1
+        if !is_taken(name) && l.kit.places.words.insert(name.clone()) { return luau.name(name) }
+        return luau.name(free_name(mut l.kit.places.words, "_$name"))
+    }
+    let table = luau.name(l.kit.places.called)
+    l.kit.places.table = .Some(table.clone())
+    luau.prop(move table, free_name(mut l.kit.places.fields, name)).with(luau.STABLE)
+}
+
+/// Whether the place has to be declared before a function that comes earlier can call it. The table is there from the start.
+pub fn is_local_place(place: luau.Expr) -> bool { place is .Name { .. } }
+
+/// `name`, or `name_1` and so on when `names` has it already.
+priv fn free_name(mut names: Set<str>, name: str) -> str {
+    let text = name.clone()
+    let n: u64 = 0
+    while !names.insert(text.clone()) {
+        n += 1
+        text = "${name}_$n"
+    }
+    text
+}
+
+/// How many variables the statements of the file declare, or more.
+priv fn locals_at_top(a: syntax.Ast, root: u32) -> u64 {
+    let n: u64 = 0
+    for statement in a.children(root) {
+        match a.nodes[statement].data {
+            .Var { decls, .. } => {
+                for d in decls {
+                    if a.nodes[d].data is .Decl { name, .. } { n += declared_names(a, name).len() }
+                }
+            }
+            .Import { items, .. } => n += items.len() + 2
+            .Func { .. } | .Class { .. } | .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } | .ImportRequire { .. } => n += 1
+            _ => {}
+        }
+    }
+    n
+}

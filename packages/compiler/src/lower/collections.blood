@@ -1,0 +1,74 @@
+namespace lower
+
+/// The operator a method of one of Roblox's value types stands for, or "".
+pub fn math_op(owner: str, name: str) -> str {
+    let op = match name {
+        "add" => "+"
+        "sub" => "-"
+        "mul" => "*"
+        "div" => "/"
+        "idiv" => "//"
+        _ => { return "" }
+    }
+    let known = match owner {
+        "CFrame" => op == "+" || op == "-" || op == "*"
+        "UDim" | "UDim2" => op == "+" || op == "-"
+        "Vector2" | "Vector3" | "vector" => true
+        "Vector2int16" | "Vector3int16" => op != "//"
+        "Number" => op == "//"
+        _ => false
+    }
+    if known { op } else { "" }
+}
+
+/// The macros of maps, sets, promises and value types.
+pub fn Lower.collection_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, found: Macro, move base: luau.Expr, mut args: Vec<luau.Expr>) -> luau.Expr {
+    let op = math_op(found.owner, found.name)
+    if op != "" {
+        return luau.binary(move base, op, luau.take(mut args[0]))
+    }
+    if found.owner == "Promise" { return .Method { base: Box.new(luau.indexable(move base)), name: "andThen", args: std.mem.take(mut args) } }
+    let used = !is_statement(a, id)
+    let nothing: luau.Expr = if used { .Nil } else { .None }
+    let of = move base
+    match found.name {
+        "isEmpty" => luau.binary(luau.call(luau.name("next"), [move of]), "==", .Nil)
+        "size" => {
+            if l.asks_empty(a, id) is .Some(empty) { return luau.binary(luau.call(luau.name("next"), [move of]), if empty { "==" } else { "~=" }, .Nil) }
+            let size = l.keep(mut out, luau.number(0), "size")
+            out.push(.For { names: [l.temp("")], expr: move of, body: [set(size, "+=", luau.number(1))] })
+            size
+        }
+        "has" => luau.binary(luau.index(move of, luau.take(mut args[0])), "~=", .Nil)
+        "get" => luau.index(move of, luau.take(mut args[0]))
+        "forEach" => {
+            let callback = luau.indexable(luau.take(mut args[0]))
+            let v = l.temp("v")
+            let names: Vec<luau.Expr> = [v.clone()]
+            if found.owner == "ReadonlyMap" { names = [l.temp("k"), v.clone()] }
+            let visit = luau.call(move callback, [move v, names[0].clone(), of.clone()])
+            out.push(.For { names: move names, expr: move of, body: [.Call(move visit)] })
+            nothing
+        }
+        "add" | "set" => {
+            let value: luau.Expr = if found.name == "add" { .True } else { luau.take(mut args[1]) }
+            out.push(set(luau.index(of.clone(), luau.take(mut args[0])), "=", move value))
+            if used { of } else { .None }
+        }
+        "delete" => {
+            let key = luau.take(mut args[0])
+            let result: luau.Expr = .None
+            if used { result = l.keep(mut out, luau.binary(luau.index(of.clone(), key.clone()), "~=", .Nil), "valueExisted") }
+            out.push(set(luau.index(move of, move key), "=", .Nil))
+            result
+        }
+        "clear" => {
+            out.push(.Call(luau.lib_call("table", "clear", [move of])))
+            nothing
+        }
+        _ => {
+            l.report(id, "Bloodmoon does not support the method `${found.name}` yet")
+            .None
+        }
+    }
+}

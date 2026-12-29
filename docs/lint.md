@@ -44,7 +44,7 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 - `own`: [rules of the project's own](#rules-of-your-own).
 - `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
-  the plugin's `recommended`, one over the other (`lint/presets.blood`). `@typescript-eslint/no-deprecated`, which
+  the plugin's `recommended`, one over the other (`packages/lint/src/presets.blood`). `@typescript-eslint/no-deprecated`, which
   [is on here](#typescript-eslintno-deprecated) too, and our own, [about Luau](#rules-of-bloodmoon) and [about Roblox](#rules-about-roblox), come after them.
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
   or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
@@ -85,7 +85,7 @@ ESLint may find what this linter does not look for. So nothing is said of
 - a comment that names no rule, where a "refused" rule of the table below finds something;
 - a comment that names no rule, in a file with code that the compiler lets pass without looking: what stands behind
   a `return`, a `break` or a `continue`, and what uses a `RegExp` that the project declares. ESLint has rules about
-  such code that are not here (`lint/needless.blood`).
+  such code that are not here (`packages/lint/src/needless.blood`).
 
 Only the first and the third hold for `bloodmoon-disable` and its kin: ESLint does not look at these.
 
@@ -103,7 +103,7 @@ A project can forbid what only it forbids, with a piece of code that has holes:
 			"game/is-empty": {
 				"find": "$X.size() === 0",
 				"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
-				"message": "size() counts every entry of $X. Use $X.isEmpty()."
+				"message": "Write $X.isEmpty()."
 			},
 			"game/no-print": { "find": "print($$$)", "message": "Use the logger." }
 		},
@@ -164,7 +164,7 @@ What else a rule can ask for. All of them have to hold:
 	"find": "$X.size() > 0",
 	"types": { "$X": "ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>" },
 	"fix": "!$X.isEmpty()",
-	"message": "size() counts every entry of $X. Use !$X.isEmpty()."
+	"message": "Write !$X.isEmpty()."
 }
 ```
 
@@ -239,9 +239,9 @@ several is not supported. [The design](lint-custom-rules.md) says why it is all 
 ## Rules of eslint-plugin-roblox-ts
 
 From [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) 1.5.0. Same rule,
-same place and same text, but that a text which names `eslint.config` names `bloodmoon.json`. Same fix too,
-but for [those listed below](#where-our-fix-is-not-the-plugins). `node oracle-lint/refresh.mjs` writes what
-the real one says of the files in `golden/lint`, and the tests compare.
+same place and same text, but for the "Other differences" below, and that a text which names `eslint.config` names `bloodmoon.json`. Same fix too,
+but for [those listed below](#where-our-fix-is-not-the-plugins). `node tests/reference/eslint/refresh.mjs` writes what
+the real one says of the files in `tests/fixtures/lint`, and the tests compare.
 
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
@@ -266,7 +266,7 @@ the real one says of the files in `golden/lint`, and the tests compare.
 | `roblox-ts/no-unsupported-syntax` | off, refused | | |
 | `roblox-ts/no-user-defined-lua-tuple` | error | | yes |
 | `roblox-ts/no-value-typeof` | off, refused | | |
-| `roblox-ts/prefer-get-players` | error | with `validateType` | yes |
+| `roblox-ts/prefer-get-players` | error | yes | yes |
 | `roblox-ts/prefer-task-library` | error | | yes |
 | `roblox-ts/size-method` | error | yes | yes |
 
@@ -287,8 +287,19 @@ Options, as in the plugin but for `fixToUnknown`:
 Other differences:
 
 - `(X?.new)()` makes the plugin's `no-post-fix-new` fail. Here nothing is said of it.
-- `no-object-math` goes by the name of a type. The plugin also takes the name of a function or method for
-  one, as in `function UDim() {}` and then `UDim + 1`. Here nothing is said of that.
+- These rules only speak of what Roblox has. The plugin goes by the name alone, and also reports what the program itself calls so:
+  - `prefer-task-library`: a `wait`, `delay` or `spawn` of your own, also one that is a parameter or is imported.
+  - `no-array-pairs`: a `pairs` or `ipairs` of your own.
+  - `prefer-get-players`: a `Players` that is an object, a class or a namespace of your own, or has a type that Roblox's `Players`
+    does not fit, such as `Folder`. An `Instance` may be `Players`, so it is still reported.
+  - `no-object-math`: a type of your own called `Vector3` or the like, and an enum member of that name. The plugin also takes the name of a
+    function or method for a type, as in `function UDim() {}` and then `UDim + 1`.
+  - `no-user-defined-lua-tuple`: a `LuaTuple` or a `$tuple` of your own, and where you declare them. One that is Roblox's under your name is
+    still reported, such as `type LuaTuple<T extends Array<any>> = globalThis.LuaTuple<T>`: the compiler goes by the type.
+- `no-user-defined-lua-tuple` says nothing where the place asks for a `LuaTuple`, since there is nothing else to write: of
+  `store.UpdateAsync(key, (old) => $tuple(next))`, also with `LuaTuple<[Save]>` as the return type of that function, and of a `$tuple` that is given
+  to a parameter of that type. The place is a call, a property or a variable whose type wants one back. `function pair() { return $tuple(1, 2); }` is
+  reported, and so is a function that is given to `run<T>(get: () => T)`, which takes whatever it returns.
 
 ## Rules of Bloodmoon
 
@@ -320,8 +331,8 @@ JavaScript, and it is only reported where it goes wrong each time that it runs.
 | `import { count } from "./state"; export { count }`, or `export default count`, where `count` is a `let` | `count` is not exported | `export { count } from "./state"` |
 | `export import count = Inner.count`, where `count` is a `let` of the namespace `Inner` | `count` is not exported | `Inner.count` where it is needed |
 | `export type * from "./b"` in `a.ts`, where `b.ts` has `export * from "./a"`. Also over more files | neither file exports the values it declares itself | The names: `export type { T } from "./b"`, or `export { own } from "./a"` |
-| A function that one `case` declares and another uses, also a class or an `enum` where the first case runs on into the other | an error: each case has only its own | The declaration above the `switch` |
 | `names[16]`, where `names` is `{ "16": "a" }`, or `names["16"]` where it is `{ 16: "a" }`. Also in a class, and `{ "16": "a" }` where a `Record<number, string>` is asked for | nil: 16 and `"16"` are two keys | The key as it is written, which `--fix` puts into the read |
+| `list[0]`, where `list` is an `ArrayLike`, and `list[i]` in a loop `for (let i = 0; ...)`. Nothing is said of `list[1]` or `list[i + 1]`, where you may count from 1 already | nil at 0: `list[1]` is the first element | A `ReadonlyArray` |
 | `thing.run = function () { return this.value; }` | an error: such a function gets no `this` | `return thing.value`, or a method where the object is made |
 | `import Id = Types.Id`, where `Types` holds only types or is a `const enum` | the whole file fails to load | `type Id = Types.Id`, which `--fix` writes where the type takes no other types |
 | `const Id = 1; import Id = Types.Id`, where the second is only a type | `Id` is nil below the alias | Another name for the alias |
@@ -354,7 +365,8 @@ for (const enemy of enemies) think(enemy, count);
 
 Luau does not keep how many entries a table with keys has. So `size()` of a `Map` or a `Set` goes over all of them, and in a
 loop it does so in each turn. In a loop over 40 enemies that moved each of them, too, asking once before the loop saved 15 % of the
-time of the whole loop. The more entries there are, the more it saves. Arrays and strings know their size, and nothing is said of them.
+time of the whole loop. The more entries there are, the more it saves. Arrays and strings know their size, and nothing is said of them. Nor of
+`players.size() > 0`, `=== 0` and `!players.size()`: they only look whether anything is there, and count nothing.
 
 The rule is quiet where the size may be another in the next turn: the loop changes the `Map`, assigns another to its name, hands it to a function, calls a
 function of the same file that changes it, or waits. It is also quiet in the condition of a `while`, and where the loop ends right after.
@@ -391,11 +403,15 @@ says what to write.
 |---|---|---|---|
 | `bloodmoon/no-find-abstract-class` | warn | yes | |
 | `bloodmoon/no-key-press-while-typing` | warn | yes | |
+| `bloodmoon/no-method-cast` | warn | yes | |
 | `bloodmoon/no-missed-players` | off | yes | |
+| `bloodmoon/no-missing-wait` | warn | yes | |
 | `bloodmoon/no-random-past-end` | warn | yes | |
+| `bloodmoon/no-server-only` | warn | yes | |
 | `bloodmoon/no-stale-character` | warn | yes | |
 | `bloodmoon/no-tree-walk-each-frame` | warn | yes | |
 | `bloodmoon/no-uncleared-player-map` | warn | yes | |
+| `bloodmoon/no-unknown-child` | warn | yes | |
 
 ### `bloodmoon/no-find-abstract-class`
 
@@ -447,6 +463,32 @@ Nothing is said of:
 
 A variable of the file that says whether somebody types is not understood, unless it is set by one of the events above.
 
+### `bloodmoon/no-method-cast`
+
+```ts
+interface Shop {
+	buy(count: number): number;
+}
+const shop = { buy: (count: number) => count } as unknown as Shop; // reported: count is the object
+```
+
+In Luau a method gets its object as a first argument, and a function in a property does not. The type decides which of the two a call writes: `shop:buy(1)`
+or `shop.buy(1)`. After a cast, the type can say one thing and the function be the other. Then all arguments move by one, and neither TypeScript nor the
+build tells you. Declare the member in the type of the cast as it is in the source:
+
+- a function in a property, as a property: `buy: (count: number) => number`;
+- a method, as a method: `buy(count: number): number`. A `function` that is written in the object, `{ buy: function (count) { ... } }`, is one, too,
+  unless it declares `this: void`.
+  The methods of Roblox's own objects are all of this kind: `Workspace as unknown as { BulkMoveTo?: (parts: Array<BasePart>) => void }` makes a call
+  that Roblox refuses.
+
+The rule looks at the members of an object that is cast, and at a function that is cast by its name. A function that is written directly under the cast is
+fine, as in `((count: number) => count) as Shop["buy"]`: the compiler writes it by that type. The rule does not look deeper, into an object in that object,
+an array, a map, a record or what a function returns. Of a value that was `any` or `unknown` before the cast, it says nothing.
+
+It is also quiet where the function works all the same, because its code uses neither a parameter nor `this`. And it is quiet about a function that has the
+object as a parameter of its own, as in `{ buy: (shop: Shop, count: number) => count } as unknown as Shop`. In Luau that works, though not in JavaScript.
+
 ### `bloodmoon/no-missed-players`
 
 ```ts
@@ -470,6 +512,54 @@ handler gives the player to. A handler that makes no use of the player is left a
 
 An editor shows fewer of these than `bloodmoon lint`: when the handler gives the player to a function that other files can call too, it cannot know
 whether one does.
+
+### `bloodmoon/no-missing-wait`
+
+```ts
+// The types of the game: what is in the map when it starts.
+declare const CHILDREN: unique symbol;
+interface GameMap extends Folder {
+	/** @streams */
+	readonly Shop: Model;
+	readonly [CHILDREN]: { Shop: Model };
+}
+
+// In StarterPlayerScripts
+const shop = Workspace.Map.Shop;                 // reported
+const shop = Workspace.Map.WaitForChild("Shop"); // waits until it is there
+```
+
+With [streaming](https://create.roblox.com/docs/workspace/streaming), Roblox sends the parts and models of a map to a player bit by bit. Reading one with a
+dot before it is there is an error. The server has all of them from the start.
+
+[`bloodmoon tree`](rojo.md#types-of-the-instances-in-the-game) writes these types, and marks with `@streams` what may come later. Without them the rule has
+nothing to say. If you write them yourself: children stand under `[CHILDREN]`, a global `unique symbol`. A model that comes with all that is in it has
+`@streams whole`, with no mark inside it, and a mark on an index such as `` [name: `Tile${number}`] `` counts for each name that fits.
+
+It reports a child that is read from `Workspace` when all of this is known:
+
+- only players run the file, going by your Rojo project, as for [`bloodmoon/no-server-only`](#bloodmoonno-server-only);
+- the file runs when the player starts: it is a `.client.ts`, or one of these imports it, directly or not. A file that only `require` loads may run much
+  later. With `addPaths()` of Flamework, each file counts;
+- the code runs as soon as the file does: at the top of it, in a function that is called there, or in `onInit` or `onStart` of a Flamework class.
+
+Nothing is said when the code may already have waited, in this file or in those that load together with it:
+
+- the name of the child stands in a call, a comparison, a list or a constant, as in `WaitForChild("Shop")` or `if (map.FindFirstChild("Shop"))`. A
+  template such as `` FindFirstChild(`Tile${n}`) `` counts for each name that fits;
+- something waits before it, such as `task.wait(5)`, an event or an `await`. A module that is imported before the read may do this at its top;
+- the files use `Workspace.PersistentLoaded` or `RequestStreamAroundAsync()`;
+- this file, one that imports it, the one with `addPaths()`, or a module that one of these imports before the read uses `game.Loaded` or `game.IsLoaded()`.
+  Elsewhere they don't count: parts of the map may still be missing after them.
+
+It is also quiet in a `try` or a `pcall`, also when only the call of the function stands in one, in a handler of an event, which may run long after, and in code that both sides run.
+
+The types tell what is there when the game starts. What a script adds or destroys later is not in them.
+
+In an editor the rule is silent, because a file that it has not read may wait. `bloodmoon lint` reads them all.
+
+There is no fix, since waiting stops the code behind it as well. A wait for something far away may never end, and with a time limit, as in
+`WaitForChild("Shop", 5)`, you get `undefined` when the time is over.
 
 ### `bloodmoon/no-random-past-end`
 
@@ -497,6 +587,31 @@ Nothing is said of:
 
 There is no fix. `math.random(0, -1)` is an error, so with an empty array the right line fails where the wrong one gave `undefined`.
 Check for an empty array first if there can be one.
+
+### `bloodmoon/no-server-only`
+
+```ts
+// In StarterPlayerScripts
+import { ServerStorage } from "@rbxts/services"; // reported
+
+const maps = ServerStorage.WaitForChild("Maps"); // waits forever
+```
+
+What is in `ServerStorage` and `ServerScriptService` never gets to a player: Roblox does not
+[replicate](https://create.roblox.com/docs/reference/engine/classes/ServerStorage) it. A script of the player can ask for the service, but finds nothing in it.
+What both sides need belongs in `ReplicatedStorage`.
+
+The rule looks at files that only players run, going by your Rojo project:
+
+- those in `StarterPlayerScripts`, `StarterGui` and `ReplicatedFirst`;
+- in `StarterPack` and `StarterCharacterScripts`, each `.client.ts`. The server runs scripts there, too, and they may load the modules beside them;
+- any other module that these files import and no other file does. This is only known when you run `bloodmoon lint`: an editor does not see
+  every file that imports the one you have open.
+
+A `.server.ts` runs on the server wherever it is, so nothing is said of it or of what it imports. An import that only takes types does not count.
+
+It reports each `game.GetService("ServerStorage")`, `game.ServerStorage` and import from `@rbxts/services` once, and not each use. It is quiet where the
+code asks for the side first: inside `if (RunService.IsServer())`, after `if (!RunService.IsServer()) return;` or after an `assert` of it.
 
 ### `bloodmoon/no-stale-character`
 
@@ -599,6 +714,50 @@ An editor shows fewer of these than `bloodmoon lint`. It reads a file and what t
 map. There, the rule only speaks of a constant that the file does not export and of a `private` field.
 
 There is no fix, since only you know what else has to happen when a player leaves.
+
+### `bloodmoon/no-unknown-child`
+
+```ts
+// The types of the game: what is in the map when it starts.
+declare const CHILDREN: unique symbol;
+interface GameMap extends Folder {
+	readonly [CHILDREN]: { Shop: Model; "Big Door": Part };
+}
+
+map.WaitForChild("Shpo");      // reported: did you mean "Shop"?
+map.FindFirstChild("BigDoor"); // reported: did you mean "Big Door"?
+map.WaitForChild("Round");     // fine, code may make it
+```
+
+A wrong name is no error in TypeScript, since code can make a child of any name. `WaitForChild()` then waits forever, with no more than a
+warning in the output, and `FindFirstChild()` gives `undefined`.
+
+[`bloodmoon tree`](rojo.md#types-of-the-instances-in-the-game) writes these types. Without them the rule has nothing to say. If you write them yourself:
+children stand under `[CHILDREN]`, a global `unique symbol`. The rule reports a name that is not there, when one that is there differs only by:
+
+- capitals, spaces, `_` or `-`, in names of three letters or more. A `-` right before a digit is a sign, so `X-10` and `X10` are two names;
+- one slip in one of its words: two letters swapped or one doubled, in words of four letters or more, or a letter that is missing, too many or wrong inside
+  a longer word.
+
+Names such as `Door1` and `Door2`, `SpawnA` and `SpawnB`, `Door` and `Doors`, or `LittleCat` and `LittleHat` are often both meant, so they never count as close.
+
+Nothing is said of:
+
+- a name that the program also has anywhere else, as in `part.Name = "Shpo"`, or that a template such as `` `Shp${kind}` `` can give, when at least three
+  letters of it are fixed;
+- a name that the program looks for and then copies or moves, as in `templates.WaitForChild("Shpo").Clone()`;
+- the name of one of your TypeScript files, or of a folder that holds them in the game, since scripts have no line in the types. So is a child that you take
+  as one, as in `require(map.WaitForChild("shop"))` or `… as ModuleScript`. The name of a script in Luau is not known;
+- the name of a child somewhere else in the types, which code may move or copy;
+- a name that is not written there as a plain string;
+- `FindFirstChild(name, true)`, which also finds what is further down.
+
+The types tell what is there when the game starts. What a script adds, renames or destroys later is not in them, nor is what only your place file has,
+unless you give it to `bloodmoon tree` with `--place`.
+
+In an editor the rule is silent, because a file that it has not read may make that name. `bloodmoon lint` reads them all.
+
+There is no fix, since a name that is close may still be another one.
 
 ## General rules
 
@@ -862,7 +1021,7 @@ Like the real one it says nothing of `while (useA())` and of a hook behind `if (
 ## Rules that the compiler stands in for
 
 An ESLint configuration may switch on rules that have nothing to find here, as the compiler refuses all they are about.
-Their names are taken without a word (`lint/needless.blood`): `no-debugger`, `eqeqeq`, `no-with`, `no-labels`,
+Their names are taken without a word (`packages/lint/src/needless.blood`): `no-debugger`, `eqeqeq`, `no-with`, `no-labels`,
 `no-unused-labels`, `valid-typeof`, `@typescript-eslint/no-for-in-array`, `no-delete-var`, `no-octal`,
 `no-nonoctal-decimal-escape`, those on regular expressions, and `no-implied-eval` with its twin
 `@typescript-eslint/no-implied-eval`. The last two are about text that is run as code: `setTimeout("...")` and
@@ -975,7 +1134,7 @@ same, also in its spaces.
 - `no-object-math`: `2 * (a + b)` becomes `(a + b).mul(2)`, not `a + b.mul(2))`. `(2) * a` becomes `a.mul(2)`,
   `a * (2 + n)` becomes `a.mul(2 + n)`, `-(a + b)` becomes `(a + b).mul(-1)`, `await p + a` becomes
   `(await p).add(a)`, `a + (f(), b)` becomes `a.add((f(), b))`, and `(a) /* + */ + (b)` becomes `(a).add(b)`.
-  None for a type of the program's own called `Vector3` or the like, also when `declare global` declares it.
+  None where the other operand is of a type of the program's own that is called `Vector3` or the like.
 - `no-post-fix-new`: `(X.new)()` becomes `new X()`, not `new X)()`. `f().X.new()` becomes `new (f().X)()`, not
   `new f().X()`. None for `X?.new()`, `X.new?.()`, `a?.X.new()` and `super.new()`, and none where `X` has some
   `new` after all, such as `{ new: any }`.
@@ -986,14 +1145,14 @@ same, also in its spaces.
   the type tells what other code returns: in `() => LuaTuple<[T]>`, `type A = LuaTuple<[T]>`,
   `IterableFunction<LuaTuple<[T]>>` and `f<LuaTuple<[T]>>()`, on an overload, in a class that implements an
   interface, and on a function that is an argument or in an object. `$tuple` has a fix only when the function
-  around it has one. None for a `LuaTuple` or `$tuple` of the program's own. None for `LuaTuple<[boolean, any]>`, nor
+  around it has one. None for a `LuaTuple` or a `$tuple` of your own that is still reported, none for `LuaTuple<[boolean, any]>`, nor
   for `LuaTuple<[boolean, T]>` where `T` is a type parameter, which may be given an `any`: roblox-ts refuses
   `const [a, b] = get()` where `get` returns a list with an `any`, and takes a tuple with one. None for
   `LuaTuple<A | B>`, also behind a name for the type: with `[true, ...Array<defined>] | [false, ...Array<undefined>]`,
   `x[1] as defined` after `if (x[0] === false)` is right for the tuple and an error for the list.
 - `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
-- `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or one that
-  `declare global` gives other parameters, or where the file has another `task`.
+- `prefer-task-library`: none where `declare global` gives `wait`, `delay` or `spawn` other parameters, or where the file has
+  another `task`.
 - `size-method`: `(a ?? b).length` becomes `(a ?? b).size()`, not `a ?? b.size()`, and `a?.length` becomes
   `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
 - `@typescript-eslint/array-type`: `keyof(A | B)[]` becomes `keyof Array<A | B>`, not `keyofArray<A | B>`, and
@@ -1075,37 +1234,37 @@ same, also in its spaces.
 
 ## Adding a rule
 
-For one of our own, which no plugin has, the group is `lint/speed.blood` or, about Roblox, `lint/engine.blood`. The examples are in
-`lint/speed_tests.blood` and `lint/engine_tests.blood`. A new place where the Luau does something else than the TypeScript says is a
-case of `bloodmoon/no-miscompiled`: a function in a `lint/miscompiled_*.blood` that `lint/no_miscompiled.blood` calls, with its
-examples in `lint/no_miscompiled_tests.blood` and the proof in a `golden/miscompiled_*.ts`, which `node golden/run.mjs miscompiled` runs
+For one of our own, which no plugin has, the group is `packages/lint/src/speed.blood` or, about Roblox, `packages/lint/src/engine.blood`. The examples are in
+`packages/lint/src/speed_tests.blood` and `packages/lint/src/engine_tests.blood`. A new place where the Luau does something else than the TypeScript says is a
+case of `bloodmoon/no-miscompiled`: a function in a `lint/miscompiled_*.blood` that `packages/lint/src/no_miscompiled.blood` calls, with its
+examples in `packages/lint/src/no_miscompiled_tests.blood` and the proof in a `tests/fixtures/miscompiled_*.ts`, which `node tests/scripts/run.mjs miscompiled` runs
 beside JavaScript. For the others, see the steps below.
 
-Every rule in the tables above also needs its words and an example in `site/src/lib/rule-examples.mjs`: without them the website does not
-build. `node site/check-rules.mjs PROGRAM` lints the examples, and `node manual/copy.mjs` brings them into `bloodmoon docs`.
+Every rule in the tables above also needs its words and an example in `apps/site/src/lib/rule-examples.mjs`: without them the website does not
+build. `node apps/site/check-rules.mjs PROGRAM` lints the examples, and `node packages/docs/copy.mjs` brings them into `bloodmoon docs`.
 
-1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
-   `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
+1. Write `tests/fixtures/lint/NAME.ts` with what the rule should and should not say, and run
+   `node tests/reference/eslint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
    options: `// rules: prefer-const, roblox-ts/prefer-get-players [{ "validateType": true }]`.
    Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
-   line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
+   line, what ours writes in `packages/lint/src/repairs_tests.blood`, and a line in the section above.
    `// unused comments: warn` there has comments that silence nothing reported too.
-2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
-   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/names.blood`, `lint/style.blood`,
-   `lint/conditions.blood`, `lint/statements.blood`, `lint/promises.blood`, `lint/values.blood`, `lint/written.blood`,
-   `lint/own_names.blood`.
-   `lint/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
-   presets. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask of types,
-   `lint/asked.blood` what the place of an expression asks for, `lint/what_waits.blood` what is a promise,
-   `lint/same_code.blood` whether two expressions are the same, and `Look.learn_names` who declares, reads and
-   writes each name of the file: `lint/names_of_a_file.blood` answers every question about names. `lint/flow.blood` says which
+2. Give it a file of its own in `packages/lint/src/`, with a function that looks at one node, and its lines in the file
+   of its group: `packages/lint/src/roblox_rules.blood`, `packages/lint/src/written_types.blood`, `packages/lint/src/names.blood`, `packages/lint/src/style.blood`,
+   `packages/lint/src/conditions.blood`, `packages/lint/src/statements.blood`, `packages/lint/src/promises.blood`, `packages/lint/src/values.blood`, `packages/lint/src/written.blood`,
+   `packages/lint/src/own_names.blood`.
+   `packages/lint/src/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
+   presets. `packages/lint/src/found.blood` has what it reports with, `packages/lint/src/types.blood` what it can ask of types,
+   `packages/lint/src/asked.blood` what the place of an expression asks for, `packages/lint/src/what_waits.blood` what is a promise,
+   `packages/lint/src/same_code.blood` whether two expressions are the same, and `Look.learn_names` who declares, reads and
+   writes each name of the file: `packages/lint/src/names_of_a_file.blood` answers every question about names. `packages/lint/src/flow.blood` says which
    code can run after which. ESLint's tree
    has no parentheses: `bare` and `around` step over them.
-3. `blood test lint/golden_tests.blood`, then the table above.
-4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
-   `golden/public.json`: rule, place and text of every problem.
-5. For a rule with a fix, `node oracle-lint/fixes.mjs` builds the public projects, repairs them with `--fix` and builds them
+3. `blood test packages/lint/src/golden_tests.blood`, then the table above.
+4. `node tests/reference/eslint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
+   `tests/fixtures/public.json`: rule, place and text of every problem.
+5. For a rule with a fix, `node tests/reference/eslint/fixes.mjs` builds the public projects, repairs them with `--fix` and builds them
    again. A new error is a mistake of ours, and so are fixes that `--fix` took back because they would have brought one, and
    a second `--fix` that still changes something. It tells two things apart: a project that builds before shows also what
    became of its Luau, and one that has errors before shows only whether the types say more than they did. What changed is
-   in `oracle/fixed`, rule by rule.
+   in `tests/reference/roblox-ts/fixed`, rule by rule.
