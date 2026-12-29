@@ -325,6 +325,82 @@ tests["a service that is still starting is stopped, and nothing starts after it"
 	same(#game.said, 0)
 end
 
+tests["a thread that was stopped in need is not woken when the service starts"] = function()
+	local game = help.new()
+	local map = service(game, "Map", nil, function()
+		game.task.wait(2)
+		return {}
+	end)
+	local waiting
+	game.test(function()
+		waiting = coroutine.running()
+		local failure = game.it.need(map)
+		game.note(`need gave {failure}`)
+		local _, value = game.effect.suspend()
+		game.note(`woken with {value}`)
+	end)
+	game.effect.wake(waiting, nil, "stopped")
+	log(game, "+Map, need gave stopped")
+	game.pass(3)
+	log(game, "")
+	game.effect.wake(waiting, "mine")
+	log(game, "woken with mine")
+end
+
+tests["a thread that ends a session comes back once, also when its wait is ended before"] = function()
+	local game = help.new()
+	local saves = service(game, "Saves", nil, function()
+		game.it.cleanup(function()
+			game.task.wait(2)
+			game.note("saved")
+			return nil
+		end, true)
+	end)
+	local session = game.test(function()
+		game.it.need(saves)
+	end)
+	local ending
+	game.env.task.spawn(function()
+		ending = coroutine.running()
+		game.it.endSession(session)
+		game.note("over")
+		local _, value = game.effect.suspend()
+		game.note(`woken with {value}`)
+	end)
+	game.effect.wake(ending, nil, "stopped")
+	log(game, "+Saves")
+	game.pass(3)
+	log(game, "saved, -Saves, over")
+	game.effect.wake(ending, "mine")
+	log(game, "woken with mine")
+end
+
+tests["a thread that waited for a service that failed is not woken again when it ends"] = function()
+	local game = help.new()
+	local map = service(game, "Map", nil, function()
+		game.task.wait(3)
+		error("no map", 0)
+	end)
+	-- Begins before the map, so ends after it: its handler still waits when the map ends.
+	local shop = service(game, "Shop", nil, function()
+		game.it.every(1, function()
+			local ok = pcall(game.it.need, map)
+			game.note(`need worked: {ok}`)
+			local _, value = game.effect.suspend()
+			game.note(`woken with {value}`)
+			return nil
+		end, true)
+		return {}
+	end)
+	game.it.start({ shop, map })
+	game.pass(4)
+	log(game, "+Shop, +Map, -Map, need worked: false")
+	reported(game, "Map: no map")
+	game.close()
+	game.pass(10)
+	log(game, "-Shop, closed")
+end
+
 tests["a test starts one service and what it needs, and ends all of it"] = function()
 	local game = help.new()
 	local saves = service(game, "Saves", nil, function()

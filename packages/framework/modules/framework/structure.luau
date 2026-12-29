@@ -434,9 +434,12 @@ local function need(service: any): (any, any)
 	end
 	launch(session)
 	while entry.state == "waits" or entry.state == "starting" do
-		table.insert(entry.waiters, coroutine.running())
+		local thread = coroutine.running()
+		table.insert(entry.waiters, thread)
 		local failure = effect.suspend()
 		if failure ~= nil then
+			-- Else a later `wake` from this list would end another wait of this thread.
+			table.remove(entry.waiters, table.find(entry.waiters, thread))
 			return failure
 		end
 	end
@@ -506,10 +509,13 @@ local function endMore(session: any)
 		for i = #session.begun, 1, -1 do
 			local entry = session.begun[i]
 			if entry.state ~= "ended" and canEnd(entry) then
-				entry.state = "ended"
-				for _, thread in entry.waiters do
-					effect.wake(thread)
+				-- Those who waited for one that failed were woken when it did.
+				if entry.state ~= "failed" then
+					for _, thread in entry.waiters do
+						effect.wake(thread)
+					end
 				end
+				entry.state = "ended"
 				local ending = core.endNode(entry.scope)
 				if core.done(ending) then
 					entry.isThrough = true
@@ -565,8 +571,12 @@ local function endSession(session: any)
 			endMore(session)
 		end)
 	end
+	if session.isOver then
+		return
+	end
+	-- Listed once: only the end wakes it, however often its wait is ended before that.
+	table.insert(session.enders, coroutine.running())
 	while not session.isOver do
-		table.insert(session.enders, coroutine.running())
 		effect.suspend()
 	end
 end

@@ -66,23 +66,6 @@ function help.new(options: { [string]: any }?): any
 		table.insert(reports, { text = tostring(err), scope = scope, trace = trace })
 	end
 	local effect = load("effect", read("../modules/framework/effect.luau"), env, { ["Parent.Parent.state"] = core }, true)
-	if not effect.suspend then
-		-- Until `effect.luau` has its own: a wait that a stop ends.
-		local asleep: { [thread]: boolean } = setmetatable({}, { __mode = "k" }) :: any
-		local stopped = {}
-		function effect.suspend(): (any, any)
-			local thread = coroutine.running()
-			asleep[thread] = true
-			return coroutine.yield()
-		end
-		function effect.wake(thread: thread, value: any)
-			if asleep[thread] and coroutine.status(thread) == "suspended" then
-				asleep[thread] = nil
-				env.task.spawn(thread, nil, value)
-			end
-		end
-		effect.stopped = stopped
-	end
 	local it: any = load("structure", read("../modules/framework/structure.luau"), env, { ["Parent.Parent.state"] = core, ["Parent.effect"] = effect }, true)
 	local game: any = { world = world, env = env, core = core, effect = effect, it = it, said = said, thrown = thrown, reports = reports, log = {}, task = env.task }
 	function game.note(text: any)
