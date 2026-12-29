@@ -46,7 +46,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	const parts = files.flatMap(f => {
 		const text = fs.readFileSync(f, "utf8");
 		const name = path.relative(process.cwd(), f);
-		if (!/^-- (CASE|REFUSED) \d+\n/.test(text)) return [{ name, text }];
+		if (!/^-- (CASE|REFUSED) \d+\n/.test(text)) {
+			// `kit/ways.luau` holds the scripts of a whole project, one behind the other.
+			const [first, ...later] = text.split(/\n(?=-- Compiled with )/);
+			// What stands above the line of the first script, such as `--!native`, belongs to it.
+			const scripts = first.startsWith("-- Compiled with ") || later.length === 0 ? [first, ...later] : [`${first}\n${later[0]}`, ...later.slice(1)];
+			return scripts.map((script, i) => ({ name: scripts.length > 1 ? `${name}, script ${i + 1}` : name, text: script }));
+		}
 		const [, ...cases] = text.split(/^-- (CASE|REFUSED) (\d+)\n/m);
 		return cases.flatMap((kind, i) => (i % 3 === 0 && kind === "CASE" ? [{ name: `${name}, case ${cases[i + 1]}`, text: cases[i + 2] }] : []));
 	});
