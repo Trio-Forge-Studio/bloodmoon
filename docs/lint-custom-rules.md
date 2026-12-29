@@ -169,7 +169,7 @@ exceptions, or counting. Another reader may get another number, by a few.
 
 ### What it costs us
 
-- `lint/pattern.blood`: read a pattern, compare it with a node. The comparison needs a line for each kind
+- `packages/lint/src/pattern.blood`: read a pattern, compare it with a node. The comparison needs a line for each kind
   of node, because `add_children` puts arguments, type arguments and callee in one list, and `$$$` has
   to know which list it stands in. There are 122 kinds. We can begin with twenty, and refuse
   patterns with others by name.
@@ -338,7 +338,7 @@ can only ask of types what we offer. That should be little at first: `is(name)`,
 
 Much more than option 1: the C++ file and its builds, about 40 kinds of nodes with names and fields that
 we may never rename, their declarations, limits, and errors that point to TypeScript lines. The last one
-`bloodmoon test` needs as well. The names of the nodes are the real price. The tree in `syntax/` changes
+`bloodmoon test` needs as well. The names of the nodes are the real price. The tree in `packages/syntax/src/` changes
 when TypeScript or our needs change, and the tree of the rules may not.
 
 ### Safety
@@ -452,7 +452,7 @@ a file that disables one of our custom rules gets an error from ESLint. `bloodmo
 
 ### The first step
 
-`lint/pattern.blood`, with `lint/pattern_tests.blood`:
+`packages/lint/src/pattern.blood`, with `lint/pattern_tests.blood`:
 
 - `find` for expressions and statements made of names, members, calls, `new`, strings and numbers.
   Holes, and `$$$` as the last argument.
@@ -463,8 +463,8 @@ a file that disables one of our custom rules gets an error from ESLint. `bloodmo
 It is done when `game/no-player-key` works on the benchmark game, with a wrong type name reported at its
 place in `bloodmoon.json`.
 
-**Built**, in other files, as `lint/pattern.blood` has the regular expressions of options: `lint/shape.blood` reads a
-pattern and compares it, `lint/own_rules.blood` has the rest, and `settings/places.blood` finds places in
+**Built**, in other files, as `packages/lint/src/pattern.blood` has the regular expressions of options: `packages/lint/src/shape.blood` reads a
+pattern and compares it, `packages/lint/src/own_rules.blood` has the rest, and `packages/compiler/src/settings/places.blood` finds places in
 `bloodmoon.json`. What was open above and is settled now:
 
 - Own rules are not in the enum of rules, and `Active` is as it was. They have a list of their own in `Config`, sorted
@@ -475,23 +475,23 @@ pattern and compares it, `lint/own_rules.blood` has the rest, and `settings/plac
 - `find` cannot be a hole alone, which would be every expression. `$X;` is a statement, and can.
 - The hidden file is in the program behind all others, and is checked last. Without `types` there is none.
 
-**The second step** is in `lint/shape_parts.blood`, which says what each kind of node is made of, `lint/own_fixes.blood`
-and `lint/own_examples.blood`. What was settled there:
+**The second step** is in `packages/lint/src/shape_parts.blood`, which says what each kind of node is made of, `packages/lint/src/own_fixes.blood`
+and `packages/lint/src/own_examples.blood`. What was settled there:
 
-- 44 kinds of nodes can stand in a pattern. One more needs a number and a line in `lint/shape_parts.blood`.
+- 44 kinds of nodes can stand in a pattern. One more needs a number and a line in `packages/lint/src/shape_parts.blood`.
 - Where the code has more than the pattern says, such as `export`, a type or another member of a class, the pattern fits,
   but there is no fix, as it would drop that.
 - A fix is read as code when the settings are, so that a mistake in it is told before anything is looked at, and so
   that it is known where a hole needs parentheses.
 - `$$$` stands once in each list, not only at its end, so comparing never goes back there.
 - Where the order does not matter, as with the members of a class, a hole could take what another item needs. Each takes
-  the first that leaves one for all others (`lint/shape_some.blood`). Only items that share a hole are tried in turn.
+  the first that leaves one for all others (`packages/lint/src/shape_some.blood`). Only items that share a hole are tried in turn.
 - Examples are files of the program that are nowhere on the disk, as the types are, read and checked all at once.
 
 ### Elsewhere
 
 Three rules that Roblox projects want could not be written, as what makes the code right stands somewhere else in the file.
-`elsewhere` and `not elsewhere`, in `lint/own_elsewhere.blood`, are for these. What was settled:
+`elsewhere` and `not elsewhere`, in `packages/lint/src/own_elsewhere.blood`, are for these. What was settled:
 
 - The same hole is the same text, as in `inside` and `has`. "The same variable" would say nothing of `this.map`, which most
   of the maps in question are.
@@ -574,7 +574,7 @@ runs each: without types 7.1 (6.9 to 10.4), with types 16.1 (12.8 to 16.8). Node
 **Sizes.** The stripped prototype with the engine, less the one with patterns only, all with
 `-Wl,--gc-sections`: Luau's machine and compiler 848,848 bytes, QuickJS-ng 1,040,992 bytes.
 
-**Counts.** The projects are those of `golden/public.json` that were on disk: 80 of 86. The three
+**Counts.** The projects are those of `tests/fixtures/public.json` that were on disk: 80 of 86. The three
 examples were counted from the syntax alone, without types. "A class with `destroy`" also counts
 `Destroy`, `cleanup`, `dispose` and `stop`. ESLint's settings were looked for in `.eslintrc*` and
 `eslint.config.*`, up to four folders deep: 67 files in 62 projects.
@@ -589,4 +589,4 @@ examples were counted from the syntax alone, without types. "A class with `destr
 [8]: https://oxc.rs/blog/2026-03-11-oxlint-js-plugins-alpha
 [9]: https://oxc.rs/docs/guide/usage/linter/js-plugins
 [10]: https://marvinh.dev/blog/speeding-up-javascript-ecosystem-part-11/
-[11]: ../testing/notes/machines.md
+[11]: ./testing/machines.md
