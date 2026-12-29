@@ -293,17 +293,6 @@ tests["nobody touches the mouse until the test says so"] = function()
 	raises(function()
 		input:GetDeviceRotation()
 	end, "UserInputService:GetDeviceRotation does not exist in bloodmoon test")
-	local box = w.env.Instance.new("TextBox")
-	box:ReleaseFocus()
-	help.same(box:IsFocused(), false)
-	help.raises(function() box:CaptureFocus() end, "TextBox:CaptureFocus does not exist in bloodmoon test")
-	local moved = 0
-	box:GetPropertyChangedSignal("CursorPosition"):Connect(function() moved += 1 end)
-	box.CursorPosition = 3
-	box.SelectionStart = 1
-	same(box.CursorPosition, -1)
-	same(box.SelectionStart, -1)
-	same(moved, 0)
 end
 
 tests["a property goes back to its default"] = function()
@@ -330,8 +319,8 @@ tests["a property goes back to its default"] = function()
 	value.Value = label
 	value:ResetPropertyToDefault("Value")
 	same(value.Value, nil)
-	raises(function() label:ResetPropertyToDefault("Nothing") end, "Nothing is not a valid property name.")
-	raises(function() label:ResetPropertyToDefault("ClassName") end, "Property is read only")
+	raises(function() label:ResetPropertyToDefault("Nothing") end, "Invalid argument to ResetPropertyToDefault(): Class TextLabel has no property named `Nothing`")
+	raises(function() label:ResetPropertyToDefault("ClassName") end, "TextLabel.ClassName is read-only")
 	raises(function() label:ResetPropertyToDefault() end, "Argument 1 missing or nil")
 	-- `Image` only writes `ImageContent`.
 	local image = w.env.Instance.new("ImageLabel")

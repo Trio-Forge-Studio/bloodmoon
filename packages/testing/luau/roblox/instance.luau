@@ -443,6 +443,9 @@ return function(parts: any)
 		return nil
 	end
 
+	-- Who hears that something left the game, also because it is destroyed. Once for a whole tree.
+	local gone: { () -> () } = {}
+
 	-- `is_last`: it is destroyed, and locked already.
 	local function set_parent(object: any, parent: any, is_last: boolean?)
 		local state = state_of(object)
@@ -510,6 +513,9 @@ return function(parts: any)
 		local is_in = parent ~= nil and in_game(parent)
 		if was_in and not is_in then
 			tell_tags(moved, false)
+			for _, hear in gone do
+				hear()
+			end
 		end
 		-- A handler may have moved it again: then the rest was told already.
 		if parent and state.parent == parent then
@@ -850,9 +856,14 @@ return function(parts: any)
 		local found = find_property(state.class, name)
 		if not found then
 			if classes.class(state.class) then
-				error(`{name} is not a valid property name.`, 0)
+				error(
+					`Invalid argument to ResetPropertyToDefault(): Class {state.class} has no property named \`{name}\``,
+					0
+				)
 			end
 			missing.raise(`The property {state.class}.{name}`, nil, 2)
+		elseif found.access == "r" then
+			error(`Invalid argument to ResetPropertyToDefault(): {state.class}.{name} is read-only`, 0)
 		end
 		local value = nil
 		if found.access == "rw" and not property.may_be_nil(found.kind) then
@@ -1293,6 +1304,10 @@ return function(parts: any)
 	instances.changed = changed
 	instances.in_game = in_game
 	instances.destroy = destroy
+
+	function instances.when_gone(hear: () -> ())
+		table.insert(gone, hear)
+	end
 
 	-- What one part keeps with an instance; a clone has it too when `key` is "source".
 	function instances.kept(object: any): any

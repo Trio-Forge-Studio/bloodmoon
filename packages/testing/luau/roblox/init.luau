@@ -22,6 +22,9 @@ local make_character = require("@self/character")
 local make_visits = require("@self/visits")
 local make_reflection = require("@self/reflection")
 local make_input = require("@self/input")
+local make_focus = require("@self/focus")
+local make_contenttext = require("@self/contenttext")
+local make_guiservice = require("@self/guiservice")
 local make_tweens = require("@self/tween")
 local enum = require("@self/enum")
 local vectors = require("@self/vector")
@@ -199,10 +202,13 @@ return function(options: Options): World
 	local new_random = make_random()
 	-- Its own numbers, so that a GUID more does not change those of a `Random` of the program.
 	make_httpservice({ instances = instances, random = new_random.new(1) })
-	make_input({ instances = instances })
+	local window = make_input({ instances = instances })
 	make_tweens({ instances = instances, clock = clock, on_frame = on_frame })
 	local players =
 		make_players({ instances = instances, clock = clock, on_frame = on_frame, is_server = at_server })
+	make_focus({ instances = instances, clock = clock, players = players })
+	make_guiservice({ instances = instances, window = window })
+	make_contenttext(instances)
 	make_bindables({
 		instances = instances,
 		clock = clock,
