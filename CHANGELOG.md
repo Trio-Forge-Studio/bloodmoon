@@ -14,14 +14,28 @@
 
 #### Functions and classes
 
+- **A function in the default of a parameter finds the parameters after it, also those of a pattern or a `...rest`**, as in
+  `function hit(read = () => damage, { damage } = { damage: 7 })`. There `read()` gave `undefined`, without an error and as with roblox-ts.
+
 #### `try`, promises and generators
 
+- **The defaults and patterns of a generator's parameters run at the call.** With `function* loot(id = ++rolls)`, `loot()` counted only at the first
+  `next()`, without an error and as with roblox-ts, so what had changed until then went into it.
+
 #### Lists, maps, sets and texts
+
+- **`[...pairs(map)]` gives the pairs of the map.** It stopped the game with an error, as with roblox-ts, and so did a loop into a variable of before,
+  `for (pair of pairs(map))`. It still does for `const each = pairs(map)` and then `[...each]`: write `pairs(map)` where you go over it.
+  A function that a call of yours gives now gets the arguments of the `for` in a spread too, as it did in `for (const x of make())`.
 
 #### Names
 
 #### Types and errors
 
+- **What `make<string>` gives has the fixed order of TypeScript 7.1 too, where `make` is one of several functions.** It goes by where the type
+  of each function is declared. Ours could differ where these types share a signature, through a common base or an alias as in
+  `Fn & { kind: "walk" }`, in error messages, in `.d.ts` files and in what Flamework writes. A guard accepts the same as before. If your game
+  packs data of such a type, that list can move, and the build warns of it. The error TS2635 also names the member that TypeScript names.
 - `yield*`, `for…of` and `[...x]` over an instance of a subclass give the subclass where the iterator of its base class gives `this`:
   with `*[Symbol.iterator](): Generator<this, void, undefined>` in `Team`, `yield* red` gives a `Red`, not a `Team`, so that `m.color` is no error.
 
@@ -31,7 +45,13 @@
 
 #### The linter and the editor
 
+- `roblox-ts/misleading-lua-tuple-checks` no longer reports a type of your own called `LuaTuple` that is one value in Luau, such as
+  `type LuaTuple<T> = { first: T }`. eslint-plugin-roblox-ts does.
+
 ### Faster
+
+- **A name that does not exist in `IsA` of an `EnumItem` is an error at once everywhere**, in a callback too: `items.filter((x) => x.IsA("Nope"))` over a
+  list of `EnumItem`. The build did not end within ten minutes.
 
 ## 0.1.0-alpha.11
 
@@ -144,6 +164,11 @@ such code wrote to, its values can stand one place too low: look at an old save.
 
 ### Changed
 
+- **`bloodmoon test` runs a test file on the side it belongs to**: as the server in `ServerScriptService` and `ServerStorage`, as a player in
+  `StarterPlayer`, `StarterGui` and `ReplicatedFirst`. All ran as both at once. A passing test of the player's code can fail now, for example when that
+  code uses a data store or reads `ServerStorage`. That is right: it passed here and failed in the game. A test of a player also has
+  `Players.LocalPlayer` now. Remotes still work in both directions, and tests in `ReplicatedStorage` run as before. To choose the side yourself, write
+  `// @test-side client`, `server` or `both` in the first line. [What each side has](https://bloodmoon-rbx.dev/docs/integrations/tests/#server-or-player).
 - **A file with too many local variables is an error at the build.** Luau allows 200 at once in a function, and in a file outside its
   functions. With more, the file was built without a word and did not load in the game: `Out of local registers`. Now the error stands at the
   variable that is one too many. Move a part of the code into a function, a block `{ }` or another file. A file that loads builds as before.

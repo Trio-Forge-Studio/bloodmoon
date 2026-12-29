@@ -67,6 +67,10 @@ Without it, the job `marketplace` is skipped and the run is green all the same. 
 that job ends green and publishes nothing. When the job fails, run it again: npm is not touched. But when the Marketplace refused what is in
 the file, that would send the same file again: change it first, and raise its version.
 
+The extension can go out alone, between two versions of Bloodmoon: `gh workflow run release.yml --ref main -f marketplace=true`, without a
+version. The run tests it, builds it and sends it to the Marketplace. npm and the releases on GitHub stay as they are, so the website keeps
+offering the file of the last release.
+
 There is no token anywhere: npm trusts `release.yml` of this repository, with the environment `npm`, and so does the Marketplace, by a
 policy of the publisher `Rofoundry` under "Trusted Publishing". If one of these three names changes, so must the setting of each package on
 npm, and that policy.

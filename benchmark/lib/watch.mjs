@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { applyEdit } from "./graph.mjs";
 import { compare, hashes, outputs } from "./compare.mjs";
+import { withOwn } from "./own.mjs";
 
 export function outputOf(file) {
 	let out = file.replace(/\.tsx?$/, ".luau");
@@ -241,7 +242,10 @@ export async function watchRuns({ watchers, projects, variant, edits, runs, roun
 				for (const w of those) {
 					const got = wrote.get(w.c.id);
 					const want = wrote.get(w.c.reference);
-					if (want) mine.get(w).checks.push(compare(got.files, want.files, { gotTexts: got.texts, wantTexts: want.texts, divergences: w.c.divergences }));
+					if (want) {
+						const expected = withOwn(want, w.c.own?.(variant) ?? {});
+						mine.get(w).checks.push(compare(got.files, expected.files, { gotTexts: got.texts, wantTexts: expected.texts, own: expected.own, divergences: w.c.divergences }));
+					}
 				}
 			}
 			for (const w of those) {

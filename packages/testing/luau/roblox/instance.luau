@@ -55,7 +55,7 @@ export type Behavior = {
 }
 
 -- parts: classes, members(class, name), clock, is_deferred(), warn(text), tagged(object, tag, is_in, is_quiet?),
--- text_at(source) and find_id(id) for what the values of a tree point at
+-- text_at(source) and find_id(id) for what the values of a tree point at, is_empty(class), by_side(text)
 return function(parts: any)
 	local classes, members, clock = parts.classes, parts.members, parts.clock
 	local instances = {}
@@ -379,6 +379,8 @@ return function(parts: any)
 		if not classes.class(state.class) then
 			-- Do not say that Roblox lacks it when we only do not know.
 			text ..= `\nbloodmoon test does not know the class {state.class}. Mock it, or run this spec in Roblox.`
+		elseif parts.is_empty(state.class) then
+			text = parts.by_side(text)
 		end
 		-- No place in front, as in all that Roblox's engine throws and not Luau.
 		error(text, 0)
@@ -809,7 +811,11 @@ return function(parts: any)
 		end
 		state.waiters = state.waiters or {}
 		table.insert(state.waiters, waiter)
-		clock.sleeps(label)
+		clock.sleeps(
+			if parts.is_empty(state.class)
+				then `{label} (empty, as this spec runs as a player: \`// @test-side both\` brings its content back)`
+				else label
+		)
 		return coroutine.yield()
 	end
 

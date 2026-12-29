@@ -115,9 +115,11 @@ instances it makes, names and nests. Two things came of it:
 
 ## One side or both
 
-A world is a server, a client, or both (`is_server`, `is_client`). Both is what a place open in Studio without playing is, where
-the specs of the public projects run: `IsServer()` and `IsClient()` are both true, `IsRunning()` false, and a remote reaches its own
-computer. **It should be the default for specs.** On one side alone the other half of a remote raises in Roblox's words, `FireServer`
+A world is a server, a client, or both (`is_server`, `is_client`). A spec of one side has a world with `spec` as well: remotes go both
+ways, it runs in Studio, a client's `ServerStorage` and `ServerScriptService` are empty, and errors that come from the side say why.
+
+Both is what a place open in Studio without playing is, where the specs of the public projects run: `IsServer()` and `IsClient()` are both true, `IsRunning()` false, and a remote reaches its own
+computer. It is the default for a spec that everybody can load. In a world of one side without `spec`, the other half of a remote raises in Roblox's words, `FireServer`
 goes nowhere, and `InvokeServer` waits for ever, which the runner names. What a remote brings before anybody listens is kept for the first.
 
 Where the world is both, its client is the first player in `Players`. `FireServer` and `InvokeServer` bring `Player1` when nobody is there, as a server
