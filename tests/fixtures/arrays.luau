@@ -1,4 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local xs = { 3, 1, 2 }
 local ys = { "a", "b" }
 local _arg0 = function(v)
@@ -162,7 +163,7 @@ if _value_1 ~= nil then
 end
 -- ▲ Array.unorderedRemove ▲
 local swapped = _value_1
-table.sort(xs, function(a, b)
+TS.sort(xs, function(a, b)
 	return a < b
 end)
 table.sort(xs)
