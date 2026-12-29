@@ -384,9 +384,9 @@ inside each other: alone, with `--files` in projects whose files pass on what th
 that is built again after small edits, which must give what a build from nothing gives. `flamework.mjs --met` does it
 with services, components and guards. Each find names its seed.
 
-`node tests/scripts/locals.mjs` asks Luau's own compiler where its limit of 200 local variables lies in many shapes of program, and
-whether `packages/compiler/src/luau/places.blood` puts it at the same variable. Run it after a change of either, and after
-`apps/bloodmoon-luau/luau` moved: the limit is counted by the rules of one version.
+`node tests/scripts/locals.mjs` asks Luau's own compiler where its limit of 200 local variables lies in the Luau of many shapes of
+program, and whether `packages/compiler/src/luau/places.blood` puts it at the same variable. The checks run it, with the Luau of
+`apps/bloodmoon-luau/luau`: the limit is counted by the rules of one version.
 
 `node tests/fuzz/both.mjs --seed N` asks something else of generated programs: whether the Luau does what they do as
 JavaScript. It makes each difference small and names its cause as `docs/differences.md` does, and fails for one that has no name there.
